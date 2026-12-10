@@ -1,0 +1,17 @@
+# Keep the build context small. The placeholder image only needs the
+# entrypoint script and the license. When a language-specific build stage
+# copies the source tree, revisit this list.
+
+.git
+.github
+docs
+*.md
+compose.yaml
+.editorconfig
+.gitignore
+**/.DS_Store
+**/*.log
+.env
+.env.*
+tmp
+temp
