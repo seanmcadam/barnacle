@@ -16,13 +16,13 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M8 is in the tree: model types, a clock, date and time
+Milestone M9 is in the tree: model types, a clock, date and time
 formatting, JSON config, SSH key storage, a Pebble metric store, an
 fping collector, SNMP interface rates, DNS and HTTP/HTTPS checks, local
 host stats, the up/down state machine, warn and critical alerts, the
 null notifier, the web home page, both graph renderers, a Prometheus
-query API for Grafana, agentless SSH and SMART, and inbound syslog
-and SNMP traps. With no arguments
+query API for Grafana, agentless SSH and SMART, inbound syslog and
+SNMP traps, the config editor, and the host probe. With no arguments
 the process loads the config, opens the store, runs the scheduler and
 the HTTP server, and stays running, so Compose leaves the container up.
 The first boot writes a blank `/config/config.json`. The next boot
@@ -36,13 +36,19 @@ loads the config and exits. `barnacle dump` prints devices, outages,
 alerts, syslog, traps, and the latest samples. Syslog listens on 514/udp
 and 514/tcp. SNMP traps listen on 162/udp. `linkDown` and `linkUp` update
 the matching interface. Log and trap rules live in the config; none are
-built in. The Logs page lists what was received.
+built in. The Logs page lists what was received. `/config` edits
+every section, keeps a short history of the file, and round-trips
+pretty JSON. `/probe` suggests monitors for a host. The Starlink step
+records that a dish answered; which series to store is still open.
+Install key on `/preflight` uses a one-time password and, over plain
+HTTP, accepts it only from localhost.
 
 ## Docs
 
 - [Requirements](docs/requirements.md)
 - [Development plan](docs/development-plan.md)
 - [Local development](docs/development.md)
+- [v0.1.0 release checklist](docs/release-checklist.md)
 - [ADR 0001: implementation language](docs/adr/0001-choose-implementation-language.md)
 - [ADR 0002: architecture](docs/adr/0002-architecture.md)
 
@@ -108,7 +114,10 @@ mount rejects, so key generation and host-key pinning would fail.
 `/preflight` checks an SSH host before the monitor is saved: connectivity,
 the pinned host key, each profile command, and `sudo -n smartctl` when
 SMART is on. A failed check is not saved. A warning, such as a root login,
-is saved only after it is acknowledged.
+is saved only after it is acknowledged. Install key asks for a login
+user and a password, uses them for one SSH session, and does not store
+the password. Use HTTPS before using Install key when the UI is not on
+localhost.
 
 Print the version without leaving the process running:
 
@@ -215,8 +224,19 @@ Go module and build caches are the Docker volumes `barnacle-go-mod` and
 [`integration/ping.sh`](integration/ping.sh),
 [`integration/snmp.sh`](integration/snmp.sh),
 [`integration/service.sh`](integration/service.sh),
-[`integration/ssh.sh`](integration/ssh.sh), and
-[`integration/syslog.sh`](integration/syslog.sh) against that image.
+[`integration/ssh.sh`](integration/ssh.sh),
+[`integration/syslog.sh`](integration/syslog.sh),
+[`integration/editor.sh`](integration/editor.sh), and
+[`integration/upgrade.sh`](integration/upgrade.sh) against that image,
+then [`scripts/soak.sh --dry`](scripts/soak.sh). The upgrade test
+rebuilds a second image and checks that config, on-disk samples, and
+`/config/keys` survive `docker compose up -d`. `barnacle capture`
+writes a redacted real-device golden file. Nightly fuzz and
+`BenchmarkAppendSamples` run on `ubuntu-24.04-arm` from
+[`.github/workflows/nightly.yml`](.github/workflows/nightly.yml), not
+on pull requests. The workstation soak, the real-device captures, and
+the `v0.1.0` tag are listed in
+[`docs/release-checklist.md`](docs/release-checklist.md).
 `scripts/test.sh dev` runs the local-dev smoke in
 [`scripts/dev-smoke.sh`](scripts/dev-smoke.sh) against that same image.
 It is not part of `all`. The amd64 GitHub Actions job runs

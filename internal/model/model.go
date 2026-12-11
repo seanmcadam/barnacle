@@ -28,6 +28,8 @@ const (
 	LabelMount = "mount"
 	// LabelZone is a thermal zone name.
 	LabelZone = "zone"
+	// LabelIP is the address a check actually used.
+	LabelIP = "ip"
 
 	// MetricPingRTTMin is the minimum RTT of one fping burst, in milliseconds.
 	MetricPingRTTMin = "ping_rtt_min_ms"
@@ -115,6 +117,9 @@ const (
 	// MetricProbeFail is 0 when a service or host poll succeeded and 1 when
 	// it failed. Ping keeps using MetricPingUnreachable for the same role.
 	MetricProbeFail = "probe_fail"
+	// MetricTargetIP records the address the last check used. The value is
+	// unused. The ip label is the address.
+	MetricTargetIP = "target_ip"
 
 	// MetricDNSLookup is a DNS check's resolution time, in milliseconds.
 	MetricDNSLookup = "dns_lookup_ms"

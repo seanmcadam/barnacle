@@ -8,14 +8,17 @@
 package web
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/testutil"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
+	"github.com/seanmcadam/barnacle/internal/version"
 )
 
 func TestHome(t *testing.T) {
@@ -234,6 +237,73 @@ func TestHome(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestTileAddress(t *testing.T) {
+	now := wireNow()
+	f := newFixture(t, now)
+	f.target("router", "192.0.2.10")
+	f.cfg.Targets = append(f.cfg.Targets, config.Target{Name: "", Address: "192.0.2.20", DownAfter: 1, UpAfter: 1})
+	f.cfg.Targets = append(f.cfg.Targets, config.Target{Name: "gw", Address: "gateway.example", DownAfter: 1, UpAfter: 1})
+	f.sample(t, "router", now, 0)
+	f.sample(t, "gw", now, 0)
+	err := f.store.AppendSamples(context.Background(), []model.Sample{{
+		Series: model.Series{
+			Name: model.MetricTargetIP,
+			Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "gw"},
+				{Name: model.LabelIP, Value: "192.0.2.50"},
+			},
+		},
+		Time:  now,
+		Value: 1,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := mustOK(t, f.handler(t), "/")
+	named := tileByReason(body, "up")
+	if !strings.Contains(named, ">router<") || !strings.Contains(named, ">192.0.2.10<") || !strings.Contains(named, `title="router 192.0.2.10"`) {
+		t.Fatalf("named tile\n%s", named)
+	}
+	if strings.Count(body, ">192.0.2.20<") != 1 || strings.Contains(body, `title="192.0.2.20 192.0.2.20"`) {
+		t.Fatalf("unnamed tile repeated the address\n%s", body)
+	}
+	if !strings.Contains(body, `title="192.0.2.20"`) {
+		t.Fatalf("unnamed title\n%s", body)
+	}
+	if !strings.Contains(body, ">gw<") || !strings.Contains(body, ">192.0.2.50<") || strings.Contains(body, "gateway.example") {
+		t.Fatalf("resolved address\n%s", body)
+	}
+	long := "2001:db8:1:2:3:4:5:6"
+	f.cfg.Targets[0].Address = long
+	again := mustOK(t, f.handler(t), "/")
+	if !strings.Contains(again, `class="addr"`) || !strings.Contains(again, `title="router `+long+`"`) {
+		t.Fatalf("ipv6 title\n%s", again)
+	}
+}
+
+func TestVersionInHeader(t *testing.T) {
+	oldV, oldC := version.Version, version.Commit
+	t.Cleanup(func() {
+		version.Version = oldV
+		version.Commit = oldC
+	})
+	version.Version = "v0.1.0"
+	version.Commit = "995e0d0dcd3229cfa904baae391687325ed3f4b5"
+	_, h := wireframe(t)
+	for _, path := range []string{"/", "/status", "/logs"} {
+		body := mustOK(t, h, path)
+		ol := statusList(body)
+		if !strings.Contains(ol, "2026 12 10 (Thu) 17:16:05  v0.1.0") {
+			t.Fatalf("%s header\n%s", path, ol)
+		}
+	}
+	version.Version = "dev"
+	body := mustOK(t, h, "/")
+	if !strings.Contains(statusList(body), "dev (995e0d0)") {
+		t.Fatalf("dev header\n%s", statusList(body))
+	}
 }
 
 func TestHomeGolden(t *testing.T) {

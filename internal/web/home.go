@@ -13,8 +13,12 @@ import (
 	"net/http"
 	"time"
 
+	"net"
+	"strings"
+
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
+	"github.com/seanmcadam/barnacle/internal/version"
 )
 
 const (
@@ -62,6 +66,8 @@ type homeView struct {
 
 type tileView struct {
 	Name      string
+	Addr      string
+	Title     string
 	Href      string
 	Tone      string
 	Reason    string
@@ -104,6 +110,11 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 			collectorsOK = false
 		}
 		tile := classify(monitor.Name, now, outages, latest, sample, fresh)
+		resolved, err := s.lastIP(ctx, monitor.Name)
+		if err != nil {
+			return homeView{}, err
+		}
+		tile.Name, tile.Addr, tile.Title = tileText(monitor.Name, monitor.Address, resolved)
 		tile.Mode = monitor.Display
 		if tile.Mode == "" {
 			tile.Mode = "status"
@@ -134,7 +145,7 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		collectors = "collectors stale"
 	}
 	items := []StatusItem{
-		{Class: "status-clock", Text: clockText, Href: "/status"},
+		{Class: "status-clock", Text: clockText + "  " + version.Label(), Href: "/status"},
 		{Class: "status-alerts", Text: fmt.Sprintf("alerts %d", attention), Href: "/status"},
 		{Class: "status-storage", Text: storage, Href: "/status"},
 		{Class: "status-collectors", Text: collectors, Href: "/status"},
@@ -253,12 +264,62 @@ func classify(name string, now time.Time, outages []model.Outage, latest map[ale
 		tone = toneYellow
 	}
 	return tileView{
-		Name:   name,
 		Href:   "/device/" + name,
 		Tone:   tone,
 		Reason: reason,
 		Since:  reason + " for " + formatFor(age(now, since)),
 	}
+}
+
+// tileText is the bingo label. A named target keeps its name and puts the
+// address on a second line. A target with no name shows that address once.
+// resolved replaces a DNS name when the last check stored an IP.
+func tileText(name, configured, resolved string) (label, addr, title string) {
+	shown := configured
+	if resolved != "" {
+		shown = resolved
+	}
+	unnamed := name == "" || name == configured || (shown != "" && name == shown) || net.ParseIP(name) != nil
+	if unnamed {
+		if shown == "" {
+			shown = name
+		}
+		return shown, "", shown
+	}
+	if shown == "" {
+		return name, "", name
+	}
+	return name, shown, strings.TrimSpace(name + " " + shown)
+}
+
+func (s *Server) lastIP(ctx context.Context, name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	series, err := s.store.ListSeries(ctx)
+	if err != nil {
+		return "", err
+	}
+	var best time.Time
+	var ip string
+	for _, item := range series {
+		if item.Name != model.MetricTargetIP || labelValue(item, model.LabelTarget) != name {
+			continue
+		}
+		samples, err := s.store.QuerySamples(ctx, item, time.Time{}, time.Time{})
+		if err != nil {
+			return "", err
+		}
+		if len(samples) == 0 {
+			continue
+		}
+		last := samples[len(samples)-1]
+		if ip == "" || last.Time.After(best) {
+			best = last.Time
+			ip = labelValue(item, model.LabelIP)
+		}
+	}
+	return ip, nil
 }
 
 func alertTime(latest map[alertKey]model.Alert, target string, state model.State) bool {

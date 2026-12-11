@@ -8,7 +8,7 @@
 <section class="board" id="devices">
 <h2>Devices</h2>
 <ul class="tiles">
-{{range .Tiles}}<li><a class="tile tile-{{.Tone}}" href="{{.Href}}" data-mode="{{.Mode}}" data-reason="{{.Reason}}"><span class="name">{{.Name}}</span><span class="tone">{{.Tone}}</span><span class="mode">{{.ModeLabel}}</span><span class="since">{{.Since}}</span></a></li>
+{{range .Tiles}}<li><a class="tile tile-{{.Tone}}" href="{{.Href}}" data-mode="{{.Mode}}" data-reason="{{.Reason}}" title="{{.Title}}"><span class="name">{{.Name}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="tone">{{.Tone}}</span><span class="mode">{{.ModeLabel}}</span><span class="since">{{.Since}}</span></a></li>
 {{end}}</ul>
 </section>
 <p class="more"><a href="/logs">Logs and traps</a> · <a href="/config">Config</a> · <a href="/probe">Probe</a></p>

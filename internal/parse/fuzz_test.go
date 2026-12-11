@@ -252,6 +252,54 @@ func addTextSeeds(f *testing.F, pattern string) {
 	}
 }
 
+// goldenSeedPatterns are the testdata globs the Fuzz functions pass to
+// f.Add. A new *.input file has to match one of them so `go test` runs
+// that seed. Prefixes (df*.input, not df.input) keep a later real-device
+// capture in the corpus.
+var goldenSeedPatterns = []string{
+	"fping-*.input",
+	"proc-stat*.input",
+	"meminfo*.input",
+	"loadavg*.input",
+	"netdev*.input",
+	"temp*.input",
+	"syslog-*.input",
+	"trap-*.input",
+	"df*.input",
+	"sysctl*.input",
+	"vmstat*.input",
+	"netstat*.input",
+	"cim*.input",
+	"smart-*.input",
+}
+
+func TestGoldenInputsAreFuzzSeeds(t *testing.T) {
+	matches, err := filepath.Glob(filepath.Join("testdata", "*.input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) == 0 {
+		t.Fatal("no golden inputs")
+	}
+	for _, path := range matches {
+		base := filepath.Base(path)
+		ok := false
+		for _, pattern := range goldenSeedPatterns {
+			matched, err := filepath.Match(pattern, base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matched {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			t.Errorf("%s is not a fuzz seed", base)
+		}
+	}
+}
+
 func addProcSeeds(f *testing.F, pattern string) {
 	matches, err := filepath.Glob(filepath.Join("testdata", pattern))
 	if err != nil {

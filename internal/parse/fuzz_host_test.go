@@ -35,7 +35,8 @@ func addSeeds(f *testing.F, pattern string) {
 }
 
 func FuzzParseDF(f *testing.F) {
-	addSeeds(f, "df.input")
+	// Prefix globs so a real-device capture named df-<host>.input is a seed.
+	addSeeds(f, "df*.input")
 	f.Fuzz(func(t *testing.T, data []byte) {
 		a, err1 := ParseDF(data)
 		b, err2 := ParseDF(data)
@@ -51,7 +52,7 @@ func FuzzParseDF(f *testing.F) {
 }
 
 func FuzzParseSysctl(f *testing.F) {
-	addSeeds(f, "sysctl.input")
+	addSeeds(f, "sysctl*.input")
 	f.Fuzz(func(t *testing.T, data []byte) {
 		a, err1 := ParseSysctl(data)
 		b, err2 := ParseSysctl(data)
@@ -65,7 +66,7 @@ func FuzzParseSysctl(f *testing.F) {
 }
 
 func FuzzParseVMStat(f *testing.F) {
-	addSeeds(f, "vmstat.input")
+	addSeeds(f, "vmstat*.input")
 	f.Fuzz(func(t *testing.T, data []byte) {
 		a, err1 := ParseVMStat(data)
 		b, err2 := ParseVMStat(data)
@@ -79,7 +80,7 @@ func FuzzParseVMStat(f *testing.F) {
 }
 
 func FuzzParseNetstatIB(f *testing.F) {
-	addSeeds(f, "netstat.input")
+	addSeeds(f, "netstat*.input")
 	f.Fuzz(func(t *testing.T, data []byte) {
 		a, err1 := ParseNetstatIB(data)
 		b, err2 := ParseNetstatIB(data)
@@ -95,7 +96,7 @@ func FuzzParseNetstatIB(f *testing.F) {
 }
 
 func FuzzParseCIM(f *testing.F) {
-	addSeeds(f, "cim.input")
+	addSeeds(f, "cim*.input")
 	f.Fuzz(func(t *testing.T, data []byte) {
 		a, err1 := ParseCIM(data)
 		b, err2 := ParseCIM(data)

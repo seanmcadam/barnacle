@@ -17,7 +17,8 @@
 // the version and exits. "barnacle dump" prints devices, outages, alerts,
 // and the latest samples, then exits. "barnacle check" validates a config
 // file and exits. It does not create a missing file, open the store, or
-// start the scheduler.
+// start the scheduler. "barnacle capture" writes a redacted golden input
+// from an SSH profile, a smartctl document, or one syslog message.
 package main
 
 import (
@@ -66,7 +67,10 @@ func run(stdout, stderr io.Writer, args []string) int {
 	if len(args) >= 1 && args[0] == "check" {
 		return checkConfig(stdout, stderr, args[1:])
 	}
-	if _, err := fmt.Fprintf(stderr, "barnacle: usage: barnacle [version|dump|check]\n"); err != nil {
+	if len(args) >= 1 && args[0] == "capture" {
+		return captureCmd(stdout, stderr, args[1:])
+	}
+	if _, err := fmt.Fprintf(stderr, "barnacle: usage: barnacle [version|dump|check|capture]\n"); err != nil {
 		return 1
 	}
 	return 2
