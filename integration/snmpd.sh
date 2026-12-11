@@ -7,11 +7,12 @@ mkdir -p /etc/snmp /var/lib/net-snmp
 if id snmp >/dev/null 2>&1; then
   chown snmp:snmp /var/lib/net-snmp
 fi
+# 1161 avoids the privileged port. In this runner, snmpd exits immediately
+# on "udp:161" ("Error opening specified endpoint"). 0.0.0.0 forces IPv4.
 cat > /etc/snmp/snmpd.conf << 'EOF'
-view all included .1
-rocommunity public default -V all
-agentAddress udp:161
+view all included .1 80
+rocommunity public
 sysLocation ci
 sysContact barnacle
 EOF
-exec snmpd -f -Lo -c /etc/snmp/snmpd.conf
+exec snmpd -f -Lo -c /etc/snmp/snmpd.conf udp:0.0.0.0:1161

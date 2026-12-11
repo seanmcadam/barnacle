@@ -56,7 +56,7 @@
       "upAfter": 1,
       "uplinkMetrics": [],
       "snmp": {
-        "port": 161,
+        "port": 1161,
         "version": "2c",
         "community": "public",
         "timeout": "2s",
