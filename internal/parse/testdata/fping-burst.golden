@@ -1,0 +1,6 @@
+target=192.0.2.10 sent=5 received=5 loss=0 min=10 avg=30 max=50 reachable=true
+target=192.0.2.11 sent=5 received=3 loss=40 min=10 avg=30 max=50 reachable=true
+target=192.0.2.12 sent=5 received=0 loss=100 min=0 avg=0 max=0 reachable=false
+target=2001:db8::10 sent=2 received=2 loss=0 min=1.5 avg=2 max=2.5 reachable=true
+target=router.example sent=2 received=1 loss=50 min=5 avg=5 max=5 reachable=true
+target=192.0.2.1 sent=1 received=0 loss=100 min=0 avg=0 max=0 reachable=false

@@ -1,0 +1,8 @@
+# source: fping -C fixture
+192.0.2.10 : 10.00 20.00 30.00 40.00 50.00
+ICMP Host Unreachable from 192.0.2.1 for ICMP Echo sent to 192.0.2.12
+192.0.2.11 : 10.00 - 30.00 - 50.00
+192.0.2.12 : - - - - -
+2001:db8::10 : 1.50 2.50
+router.example : 5.00 -
+192.0.2.1 : -

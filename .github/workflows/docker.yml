@@ -116,3 +116,6 @@ jobs:
           test "$code" = 0
           docker logs barnacle-sigterm 2>&1 | grep -q 'stopping'
           docker rm barnacle-sigterm
+
+      - name: Ping integration
+        run: sh integration/ping.sh

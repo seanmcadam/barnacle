@@ -18,8 +18,10 @@ import (
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect/ping"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/storage/pebble"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"github.com/seanmcadam/barnacle/internal/version"
 )
@@ -224,6 +226,99 @@ func TestBootRejectsInvalidConfig(t *testing.T) {
 	}
 	if string(got) != "{" {
 		t.Fatalf("invalid config was replaced: %q", got)
+	}
+}
+
+func TestDumpOutage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	dataDir := filepath.Join(dir, "data")
+	cfg := config.Default()
+	cfg.StoragePath = dataDir
+	cfg.Targets = []config.Target{
+		{Name: "up", Address: "127.0.0.1"},
+		{Name: "blackhole", Address: "192.0.2.1", DownAfter: 2, UpAfter: 2},
+	}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := pebble.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	if err := store.PutOutage(ctx, model.Outage{Target: "blackhole", Start: start}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendSamples(ctx, []model.Sample{{
+		Series: ping.Series(ping.SeriesUnreachable, "up"),
+		Time:   start,
+		Value:  0,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendAlerts(ctx, []model.Alert{{
+		Time:    start,
+		Target:  "blackhole",
+		Name:    "updown",
+		State:   model.StateCritical,
+		Message: "down",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := dump(&stdout, &stderr, options{
+		ConfigPath: path,
+		Clock:      clock.NewFake(start),
+		Mounts:     staticMount{data: []byte("21 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n")},
+	})
+	if code != 0 {
+		t.Fatalf("code %d, log %q", code, stderr.String())
+	}
+	got := stdout.String()
+	for _, part := range []string{
+		"device target=up state=up",
+		"device target=blackhole state=down",
+		"outage target=blackhole start=2026-12-10T17:00:00Z end=- duration=-",
+		"alert time=2026-12-10T17:00:00Z target=blackhole name=updown state=critical message=down",
+		"sample series=ping_unreachable target=up time=2026-12-10T17:00:00Z value=0",
+	} {
+		if !strings.Contains(got, part) {
+			t.Fatalf("dump %q missing %q", got, part)
+		}
+	}
+	if strings.Contains(got, "outage target=up ") {
+		t.Fatalf("up target has an outage:\n%s", got)
+	}
+}
+
+func TestServeWithTargetStops(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	cfg := config.Default()
+	cfg.Targets = []config.Target{{Name: "blackhole", Address: "192.0.2.1", DownAfter: 2, UpAfter: 2}}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stderr bytes.Buffer
+	code := start(ctx, &stderr, options{
+		ConfigPath: path,
+		Clock:      clock.NewFake(time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)),
+		Mounts:     staticMount{data: []byte("21 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n")},
+	})
+	if code != 0 {
+		t.Fatalf("code %d, log %q", code, stderr.String())
+	}
+	log := stderr.String()
+	if !strings.Contains(log, "targets 1") || !strings.Contains(log, "notifier null") || !strings.Contains(log, "stopping") {
+		t.Fatalf("log %q", log)
 	}
 }
 

@@ -1,0 +1,47 @@
+{
+  "storagePath": "/data",
+  "timezone": "UTC",
+  "clock": "24",
+  "keyStore": {
+    "mode": "keystore",
+    "inlineAck": false,
+    "keys": []
+  },
+  "notifier": "null",
+  "interval": "1s",
+  "ping": {
+    "count": 1,
+    "period": "50ms",
+    "timeout": "200ms"
+  },
+  "targets": [
+    {
+      "name": "up",
+      "address": "answer",
+      "downAfter": 5,
+      "upAfter": 1,
+      "latency": {
+        "warn": 50,
+        "critical": 200
+      },
+      "loss": {
+        "warn": 20,
+        "critical": 80
+      },
+      "unreachable": {
+        "warn": 1,
+        "critical": 1
+      }
+    },
+    {
+      "name": "blackhole",
+      "address": "192.0.2.1",
+      "downAfter": 2,
+      "upAfter": 2,
+      "unreachable": {
+        "warn": 1,
+        "critical": 1
+      }
+    }
+  ]
+}

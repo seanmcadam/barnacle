@@ -1,0 +1,123 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"strconv"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/collect/ping"
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/storage"
+)
+
+func dump(stdout, stderr io.Writer, opt options) int {
+	logger := log.New(stderr, "barnacle: ", log.LstdFlags|log.LUTC|log.Lmsgprefix)
+	store, cfg, _, err := boot(logger, opt)
+	if err != nil {
+		logger.Print(err)
+		return 1
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			logger.Printf("storage close: %v", err)
+		}
+	}()
+	if err := writeDump(stdout, store, cfg); err != nil {
+		logger.Print(err)
+		return 1
+	}
+	return 0
+}
+
+func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
+	ctx := context.Background()
+	for _, target := range cfg.Targets {
+		outages, err := store.ListOutages(ctx, target.Name)
+		if err != nil {
+			return err
+		}
+		state := "up"
+		for _, outage := range outages {
+			if outage.End.IsZero() {
+				state = "down"
+				break
+			}
+		}
+		if _, err := fmt.Fprintf(w, "device target=%s state=%s\n", target.Name, state); err != nil {
+			return err
+		}
+		for _, outage := range outages {
+			end := "-"
+			dur := "-"
+			if !outage.End.IsZero() {
+				end = stamp(outage.End)
+				dur = outage.Duration().String()
+			}
+			if _, err := fmt.Fprintf(w, "outage target=%s start=%s end=%s duration=%s\n", outage.Target, stamp(outage.Start), end, dur); err != nil {
+				return err
+			}
+		}
+	}
+	alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return err
+	}
+	latest := make(map[string]model.Alert, len(alerts))
+	order := make([]string, 0, len(alerts))
+	for _, al := range alerts {
+		key := al.Target + "\x00" + al.Name
+		if _, ok := latest[key]; !ok {
+			order = append(order, key)
+		}
+		latest[key] = al
+	}
+	for _, key := range order {
+		al := latest[key]
+		if _, err := fmt.Fprintf(w, "alert time=%s target=%s name=%s state=%s message=%s\n",
+			stamp(al.Time), al.Target, al.Name, al.State, al.Message); err != nil {
+			return err
+		}
+	}
+	names := []string{
+		ping.SeriesRTTMin,
+		ping.SeriesRTTAvg,
+		ping.SeriesRTTMax,
+		ping.SeriesLoss,
+		ping.SeriesUnreachable,
+	}
+	for _, target := range cfg.Targets {
+		for _, name := range names {
+			samples, err := store.QuerySamples(ctx, ping.Series(name, target.Name), time.Time{}, time.Time{})
+			if err != nil {
+				return err
+			}
+			if len(samples) == 0 {
+				continue
+			}
+			sample := samples[len(samples)-1]
+			if _, err := fmt.Fprintf(w, "sample series=%s target=%s time=%s value=%s\n",
+				name, target.Name, stamp(sample.Time), strconv.FormatFloat(sample.Value, 'f', -1, 64)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}

@@ -40,6 +40,11 @@ RUN test -n "$TARGETOS" && test -n "$TARGETARCH" \
 
 FROM alpine:3.25
 
+# fping is the ping collector. The binary stays static; fping is the
+# package the runtime image adds so the collector can send ICMP.
+RUN apk add --no-cache fping \
+ && command -v fping
+
 LABEL org.opencontainers.image.title="barnacle" \
       org.opencontainers.image.description="Lightweight monitoring system" \
       org.opencontainers.image.source="https://github.com/seanmcadam/barnacle" \

@@ -7,13 +7,15 @@
 
 // Command barnacle is the Barnacle process.
 //
-// With no arguments it loads the JSON config, opens the metric store, logs
-// the version, storage mode, and clock, and stays running until SIGTERM or
-// SIGINT. An empty storagePath opens an ephemeral store. A set path opens
-// Pebble there, creating the directory when it is missing. The first boot
-// writes a blank config; the next boot reuses the file. "barnacle version"
-// prints the version and exits. Later milestones start the scheduler and
-// the HTTP server in this same process.
+// With no arguments it loads the JSON config, opens the metric store,
+// starts the scheduler, logs the version, storage mode, and clock, and
+// stays running until SIGTERM or SIGINT. The scheduler is stopped before
+// the store is closed. An empty storagePath opens an ephemeral store. A
+// set path opens Pebble there, creating the directory when it is missing.
+// The first boot writes a blank config; the next boot reuses the file.
+// "barnacle version" prints the version and exits. "barnacle dump" prints
+// devices, outages, alerts, and the latest samples, then exits. The HTTP
+// server comes in a later milestone.
 package main
 
 import (
@@ -52,7 +54,10 @@ func run(stdout, stderr io.Writer, args []string) int {
 		}
 		return 0
 	}
-	if _, err := fmt.Fprintf(stderr, "barnacle: usage: barnacle [version]\n"); err != nil {
+	if len(args) == 1 && args[0] == "dump" {
+		return dump(stdout, stderr, options{})
+	}
+	if _, err := fmt.Fprintf(stderr, "barnacle: usage: barnacle [version|dump]\n"); err != nil {
 		return 1
 	}
 	return 2
@@ -71,12 +76,24 @@ type options struct {
 func start(ctx context.Context, stderr io.Writer, opt options) int {
 	logger := log.New(stderr, "barnacle: ", log.LstdFlags|log.LUTC|log.Lmsgprefix)
 	logger.Print(version.Summary())
-	store, err := boot(logger, opt)
+	store, cfg, clk, err := boot(logger, opt)
 	if err != nil {
 		logger.Print(err)
 		return 1
 	}
+	sched, err := buildScheduler(cfg, store, clk, logger)
+	if err != nil {
+		_ = store.Close()
+		logger.Print(err)
+		return 1
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = sched.Run(ctx)
+	}()
 	<-ctx.Done()
+	<-done
 	if err := store.Close(); err != nil {
 		logger.Printf("storage close: %v", err)
 	}
@@ -84,7 +101,7 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 	return 0
 }
 
-func boot(logger *log.Logger, opt options) (storage.Store, error) {
+func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.Clock, error) {
 	path := opt.ConfigPath
 	if path == "" {
 		path = os.Getenv("BARNACLE_CONFIG")
@@ -94,21 +111,22 @@ func boot(logger *log.Logger, opt options) (storage.Store, error) {
 	}
 	file, created, err := config.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, config.Config{}, nil, err
 	}
 	if created {
 		logger.Printf("config created %s", path)
 	} else {
 		logger.Printf("config loaded %s", path)
 	}
-	if file.Config.Ephemeral() {
+	cfg := file.Config
+	if cfg.Ephemeral() {
 		logger.Print("storage ephemeral")
 	} else {
-		logger.Printf("storage path %s", file.Config.StoragePath)
+		logger.Printf("storage path %s", cfg.StoragePath)
 	}
-	store, err := openStore(file.Config)
+	store, err := openStore(cfg)
 	if err != nil {
-		return nil, err
+		return nil, config.Config{}, nil, err
 	}
 	released := false
 	defer func() {
@@ -120,7 +138,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, error) {
 	root := filepath.Dir(path)
 	keys := filepath.Join(root, config.KeysDirName)
 	if _, err := fs.Open(keys); err != nil {
-		return nil, err
+		return nil, config.Config{}, nil, err
 	}
 	logger.Printf("keys %s", keys)
 
@@ -141,17 +159,20 @@ func boot(logger *log.Logger, opt options) (storage.Store, error) {
 	if clk == nil {
 		clk = clock.Real{}
 	}
-	loc, err := timefmt.LoadZone(file.Config.Timezone)
+	loc, err := timefmt.LoadZone(cfg.Timezone)
 	if err != nil {
-		return nil, err
+		return nil, config.Config{}, nil, err
 	}
-	text, err := timefmt.Format(clk.Now(), loc, file.Config.Clock)
+	text, err := timefmt.Format(clk.Now(), loc, cfg.Clock)
 	if err != nil {
-		return nil, err
+		return nil, config.Config{}, nil, err
 	}
 	logger.Printf("clock %s", text)
+	logger.Printf("notifier %s", cfg.Notifier)
+	logger.Printf("interval %s", cfg.Interval)
+	logger.Printf("targets %d", len(cfg.Targets))
 	released = true
-	return store, nil
+	return store, cfg, clk, nil
 }
 
 // openStore opens ephemeral storage when the path is empty, and creates

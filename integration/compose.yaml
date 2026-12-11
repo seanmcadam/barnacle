@@ -1,0 +1,23 @@
+# Integration stack for the ping slice. This is not the production compose file.
+# The Barnacle image is the one the CI job loaded as barnacle:ci.
+# `up` answers ICMP. 192.0.2.1 is the blackhole and does not.
+
+name: barnacle-m3
+
+services:
+  barnacle:
+    image: barnacle:ci
+    pull_policy: never
+    cap_add:
+      - NET_RAW
+    volumes:
+      - integ-data:/data
+      - ./config.json:/config/config.json:ro
+    depends_on:
+      - answer
+  answer:
+    image: alpine:3.25
+    command: ["sleep", "3600"]
+
+volumes:
+  integ-data:
