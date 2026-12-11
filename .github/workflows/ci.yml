@@ -19,41 +19,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-24.04
-          - ubuntu-24.04-arm
+        include:
+          - os: ubuntu-24.04
+            script_args: all
+          - os: ubuntu-24.04-arm
+            script_args: lint fmt vet unit
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.16.0
-
-      - name: gofmt
-        run: |
-          out="$(gofmt -l .)"
-          if [ -n "$out" ]; then
-            echo "gofmt needed:"
-            printf '%s\n' "$out"
-            exit 1
-          fi
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: go test
-        run: go test -race -coverprofile=coverage.out ./...
-
-      - name: Coverage summary
-        if: matrix.os == 'ubuntu-24.04'
-        run: go tool cover -func=coverage.out
+      # scripts/test.sh is the check set a workstation runs with only Docker.
+      # ubuntu-24.04 runs every stage. The arm runner runs the Go stages;
+      # image smoke and Compose integration stay on amd64, matching the
+      # previous Docker workflow. Go is the image for the go line in go.mod.
+      # golangci-lint is scripts/tools.json.
+      - name: scripts/test.sh
+        run: scripts/test.sh ${{ matrix.script_args }}
 
       - name: Upload coverage profile
         if: matrix.os == 'ubuntu-24.04'
