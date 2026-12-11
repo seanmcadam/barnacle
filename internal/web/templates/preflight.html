@@ -1,0 +1,43 @@
+{{define "preflight"}}{{template "head" .}}
+<main class="page">
+<h1>SSH preflight</h1>
+<p><a href="/">Home</a> · <a href="/keys">Keys</a></p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Refused}}<p class="error">{{.Refused}}</p>{{end}}
+{{if .Saved}}<p class="warnbox">Saved. Polling: {{.Polling}}.</p>{{end}}
+<form method="post" action="/preflight">
+<label>Name <input name="name" value="{{.Form.Name}}" required></label>
+<label>Address <input name="address" value="{{.Form.Address}}" required></label>
+<label>Port <input name="port" value="{{.Form.Port}}" inputmode="numeric"></label>
+<label>User <input name="user" value="{{.Form.User}}" required></label>
+<label>Key
+<select name="keyId">
+{{range .Keys}}<option value="{{.}}" {{if eq . $.Form.KeyID}}selected{{end}}>{{.}}</option>{{end}}
+</select>
+</label>
+<label>Profile
+<select name="profile">
+<option value="linux" {{if eq .Form.Profile "linux"}}selected{{end}}>Linux</option>
+<option value="macos" {{if eq .Form.Profile "macos"}}selected{{end}}>macOS</option>
+<option value="windows" {{if eq .Form.Profile "windows"}}selected{{end}}>Windows</option>
+</select>
+</label>
+<label><input type="checkbox" name="smart" value="1" {{if .Form.SMART}}checked{{end}}> SMART</label>
+<label><input type="checkbox" name="acknowledge" value="1" {{if .Form.Acknowledge}}checked{{end}}> Acknowledge warnings</label>
+<label><input type="checkbox" name="save" value="1" {{if .Form.Save}}checked{{end}}> Save when preflight allows it</label>
+<button type="submit">Run preflight</button>
+</form>
+{{if .Report}}
+<h2>Report</h2>
+{{if .Report.Pin}}<p>Host key pin <code>{{.Report.Pin}}</code></p>{{end}}
+<table class="checks">
+<thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Hint</th></tr></thead>
+<tbody>
+{{range .Report.Checks}}<tr class="check-{{.Status}}">
+<td>{{.Name}}</td><td>{{.Status}}</td><td>{{.Detail}}</td><td>{{.Hint}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</main>
+{{template "foot" .}}{{end}}

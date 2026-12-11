@@ -55,7 +55,7 @@ func TestBandwidthFeedsAlert(t *testing.T) {
 		fake.Snapshot{InOctets: map[int]uint64{1: 0}, OutOctets: map[int]uint64{1: 0}, InErrors: map[int]uint64{1: 0}, OutErrors: map[int]uint64{1: 0}},
 		fake.Snapshot{InOctets: map[int]uint64{1: 2000}, OutOctets: map[int]uint64{1: 0}, InErrors: map[int]uint64{1: 0}, OutErrors: map[int]uint64{1: 0}},
 	)
-	sched, err := buildSchedulerWith(cfg, store, clk, nil, &canned.Pinger{Output: []byte("192.0.2.10 : 1.00\n")}, dialer)
+	sched, err := buildSchedulerWith(cfg, store, clk, nil, &canned.Pinger{Output: []byte("192.0.2.10 : 1.00\n")}, dialer, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

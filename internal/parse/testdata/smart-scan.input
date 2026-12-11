@@ -1,0 +1,8 @@
+# source: fixture smartctl 7.4 --scan-open JSON
+{
+  "json_format_version": [1, 0],
+  "smartctl": {"exit_status": 0},
+  "devices": [
+    {"name": "/dev/sda", "info_name": "/dev/sda", "type": "ata", "protocol": "ATA"}
+  ]
+}

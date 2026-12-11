@@ -1,0 +1,402 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package ssh
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+)
+
+const (
+	// ProfileLinux reads /proc and df -P.
+	ProfileLinux = "linux"
+	// ProfileMacOS reads sysctl, vm_stat, df, and netstat -ib.
+	ProfileMacOS = "macos"
+	// ProfileWindows reads PowerShell Get-CimInstance.
+	ProfileWindows = "windows"
+
+	cmdUname        = "uname -s"
+	cmdID           = "id -u"
+	cmdProbe        = "barnacle-shell-probe"
+	cmdLoad         = "cat /proc/loadavg"
+	cmdStat         = "cat /proc/stat"
+	cmdMem          = "cat /proc/meminfo"
+	cmdNet          = "cat /proc/net/dev"
+	cmdDF           = "df -P"
+	cmdSysctl       = "sysctl -n hw.ncpu hw.memsize hw.pagesize vm.loadavg"
+	cmdVM           = "vm_stat"
+	cmdNetstat      = "netstat -ib"
+	cmdSmartVersion = "sudo -n /usr/sbin/smartctl --version"
+	cmdSmartScan    = "sudo -n /usr/sbin/smartctl --scan-open -j"
+	smartDiskPrefix = "sudo -n /usr/sbin/smartctl -j -a -n standby "
+
+	winSmartVersion = "smartctl --version"
+	winSmartScan    = "smartctl --scan-open -j"
+	winSmartPrefix  = "smartctl -j -a -n standby "
+
+	winCaption = `powershell.exe -NoProfile -NonInteractive -Command "Write-Output (Get-CimInstance -ClassName Win32_OperatingSystem).Caption"`
+	winAdmin   = `powershell.exe -NoProfile -NonInteractive -Command "Write-Output ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"`
+)
+
+// Section is one remote command and the parser that reads it.
+type Section struct {
+	Name    string
+	Command string
+}
+
+// ShellProbe is the command that is not part of monitoring.
+// A normal shell runs it or reports that it is missing. A command=
+// restriction prints "denied" and exits.
+func ShellProbe() string { return cmdProbe }
+
+// OSCommand prints the remote operating system.
+func OSCommand(profile string) (string, error) {
+	switch profile {
+	case ProfileLinux, ProfileMacOS:
+		return cmdUname, nil
+	case ProfileWindows:
+		return winCaption, nil
+	default:
+		return "", fmt.Errorf("ssh: profile %q", profile)
+	}
+}
+
+// RootCommand prints 0 for uid 0, or True when the Windows user is an administrator.
+func RootCommand(profile string) (string, error) {
+	switch profile {
+	case ProfileLinux, ProfileMacOS:
+		return cmdID, nil
+	case ProfileWindows:
+		return winAdmin, nil
+	default:
+		return "", fmt.Errorf("ssh: profile %q", profile)
+	}
+}
+
+// PollSections are the commands one poll runs, in order.
+func PollSections(profile string) ([]Section, error) {
+	switch profile {
+	case ProfileLinux:
+		return []Section{
+			{Name: "loadavg", Command: cmdLoad},
+			{Name: "stat", Command: cmdStat},
+			{Name: "meminfo", Command: cmdMem},
+			{Name: "netdev", Command: cmdNet},
+			{Name: "df", Command: cmdDF},
+		}, nil
+	case ProfileMacOS:
+		return []Section{
+			{Name: "sysctl", Command: cmdSysctl},
+			{Name: "vmstat", Command: cmdVM},
+			{Name: "df", Command: cmdDF},
+			{Name: "netstat", Command: cmdNetstat},
+		}, nil
+	case ProfileWindows:
+		return []Section{{Name: "cim", Command: cimCommand()}}, nil
+	default:
+		return nil, fmt.Errorf("ssh: profile %q", profile)
+	}
+}
+
+// PollCommand is the single remote command for one poll.
+// Linux and macOS batch every section. Windows sends the CIM command.
+// batched reports whether the output is split on section markers.
+func PollCommand(profile string) (command string, sections []Section, batched bool, err error) {
+	sections, err = PollSections(profile)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if profile == ProfileWindows {
+		return sections[0].Command, sections, false, nil
+	}
+	command, err = Batch(sections)
+	if err != nil {
+		return "", nil, false, err
+	}
+	return command, sections, true, nil
+}
+
+// SmartVersionCommand is the non-interactive version check.
+func SmartVersionCommand(profile string) string {
+	if profile == ProfileWindows {
+		return winSmartVersion
+	}
+	return cmdSmartVersion
+}
+
+// SmartScanCommand lists disks as JSON.
+func SmartScanCommand(profile string) string {
+	if profile == ProfileWindows {
+		return winSmartScan
+	}
+	return cmdSmartScan
+}
+
+// SmartDiskCommand is `smartctl -j -a -n standby` for one device.
+// The argv includes -j and -n standby. dev must be a device path.
+func SmartDiskCommand(profile, dev string) (string, error) {
+	if err := ValidDevice(dev); err != nil {
+		return "", err
+	}
+	if profile == ProfileWindows {
+		return winSmartPrefix + dev, nil
+	}
+	return smartDiskPrefix + dev, nil
+}
+
+// SudoersLine is the NOPASSWD entry for smartctl only.
+func SudoersLine(user string) string {
+	return user + " ALL=(root) NOPASSWD: /usr/sbin/smartctl"
+}
+
+// ValidDevice accepts /dev names and Windows \\.\PhysicalDriveN paths.
+func ValidDevice(dev string) error {
+	if strings.HasPrefix(dev, "/dev/") {
+		rest := strings.TrimPrefix(dev, "/dev/")
+		if rest == "" || strings.Contains(rest, "..") || strings.Contains(rest, "//") {
+			return fmt.Errorf("ssh: device %q", dev)
+		}
+		for _, r := range rest {
+			if !devRune(r) {
+				return fmt.Errorf("ssh: device %q", dev)
+			}
+		}
+		return nil
+	}
+	const win = `\\.\PhysicalDrive`
+	if strings.HasPrefix(dev, win) {
+		rest := strings.TrimPrefix(dev, win)
+		if rest == "" {
+			return fmt.Errorf("ssh: device %q", dev)
+		}
+		for _, r := range rest {
+			if r < '0' || r > '9' {
+				return fmt.Errorf("ssh: device %q", dev)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("ssh: device %q", dev)
+}
+
+func devRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	case r == '_' || r == '.' || r == '-' || r == '/':
+		return true
+	default:
+		return false
+	}
+}
+
+// Batch joins sections into one shell command with a marker before each.
+func Batch(sections []Section) (string, error) {
+	if len(sections) == 0 {
+		return "", fmt.Errorf("ssh: no commands")
+	}
+	parts := make([]string, 0, len(sections)*2)
+	for _, s := range sections {
+		if s.Name == "" || strings.ContainsAny(s.Name, " \t'\"") {
+			return "", fmt.Errorf("ssh: section %q", s.Name)
+		}
+		if strings.Contains(s.Command, "'") {
+			return "", fmt.Errorf("ssh: command %q", s.Command)
+		}
+		parts = append(parts, "echo "+Marker(s.Name), s.Command)
+	}
+	return strings.Join(parts, "; "), nil
+}
+
+// Split divides a batch on the section markers.
+// A missing marker leaves that name out of the map.
+func Split(out []byte, sections []Section) map[string][]byte {
+	markers := make(map[string]string, len(sections))
+	for _, s := range sections {
+		markers[Marker(s.Name)] = s.Name
+	}
+	found := make(map[string][]byte, len(sections))
+	var cur string
+	var buf bytes.Buffer
+	flush := func() {
+		if cur == "" {
+			return
+		}
+		body := append([]byte(nil), bytes.TrimRight(buf.Bytes(), "\n")...)
+		if len(body) > 0 {
+			body = append(body, '\n')
+		}
+		found[cur] = body
+		buf.Reset()
+	}
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		line = bytes.TrimRight(line, "\r")
+		if name, ok := markers[string(line)]; ok {
+			flush()
+			cur = name
+			continue
+		}
+		if cur == "" {
+			continue
+		}
+		if buf.Len() > 0 {
+			buf.WriteByte('\n')
+		}
+		buf.Write(line)
+	}
+	flush()
+	return found
+}
+
+// Marker is the line a batched poll prints before a section.
+func Marker(name string) string { return "---barnacle-" + name + "---" }
+
+// ForceCommand is the authorized_keys command= script for a profile.
+func ForceCommand(profile string, smart bool) (string, error) {
+	switch profile {
+	case ProfileLinux, ProfileMacOS:
+		return unixForce(profile, smart)
+	case ProfileWindows:
+		return windowsForce(smart)
+	default:
+		return "", fmt.Errorf("ssh: profile %q", profile)
+	}
+}
+
+func unixForce(profile string, smart bool) (string, error) {
+	cmds, err := allowedExact(profile, smart)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("case $SSH_ORIGINAL_COMMAND in ")
+	for _, cmd := range cmds {
+		if strings.Contains(cmd, "'") {
+			return "", fmt.Errorf("ssh: command %q", cmd)
+		}
+		_, _ = fmt.Fprintf(&b, "'%s') %s ;; ", cmd, execOf(cmd))
+	}
+	if smart {
+		b.WriteString(`'sudo -n /usr/sbin/smartctl -j -a -n standby '/dev/*) `)
+		b.WriteString(`dev=${SSH_ORIGINAL_COMMAND#sudo -n /usr/sbin/smartctl -j -a -n standby }; `)
+		b.WriteString(`case $dev in *[!A-Za-z0-9_./-]*) echo denied; exit 1 ;; /dev/?*) exec sudo -n /usr/sbin/smartctl -j -a -n standby $dev ;; *) echo denied; exit 1 ;; esac ;; `)
+	}
+	b.WriteString("*) echo denied; exit 1 ;; esac")
+	return b.String(), nil
+}
+
+func execOf(cmd string) string {
+	if strings.Contains(cmd, ";") {
+		return "exec sh -c '" + cmd + "'"
+	}
+	return "exec " + cmd
+}
+
+func allowedExact(profile string, smart bool) ([]string, error) {
+	osCmd, err := OSCommand(profile)
+	if err != nil {
+		return nil, err
+	}
+	root, err := RootCommand(profile)
+	if err != nil {
+		return nil, err
+	}
+	sections, err := PollSections(profile)
+	if err != nil {
+		return nil, err
+	}
+	cmds := []string{osCmd, root}
+	for _, s := range sections {
+		cmds = append(cmds, s.Command)
+	}
+	if profile != ProfileWindows {
+		batch, err := Batch(sections)
+		if err != nil {
+			return nil, err
+		}
+		cmds = append(cmds, batch)
+	}
+	if smart {
+		cmds = append(cmds, SmartVersionCommand(profile), SmartScanCommand(profile))
+	}
+	return cmds, nil
+}
+
+func windowsForce(smart bool) (string, error) {
+	cmds, err := allowedExact(ProfileWindows, smart)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(`$c=$env:SSH_ORIGINAL_COMMAND; switch ($c) { `)
+	for _, cmd := range cmds {
+		if strings.Contains(cmd, "'") {
+			return "", fmt.Errorf("ssh: command %q", cmd)
+		}
+		_, _ = fmt.Fprintf(&b, "'%s' { iex $c } ", cmd)
+	}
+	if smart {
+		b.WriteString(`{ $_ -like 'smartctl -j -a -n standby *' } { iex $c } `)
+	}
+	b.WriteString(`default { Write-Output denied; exit 1 } }`)
+	return b.String(), nil
+}
+
+// AuthorizedLine is a ready-to-paste authorized_keys line.
+// public is an ssh-ed25519 line. from, when set, adds from=.
+// The private key is not part of the line.
+func AuthorizedLine(public, profile, from string, smart bool) (string, error) {
+	pub := strings.TrimSpace(public)
+	if !strings.HasPrefix(pub, "ssh-ed25519 ") || strings.ContainsAny(pub, "\r\n\"") {
+		return "", fmt.Errorf("ssh: public key")
+	}
+	if strings.ContainsAny(from, "\"\r\n") {
+		return "", fmt.Errorf("ssh: from")
+	}
+	force, err := ForceCommand(profile, smart)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(force, "\n") {
+		return "", fmt.Errorf("ssh: force command")
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(force)
+	opts := `command="` + escaped + `",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty`
+	if from != "" {
+		opts = `from="` + from + `",` + opts
+	}
+	return opts + " " + pub + "\n", nil
+}
+
+// CommandOf returns the command= value from an authorized_keys line.
+func CommandOf(line string) (string, error) {
+	const key = `command="`
+	i := strings.Index(line, key)
+	if i < 0 {
+		return "", fmt.Errorf("ssh: no command=")
+	}
+	rest := line[i+len(key):]
+	var b strings.Builder
+	for j := 0; j < len(rest); j++ {
+		if rest[j] == '\\' && j+1 < len(rest) {
+			b.WriteByte(rest[j+1])
+			j++
+			continue
+		}
+		if rest[j] == '"' {
+			return b.String(), nil
+		}
+		b.WriteByte(rest[j])
+	}
+	return "", fmt.Errorf("ssh: command quote")
+}
+
+func cimCommand() string {
+	return `powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance -ClassName Win32_Processor | ForEach-Object { Write-Output ("cpu.load=" + $_.LoadPercentage) }; Get-CimInstance -ClassName Win32_OperatingSystem | ForEach-Object { Write-Output ("mem.total_kb=" + $_.TotalVisibleMemorySize); Write-Output ("mem.free_kb=" + $_.FreePhysicalMemory) }; Get-CimInstance -ClassName Win32_LogicalDisk | Where-Object { $_.DriveType -eq 3 } | ForEach-Object { Write-Output ("disk.id=" + $_.DeviceID + " disk.size=" + $_.Size + " disk.free=" + $_.FreeSpace) }; Get-CimInstance -ClassName Win32_PerfFormattedData_Tcpip_NetworkInterface | ForEach-Object { Write-Output ("net.id=" + $_.Name + " net.in=" + $_.BytesReceivedPersec + " net.out=" + $_.BytesSentPersec) }"`
+}

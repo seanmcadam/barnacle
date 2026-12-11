@@ -5,6 +5,9 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+. ./integration/config-dir.sh
+prepare_ci_config
+
 compose() {
   docker compose -f integration/compose.yaml "$@"
 }
@@ -15,6 +18,7 @@ compose up -d
 cleanup() {
   compose logs barnacle || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
+  remove_ci_dir "$CI_CONFIG_DIR"
 }
 trap cleanup EXIT
 

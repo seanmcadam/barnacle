@@ -87,8 +87,18 @@ process logs `stopping`, and exits.
 against the same config and `storagePath`.
 
 `compose.yaml` mounts a volume at `/config`. That directory holds
-`config.json` and `keys/`. `BARNACLE_CONFIG` overrides the config file
-path; the default is `/config/config.json`.
+`config.json` and `keys/`. Mount the directory, not `config.json` by
+itself. A save replaces the file by rename, which a single-file bind
+mount rejects, so key generation and host-key pinning would fail.
+`BARNACLE_CONFIG` overrides the config file path; the default is
+`/config/config.json`.
+
+`/keys` generates an ed25519 login key and shows the public key with a
+`command=` `authorized_keys` line. The private key stays in the key store.
+`/preflight` checks an SSH host before the monitor is saved: connectivity,
+the pinned host key, each profile command, and `sudo -n smartctl` when
+SMART is on. A failed check is not saved. A warning, such as a root login,
+is saved only after it is acknowledged.
 
 Print the version without leaving the process running:
 
@@ -193,8 +203,9 @@ Go module and build caches are the Docker volumes `barnacle-go-mod` and
 `docker` is a buildx build of the host architecture, loaded as
 `barnacle:ci`, then the version and SIGTERM checks. `integration` runs
 [`integration/ping.sh`](integration/ping.sh),
-[`integration/snmp.sh`](integration/snmp.sh), and
-[`integration/service.sh`](integration/service.sh) against that image.
+[`integration/snmp.sh`](integration/snmp.sh),
+[`integration/service.sh`](integration/service.sh), and
+[`integration/ssh.sh`](integration/ssh.sh) against that image.
 `scripts/test.sh dev` runs the local-dev smoke in
 [`scripts/dev-smoke.sh`](scripts/dev-smoke.sh) against that same image.
 It is not part of `all`. The amd64 GitHub Actions job runs

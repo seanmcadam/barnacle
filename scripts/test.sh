@@ -40,7 +40,7 @@ Stages, in this order when more than one is named (default: all):
   vet           go vet ./...
   unit          CGO_ENABLED=1 go test -race -coverprofile=coverage.out ./...
   docker        buildx build for --arch (default: host), version and SIGTERM checks
-  integration   integration/ping.sh, integration/snmp.sh, integration/service.sh
+  integration   integration/ping.sh, integration/snmp.sh, integration/service.sh, integration/ssh.sh
   dev           scripts/dev-smoke.sh against the barnacle:ci image (not part of all)
   all           lint, fmt, vet, unit, docker, integration
 
@@ -405,7 +405,7 @@ stage_integration() {
     echo "test.sh: run: scripts/test.sh --arch ${arch} docker" >&2
     exit 1
   fi
-  for script in ping.sh snmp.sh service.sh; do
+  for script in ping.sh snmp.sh service.sh ssh.sh; do
     if ! sh "${ROOT}/integration/${script}"; then
       echo "test.sh: integration/${script} failed" >&2
       exit 1

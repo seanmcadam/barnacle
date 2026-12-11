@@ -1,0 +1,9 @@
+device=/dev/sdb protocol=sat health=pass temperature=31 power_on_hours=200
+id5_reallocated=7
+id187_reported_uncorrect=8
+id188_command_timeout=9
+id197_pending=10
+id198_offline_uncorrectable=11
+id199_udma_crc=12
+error_log_count=0
+self_test=pass

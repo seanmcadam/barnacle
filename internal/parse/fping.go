@@ -7,9 +7,10 @@
 
 // Package parse holds pure parsers. Collectors hand them bytes and store
 // the values they return. fping is the M3 parser. /proc and thermal-zone
-// text is the M6 host parser, shared with the later SSH Linux collector.
-// SNMP counters are integers from the agent, not text, so they are not
-// parsed here. Later milestones add syslog, traps, and smartctl.
+// text is the M6 host parser, reused by the SSH Linux collector. df,
+// macOS, Windows CIM, and smartctl JSON are parsed here too. SNMP
+// counters are integers from the agent, not text. Syslog and traps are
+// later milestones.
 package parse
 
 import (

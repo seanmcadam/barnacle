@@ -9,9 +9,11 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -241,6 +243,24 @@ func TestEmptyObjectNormalizes(t *testing.T) {
 	}
 }
 
+func TestSaveErrExplainsBusyMount(t *testing.T) {
+	err := saveErr("/config/config.json", syscall.EBUSY)
+	if !errors.Is(err, syscall.EBUSY) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(err.Error(), "mount the config directory") || !strings.Contains(err.Error(), "not the config file alone") {
+		t.Fatal(err)
+	}
+	ro := saveErr("/config/config.json", syscall.EROFS)
+	if !errors.Is(ro, syscall.EROFS) || !strings.Contains(ro.Error(), "writable") {
+		t.Fatal(ro)
+	}
+	other := saveErr("/config/config.json", errors.New("disk full"))
+	if strings.Contains(other.Error(), "mount the config directory") {
+		t.Fatal(other)
+	}
+}
+
 func TestDefaultPaths(t *testing.T) {
 	if DefaultPath != "/config/config.json" {
 		t.Fatal(DefaultPath)
@@ -268,8 +288,25 @@ func TestBundleWithoutEnvelopeMatchesConfig(t *testing.T) {
 	}
 }
 
+func TestSSHIntegrationConfig(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "integration", "ssh-config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Targets) != 1 || cfg.Targets[0].SSH == nil || cfg.Targets[0].SSH.Profile != ProfileLinux {
+		t.Fatalf("%+v", cfg.Targets)
+	}
+	if !cfg.Targets[0].SSH.SMART.Enabled || cfg.Targets[0].SSH.KeyID != "ci" || cfg.Targets[0].SSH.HostKey != "" {
+		t.Fatalf("%+v", cfg.Targets[0].SSH)
+	}
+}
+
 func TestIntegrationConfig(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "integration", "config.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "integration", "config", "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

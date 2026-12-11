@@ -49,6 +49,69 @@ const (
 	// MetricIfOutErrors is outbound interface errors per second.
 	MetricIfOutErrors = "if_out_errors_per_second"
 
+	// LabelDisk is the SMART or CIM disk name.
+	LabelDisk = "disk"
+
+	// MetricLoad1 is the 1-minute load average.
+	MetricLoad1 = "load1"
+	// MetricLoad5 is the 5-minute load average.
+	MetricLoad5 = "load5"
+	// MetricLoad15 is the 15-minute load average.
+	MetricLoad15 = "load15"
+	// MetricCPUPercent is CPU busy time as a percent of the interval.
+	MetricCPUPercent = "cpu_percent"
+	// MetricMemTotalBytes is installed memory, in bytes.
+	MetricMemTotalBytes = "mem_total_bytes"
+	// MetricMemUsedBytes is memory that is not available, in bytes.
+	MetricMemUsedBytes = "mem_used_bytes"
+	// MetricDiskUsedBytes is filesystem space used, in bytes.
+	MetricDiskUsedBytes = "disk_used_bytes"
+	// MetricDiskFreeBytes is filesystem space available, in bytes.
+	MetricDiskFreeBytes = "disk_free_bytes"
+	// MetricNetRxBytes is received octets, as a counter gauge.
+	MetricNetRxBytes = "net_rx_bytes"
+	// MetricNetTxBytes is transmitted octets, as a counter gauge.
+	MetricNetTxBytes = "net_tx_bytes"
+	// MetricNetRxBps is received octets per second.
+	MetricNetRxBps = "net_rx_bytes_per_second"
+	// MetricNetTxBps is transmitted octets per second.
+	MetricNetTxBps = "net_tx_bytes_per_second"
+
+	// MetricSmartHealthOK is 1 when the SMART health check passed and 0 when it failed.
+	MetricSmartHealthOK = "smart_health_ok"
+	// MetricSmartTemperatureC is the disk temperature in Celsius.
+	MetricSmartTemperatureC = "smart_temperature_celsius"
+	// MetricSmartPowerOnHours is the accumulated power-on time, in hours.
+	MetricSmartPowerOnHours = "smart_power_on_hours"
+	// MetricSmartReallocated is ATA attribute 5, Reallocated_Sector_Ct.
+	MetricSmartReallocated = "smart_reallocated_sectors"
+	// MetricSmartReportedUncorrect is ATA attribute 187, Reported_Uncorrect.
+	MetricSmartReportedUncorrect = "smart_reported_uncorrect"
+	// MetricSmartCommandTimeout is ATA attribute 188, Command_Timeout.
+	MetricSmartCommandTimeout = "smart_command_timeout"
+	// MetricSmartPending is ATA attribute 197, Current_Pending_Sector.
+	MetricSmartPending = "smart_pending_sectors"
+	// MetricSmartOfflineUncorrectable is ATA attribute 198, Offline_Uncorrectable.
+	MetricSmartOfflineUncorrectable = "smart_offline_uncorrectable"
+	// MetricSmartUDMACRC is ATA attribute 199, UDMA_CRC_Error_Count.
+	MetricSmartUDMACRC = "smart_udma_crc"
+	// MetricSmartCriticalWarning is the NVMe critical warning bitfield.
+	MetricSmartCriticalWarning = "smart_critical_warning"
+	// MetricSmartMediaErrors is the NVMe media error count.
+	MetricSmartMediaErrors = "smart_media_errors"
+	// MetricSmartErrLogEntries is the NVMe error log entry count.
+	MetricSmartErrLogEntries = "smart_num_err_log_entries"
+	// MetricSmartPercentageUsed is the NVMe percentage used.
+	MetricSmartPercentageUsed = "smart_percentage_used"
+	// MetricSmartAvailableSpare is the NVMe available spare percent.
+	MetricSmartAvailableSpare = "smart_available_spare"
+	// MetricSmartSpareThreshold is the NVMe available spare threshold percent.
+	MetricSmartSpareThreshold = "smart_available_spare_threshold"
+	// MetricSmartSelfTestOK is 1 when the newest self-test passed and 0 when it failed.
+	MetricSmartSelfTestOK = "smart_self_test_ok"
+	// MetricSmartErrorLogCount is the ATA summary error log count.
+	MetricSmartErrorLogCount = "smart_error_log_count"
+
 	// MetricProbeFail is 0 when a service or host poll succeeded and 1 when
 	// it failed. Ping keeps using MetricPingUnreachable for the same role.
 	MetricProbeFail = "probe_fail"

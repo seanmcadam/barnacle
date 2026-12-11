@@ -1,0 +1,5 @@
+# source: fixture macOS netstat -ib
+Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll
+lo0        16384 <Link#1>                        100     0       1000      110     0       2000     0
+en0        1500  <Link#6>    aa:bb:cc:dd:ee:ff  200     1       3000      150     2       4000     0
+en0        1500  fe80::/64   fe80::1            200     -       3000      150     -       4000     -

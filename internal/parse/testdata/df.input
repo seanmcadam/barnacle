@@ -1,0 +1,5 @@
+# source: fixture POSIX df -P
+Filesystem     1024-blocks      Used Available Capacity Mounted on
+/dev/sda1         1000000    400000    500000      45% /
+tmpfs               65536         0     65536       0% /dev/shm
+/dev/sdb1          200000     50000    140000      27% /mnt/my disk

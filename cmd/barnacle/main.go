@@ -92,12 +92,17 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 			logger.Printf("storage close: %v", err)
 		}
 	}()
-	sched, err := buildScheduler(cfg, store, clk, logger)
+	keys, slots, err := openRuntimeKeys(cfg, path, logger)
 	if err != nil {
 		logger.Print(err)
 		return 1
 	}
-	webSrv, err := buildWeb(cfg, path, store, clk, persistent, logger)
+	sched, err := buildScheduler(cfg, store, clk, logger, slots)
+	if err != nil {
+		logger.Print(err)
+		return 1
+	}
+	webSrv, err := buildWeb(cfg, path, store, clk, persistent, logger, keys, slots)
 	if err != nil {
 		logger.Print(err)
 		return 1
