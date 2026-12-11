@@ -78,6 +78,8 @@ a.tile-red { background: var(--red); }
 table { border-collapse: collapse; background: #fff; }
 th, td { padding: 0.35rem 0.7rem; border: 1px solid var(--line); text-align: left; }
 form.signout { padding: 1rem; }
+p.more { padding: 0.25rem 1rem 1rem; }
+table { margin: 0.5rem 0 1.25rem; }
 form label { display: block; margin: 0.5rem 0; }
 p.error { color: #9f1239; }
 div.region {

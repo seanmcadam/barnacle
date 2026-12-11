@@ -203,6 +203,22 @@ func rollupKind(width time.Duration) (byte, int64, error) {
 	}
 }
 
+// ListLogs returns events in the time range, ordered by time.
+func (d *DB) ListLogs(ctx context.Context, start, end time.Time) ([]model.LogEvent, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []model.LogEvent
+	err := d.queryTimed(ctx, prefixLog, start, end, func(ts int64, v []byte) error {
+		event, err := decodeLog(v, instant(ts))
+		if err != nil {
+			return err
+		}
+		out = append(out, event)
+		return nil
+	})
+	return out, err
+}
+
 // QueryLogs returns events for host and severity, ordered by time.
 func (d *DB) QueryLogs(ctx context.Context, host string, severity int, start, end time.Time) ([]model.LogEvent, error) {
 	d.mu.Lock()

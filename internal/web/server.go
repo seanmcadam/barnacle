@@ -195,6 +195,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /device/{name}", s.device)
 	protected.HandleFunc("GET /report", s.report)
 	protected.HandleFunc("GET /status", s.status)
+	protected.HandleFunc("GET /logs", s.logs)
 	protected.HandleFunc("GET /graph/{kind}", s.graph)
 	protected.HandleFunc("POST /graph/renderer", s.postRenderer)
 	protected.HandleFunc("POST /graph/{kind}/selection", s.postSelection)

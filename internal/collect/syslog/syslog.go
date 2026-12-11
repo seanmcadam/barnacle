@@ -1,0 +1,303 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package syslog receives RFC 3164 and RFC 5424 messages and writes log
+// events. TCP accepts RFC 6587 octet-counting and newline framing. The
+// receiver writes to storage and does not read it.
+package syslog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/alert"
+	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect/listen"
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/parse"
+)
+
+const readWait = 500 * time.Millisecond
+
+// LogWriter is the storage write the receiver is allowed to call.
+type LogWriter interface {
+	AppendLogs(ctx context.Context, events []model.LogEvent) error
+}
+
+// Alerter stores an alert and notifies. The scheduler implements it.
+type Alerter interface {
+	Alert(ctx context.Context, al model.Alert) error
+}
+
+// Receiver listens for syslog.
+// A nil Net uses listen.System. A nil Clock uses the host clock.
+type Receiver struct {
+	UDP    string
+	TCP    string
+	Store  LogWriter
+	Clock  clock.Clock
+	Net    listen.Network
+	Rules  []alert.Rule
+	Alerts Alerter
+	Log    *log.Logger
+
+	mu  sync.Mutex
+	udp listen.PacketConn
+	tcp listen.Listener
+}
+
+// Bind opens the configured sockets. Serve reads them until Close or the
+// context ends. Bind does not start reading.
+func (r *Receiver) Bind() error {
+	if r.Store == nil {
+		return fmt.Errorf("syslog: store is required")
+	}
+	netw := r.Net
+	if netw == nil {
+		netw = listen.System{}
+	}
+	if r.UDP != "" {
+		pc, err := netw.ListenPacket("udp", r.UDP)
+		if err != nil {
+			return fmt.Errorf("syslog: udp %s: %w", r.UDP, err)
+		}
+		r.udp = pc
+		r.logf("syslog udp %s", pc.LocalAddr())
+	}
+	if r.TCP != "" {
+		ln, err := netw.Listen("tcp", r.TCP)
+		if err != nil {
+			_ = r.Close()
+			return fmt.Errorf("syslog: tcp %s: %w", r.TCP, err)
+		}
+		r.tcp = ln
+		r.logf("syslog tcp %s", ln.Addr())
+	}
+	if r.udp == nil && r.tcp == nil {
+		return fmt.Errorf("syslog: no listen address")
+	}
+	return nil
+}
+
+// Serve reads until ctx is cancelled. Close unblocks it.
+func (r *Receiver) Serve(ctx context.Context) error {
+	r.mu.Lock()
+	udp, tcp := r.udp, r.tcp
+	r.mu.Unlock()
+	if udp == nil && tcp == nil {
+		return nil
+	}
+	var wg sync.WaitGroup
+	errCh := make(chan error, 2)
+	if udp != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errCh <- r.serveUDP(ctx, udp)
+		}()
+	}
+	if tcp != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errCh <- r.serveTCP(ctx, tcp)
+		}()
+	}
+	<-ctx.Done()
+	_ = r.Close()
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close closes the sockets. A second call is a no-op.
+func (r *Receiver) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var err error
+	if r.udp != nil {
+		err = r.udp.Close()
+		r.udp = nil
+	}
+	if r.tcp != nil {
+		if cerr := r.tcp.Close(); err == nil {
+			err = cerr
+		}
+		r.tcp = nil
+	}
+	return err
+}
+
+func (r *Receiver) serveUDP(ctx context.Context, conn listen.PacketConn) error {
+	buf := make([]byte, parse.MaxSyslog)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(readWait))
+		n, addr, err := conn.ReadFrom(buf)
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+				return nil
+			}
+			if isTimeout(err) {
+				continue
+			}
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		payload := append([]byte(nil), buf[:n]...)
+		if err := r.ingest(ctx, payload, addr); err != nil {
+			r.logf("syslog udp: %v", err)
+		}
+	}
+}
+
+func (r *Receiver) serveTCP(ctx context.Context, ln listen.Listener) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil
+		}
+		conn, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		go r.serveConn(ctx, conn)
+	}
+}
+
+func (r *Receiver) serveConn(ctx context.Context, conn listen.Conn) {
+	defer func() { _ = conn.Close() }()
+	buf := make([]byte, 0, 1024)
+	tmp := make([]byte, 512)
+	remote := conn.RemoteAddr()
+	for {
+		if err := ctx.Err(); err != nil {
+			return
+		}
+		n, err := conn.Read(tmp)
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+			var ferr error
+			buf, ferr = r.drain(ctx, buf, remote)
+			if ferr != nil {
+				r.logf("syslog tcp: %v", ferr)
+				return
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				frame, ferr := flushFrame(buf)
+				if ferr != nil {
+					r.logf("syslog tcp: %v", ferr)
+					return
+				}
+				if len(frame) > 0 {
+					if ierr := r.ingest(ctx, frame, remote); ierr != nil {
+						r.logf("syslog tcp: %v", ierr)
+					}
+				}
+			}
+			return
+		}
+	}
+}
+
+func (r *Receiver) drain(ctx context.Context, buf []byte, remote net.Addr) ([]byte, error) {
+	for {
+		frame, rest, needMore, err := nextFrame(buf)
+		if err != nil {
+			return nil, err
+		}
+		if needMore {
+			return rest, nil
+		}
+		if len(frame) == 0 {
+			buf = rest
+			continue
+		}
+		if err := r.ingest(ctx, frame, remote); err != nil {
+			r.logf("syslog tcp: %v", err)
+		}
+		buf = rest
+	}
+}
+
+func (r *Receiver) ingest(ctx context.Context, payload []byte, remote net.Addr) error {
+	now := r.now()
+	msg, err := parse.ParseSyslog(payload, now)
+	if err != nil {
+		return err
+	}
+	if msg.Host == "" {
+		msg.Host = hostOf(remote)
+	}
+	event := model.LogEvent{
+		Time:     msg.Time,
+		Host:     msg.Host,
+		Facility: msg.Facility,
+		Severity: msg.Severity,
+		Message:  msg.Message,
+	}
+	if err := r.Store.AppendLogs(ctx, []model.LogEvent{event}); err != nil {
+		return err
+	}
+	if r.Alerts == nil {
+		return nil
+	}
+	for _, al := range alert.MatchLog(r.Rules, event) {
+		if err := r.Alerts.Alert(ctx, al); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Receiver) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return clock.Real{}.Now()
+}
+
+func (r *Receiver) logf(format string, args ...any) {
+	if r.Log != nil {
+		r.Log.Printf(format, args...)
+	}
+}
+
+func hostOf(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return addr.String()
+	}
+	return host
+}
+
+func isTimeout(err error) bool {
+	ne, ok := err.(net.Error)
+	return ok && ne.Timeout()
+}

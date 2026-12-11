@@ -116,5 +116,13 @@
         ]
       }
     }
+  ],
+  "rules": [
+    {
+      "name": "integration",
+      "host": "ci-sender",
+      "severity": 5,
+      "message": "barnacle-integration"
+    }
   ]
 }

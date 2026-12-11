@@ -29,11 +29,14 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/smart"
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
+	"github.com/seanmcadam/barnacle/internal/collect/syslog"
+	"github.com/seanmcadam/barnacle/internal/collect/trap"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/notify"
 	"github.com/seanmcadam/barnacle/internal/notify/null"
+	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/preflight"
 	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
@@ -476,6 +479,91 @@ func notifierFrom(cfg config.Config, logger *log.Logger) (notify.Notifier, error
 		return null.Notifier{Debug: debugEnabled(), Log: logger}, nil
 	default:
 		return nil, fmt.Errorf("barnacle: notifier %q", cfg.Notifier)
+	}
+}
+
+// listener is a syslog or trap receiver. It writes to the store and does
+// not read it. Bind opens the socket. Serve blocks until ctx is cancelled.
+type listener interface {
+	Bind() error
+	Serve(ctx context.Context) error
+	Close() error
+}
+
+func buildReceivers(cfg config.Config, store storage.Store, clk clock.Clock, sched *collect.Scheduler, logger *log.Logger) ([]listener, error) {
+	rules, err := compileRules(cfg.Rules)
+	if err != nil {
+		return nil, err
+	}
+	var out []listener
+	if cfg.Syslog.On() {
+		out = append(out, &syslog.Receiver{
+			UDP:    cfg.Syslog.UDP,
+			TCP:    cfg.Syslog.TCP,
+			Store:  store,
+			Clock:  clk,
+			Rules:  rules,
+			Alerts: sched,
+			Log:    logger,
+		})
+	}
+	if cfg.Traps.On() {
+		out = append(out, &trap.Receiver{
+			Listen:   cfg.Traps.Listen,
+			Store:    store,
+			Clock:    clk,
+			Rules:    rules,
+			Alerts:   sched,
+			Links:    sched,
+			Devices:  trapDevices(cfg),
+			Security: trapSecurity(cfg.Traps),
+			Log:      logger,
+		})
+	}
+	return out, nil
+}
+
+func compileRules(rules []config.Rule) ([]alert.Rule, error) {
+	specs := make([]alert.RuleSpec, len(rules))
+	for i, rule := range rules {
+		specs[i] = alert.RuleSpec{
+			Name:     rule.Name,
+			Host:     rule.Host,
+			Severity: rule.Severity,
+			Facility: rule.Facility,
+			OID:      rule.OID,
+			Message:  rule.Message,
+		}
+	}
+	return alert.Compile(specs)
+}
+
+func trapDevices(cfg config.Config) []trap.Device {
+	var devices []trap.Device
+	for _, target := range cfg.Targets {
+		if target.SNMP == nil {
+			continue
+		}
+		dev := trap.Device{Name: target.Name, Address: target.Address}
+		for _, iface := range target.SNMP.Interfaces {
+			dev.Ifaces = append(dev.Ifaces, trap.Iface{Name: iface.Name, Index: iface.Index})
+		}
+		if len(dev.Ifaces) > 0 {
+			devices = append(devices, dev)
+		}
+	}
+	return devices
+}
+
+func trapSecurity(cfg config.Traps) parse.Security {
+	return parse.Security{
+		Community:    cfg.Community,
+		User:         cfg.User,
+		AuthProtocol: cfg.AuthProtocol,
+		AuthPass:     cfg.AuthPass,
+		PrivProtocol: cfg.PrivProtocol,
+		PrivPass:     cfg.PrivPass,
+		EngineID:     cfg.EngineID,
 	}
 }
 

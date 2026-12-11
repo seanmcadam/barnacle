@@ -89,6 +89,10 @@ type Store interface {
 	// QueryLogs returns events for one host and severity, ordered by time.
 	QueryLogs(ctx context.Context, host string, severity int, start, end time.Time) ([]model.LogEvent, error)
 
+	// ListLogs returns events in the time range, ordered by time, for every
+	// host and severity. The host/severity index is QueryLogs.
+	ListLogs(ctx context.Context, start, end time.Time) ([]model.LogEvent, error)
+
 	// PutOutage inserts or replaces the outage for this target and start.
 	// End may be zero while the outage is open.
 	PutOutage(ctx context.Context, outage model.Outage) error

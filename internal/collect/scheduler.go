@@ -18,7 +18,9 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/alert"
@@ -96,6 +98,7 @@ type Scheduler struct {
 	policies   map[string]Policy
 	log        *log.Logger
 
+	mu     sync.Mutex
 	loaded bool
 	states map[string]updown.State
 	levels map[levelKey]alert.Level
@@ -184,7 +187,10 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.load(ctx); err != nil {
+	s.mu.Lock()
+	err := s.load(ctx)
+	s.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	var first error
@@ -220,6 +226,11 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 	now := s.clock.Now()
 	if len(res.Samples) > 0 {
 		now = res.Samples[0].Time
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(ctx); err != nil {
+		return err
 	}
 	if err := s.evaluate(ctx, c.Name(), res.Samples); err != nil {
 		return err
@@ -296,6 +307,62 @@ func hasLabels(have, want []model.Label) bool {
 	return true
 }
 
+// Alert stores alert and then notifies. A notifier error is logged and
+// the stored alert stays. Receivers call this for rule matches.
+func (s *Scheduler) Alert(ctx context.Context, al model.Alert) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.emit(ctx, al)
+}
+
+// ApplyLink feeds one linkDown or linkUp into the up/down machine.
+// A trap is an edge, so one linkDown marks the interface down and one
+// linkUp marks it up. The outage target is the device/interface name the
+// caller passes. ApplyLink reads the open outage so a restart keeps Down.
+func (s *Scheduler) ApplyLink(ctx context.Context, target string, up bool, at time.Time) error {
+	if target == "" {
+		return errors.New("collect: empty link target")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(ctx); err != nil {
+		return err
+	}
+	state, ok := s.states[target]
+	if !ok {
+		loaded, err := s.readState(ctx, target)
+		if err != nil {
+			return err
+		}
+		state = loaded
+	}
+	step := updown.Step(state, up, at, 1, 1, target)
+	if step.Alert != nil {
+		if up {
+			step.Alert.Message = "link up"
+		} else {
+			step.Alert.Message = "link down"
+		}
+	}
+	if step.Outage != nil {
+		if err := s.store.PutOutage(ctx, *step.Outage); err != nil {
+			return err
+		}
+		if step.Outage.End.IsZero() {
+			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
+		} else {
+			s.logf("outage close target=%s start=%s end=%s duration=%s",
+				step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano),
+				step.Outage.End.UTC().Format(time.RFC3339Nano), step.Outage.Duration())
+		}
+	}
+	s.states[target] = step.State
+	if step.Alert != nil {
+		return s.emit(ctx, *step.Alert)
+	}
+	return nil
+}
+
 func (s *Scheduler) emit(ctx context.Context, al model.Alert) error {
 	if err := s.store.AppendAlerts(ctx, []model.Alert{al}); err != nil {
 		return err
@@ -311,26 +378,9 @@ func (s *Scheduler) load(ctx context.Context) error {
 		return nil
 	}
 	for _, c := range s.collectors {
-		outages, err := s.store.ListOutages(ctx, c.Name())
+		state, err := s.readState(ctx, c.Name())
 		if err != nil {
 			return err
-		}
-		state := updown.State{Status: updown.StatusUp}
-		var open *model.Outage
-		for i := range outages {
-			if !outages[i].End.IsZero() {
-				continue
-			}
-			if open == nil || outages[i].Start.After(open.Start) {
-				open = &outages[i]
-			}
-		}
-		if open != nil {
-			state = updown.State{
-				Status:      updown.StatusDown,
-				Since:       open.Start,
-				OutageStart: open.Start,
-			}
 		}
 		s.states[c.Name()] = state
 	}
@@ -351,6 +401,32 @@ func (s *Scheduler) load(ctx context.Context) error {
 	}
 	s.loaded = true
 	return nil
+}
+
+// readState loads one target. The caller holds s.mu.
+func (s *Scheduler) readState(ctx context.Context, name string) (updown.State, error) {
+	outages, err := s.store.ListOutages(ctx, name)
+	if err != nil {
+		return updown.State{}, err
+	}
+	state := updown.State{Status: updown.StatusUp}
+	var open *model.Outage
+	for i := range outages {
+		if !outages[i].End.IsZero() {
+			continue
+		}
+		if open == nil || outages[i].Start.After(open.Start) {
+			open = &outages[i]
+		}
+	}
+	if open != nil {
+		state = updown.State{
+			Status:      updown.StatusDown,
+			Since:       open.Start,
+			OutageStart: open.Start,
+		}
+	}
+	return state, nil
 }
 
 func (s *Scheduler) logf(format string, args ...any) {

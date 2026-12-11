@@ -8,9 +8,12 @@
 package parse
 
 import (
+	"encoding/hex"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/seanmcadam/barnacle/internal/testutil"
 )
@@ -167,6 +170,86 @@ func FuzzParseTemp(f *testing.F) {
 			t.Fatalf("not deterministic: %v %v then %v %v", first, err1, second, err2)
 		}
 	})
+}
+
+func FuzzParseSyslog(f *testing.F) {
+	addTextSeeds(f, "syslog-*.input")
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	f.Add([]byte("<34>Oct 11 22:14:15 host msg"))
+	f.Add([]byte("<34>1 2003-10-11T22:14:15.003Z host app - - - msg"))
+	f.Add([]byte(nil))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		first, err1 := ParseSyslog(data, now)
+		second, err2 := ParseSyslog(data, now)
+		if (err1 == nil) != (err2 == nil) || first != second {
+			t.Fatalf("not deterministic: %+v %v then %+v %v", first, err1, second, err2)
+		}
+		if err1 != nil {
+			return
+		}
+		if first.Facility < 0 || first.Facility > 23 || first.Severity < 0 || first.Severity > 7 {
+			t.Fatalf("%+v", first)
+		}
+		if first.Version != 0 && first.Version != 1 {
+			t.Fatalf("version %d", first.Version)
+		}
+	})
+}
+
+func FuzzParseTrap(f *testing.F) {
+	matches, err := filepath.Glob(filepath.Join("testdata", "trap-*.input"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	if len(matches) == 0 {
+		f.Fatal("no trap seeds")
+	}
+	for _, path := range matches {
+		_, body, err := testutil.ReadInput(path)
+		if err != nil {
+			f.Fatal(err)
+		}
+		raw, err := hex.DecodeString(strings.TrimSpace(string(body)))
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(raw)
+	}
+	f.Add([]byte(nil))
+	f.Add([]byte{0x30, 0x03, 0x02, 0x01, 0x01})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		first, err1 := ParseTrap(data, Security{})
+		second, err2 := ParseTrap(data, Security{})
+		if (err1 == nil) != (err2 == nil) || !reflect.DeepEqual(first, second) {
+			t.Fatalf("not deterministic: %v %v", err1, err2)
+		}
+		if err1 != nil {
+			return
+		}
+		if first.OID == "" && first.Name != "" {
+			t.Fatalf("name without oid %+v", first)
+		}
+		if _, ok := StandardName(first.OID); ok && first.Name == "" {
+			t.Fatalf("unnamed standard %+v", first)
+		}
+	})
+}
+
+func addTextSeeds(f *testing.F, pattern string) {
+	matches, err := filepath.Glob(filepath.Join("testdata", pattern))
+	if err != nil {
+		f.Fatal(err)
+	}
+	if len(matches) == 0 {
+		f.Fatalf("no seeds for %s", pattern)
+	}
+	for _, path := range matches {
+		_, body, err := testutil.ReadInput(path)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(body)
+	}
 }
 
 func addProcSeeds(f *testing.F, pattern string) {

@@ -285,6 +285,13 @@ type Outage struct {
 	End    time.Time
 }
 
+// LinkTarget is the outage target for one interface on a device.
+// linkDown and linkUp use it so an interface outage does not replace the
+// device's own up/down row. The slash is not a legal device name.
+func LinkTarget(device, iface string) string {
+	return device + "/" + iface
+}
+
 // Duration is the time from Start to End. An open outage, or an outage
 // whose end is before its start, has duration 0. Callers that need the
 // length of an open outage subtract Start from their own clock.

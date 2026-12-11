@@ -1,11 +1,14 @@
 # Local development stack. scripts/dev.sh is the entry point.
 # This is not the production deploy. Production stays compose.yaml.
 #
-# Barnacle uses the host network so fping, DNS, HTTP, and SNMP reach LAN
-# addresses from a Linux workstation. The UI listens on
-# BARNACLE_DEV_BIND:BARNACLE_DEV_PORT (default 127.0.0.1:8080). The
-# container runs as root so ICMP can use NET_RAW. Config, keys, and the
-# metric store are bind mounts from BARNACLE_DEV_DIR.
+# Barnacle uses the host network so fping, DNS, HTTP, SNMP, syslog, and
+# traps reach the workstation. The UI listens on
+# BARNACLE_DEV_BIND:BARNACLE_DEV_PORT (default 127.0.0.1:8080). Syslog
+# listens on 514/udp and 514/tcp, and SNMP traps on 162/udp, on the host.
+# Stop host rsyslog if it already owns 514. The container runs as root so
+# ICMP can use NET_RAW. NET_BIND_SERVICE covers 514 and 162 if the process
+# is not root. Config, keys, and the metric store are bind mounts from
+# BARNACLE_DEV_DIR.
 #
 # The grafana profile is optional. Its datasource file is written by
 # scripts/dev.sh into the dev directory. Dashboards come from deploy/grafana.
@@ -25,6 +28,7 @@ services:
     network_mode: host
     cap_add:
       - NET_RAW
+      - NET_BIND_SERVICE
     environment:
       BARNACLE_CONFIG: /config/config.json
       BARNACLE_LISTEN: ${BARNACLE_DEV_BIND:-127.0.0.1}:${BARNACLE_DEV_PORT:-8080}

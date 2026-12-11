@@ -15,6 +15,9 @@ services:
     pull_policy: never
     cap_add:
       - NET_RAW
+      - NET_BIND_SERVICE
+    environment:
+      BARNACLE_DEBUG: ${BARNACLE_DEBUG:-}
     volumes:
       - integ-data:/data
       # Writable directory holding a copy of config.json. Barnacle
@@ -25,6 +28,9 @@ services:
       - ${CI_CONFIG_DIR:?set CI_CONFIG_DIR}:/config
     ports:
       - "127.0.0.1::8080"
+      - "127.0.0.1::514/udp"
+      - "127.0.0.1::514/tcp"
+      - "127.0.0.1::162/udp"
     depends_on:
       - answer
       - web
@@ -37,7 +43,7 @@ services:
       - ./web.sh:/web.sh:ro
     command: ["/bin/sh", "/web.sh"]
   snmp:
-    profiles: ["snmp"]
+    profiles: ["snmp", "syslog"]
     image: alpine:3.25
     volumes:
       - ./snmpd.sh:/snmpd.sh:ro

@@ -31,6 +31,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -155,6 +156,13 @@ const (
 	// DefaultHTTPMethod is the method when method is empty.
 	DefaultHTTPMethod = "GET"
 
+	// DefaultSyslogUDP is the UDP listen address when syslog.udp is empty.
+	DefaultSyslogUDP = ":514"
+	// DefaultSyslogTCP is the TCP listen address when syslog.tcp is empty.
+	DefaultSyslogTCP = ":514"
+	// DefaultTrapListen is the UDP listen address when traps.listen is empty.
+	DefaultTrapListen = ":162"
+
 	// MatchSubstring passes when the body contains the expression.
 	MatchSubstring = "substring"
 	// MatchRegex passes when the body matches a RE2 expression.
@@ -195,6 +203,52 @@ type Config struct {
 	Checks []Check `json:"checks"`
 	// Targets are the devices to ping. Thresholds are per target.
 	Targets []Target `json:"targets"`
+	// Syslog receives RFC 3164 and RFC 5424. A missing enabled flag means on.
+	Syslog Syslog `json:"syslog"`
+	// Traps receives SNMP notifications. A missing enabled flag means on.
+	Traps Traps `json:"traps"`
+	// Rules are log and trap alert rules. None are built in.
+	Rules []Rule `json:"rules"`
+}
+
+// Syslog is the inbound syslog receiver (requirement 12.1).
+type Syslog struct {
+	Enabled *bool  `json:"enabled"`
+	UDP     string `json:"udp"`
+	TCP     string `json:"tcp"`
+}
+
+// On reports whether the receiver should bind.
+func (s Syslog) On() bool { return s.Enabled != nil && *s.Enabled }
+
+// Traps is the inbound SNMP trap receiver (requirement 12.2).
+// An empty community accepts any v1 or v2c community. User enables v3.
+type Traps struct {
+	Enabled      *bool  `json:"enabled"`
+	Listen       string `json:"listen"`
+	Community    string `json:"community,omitempty"`
+	User         string `json:"user,omitempty"`
+	AuthProtocol string `json:"authProtocol,omitempty"`
+	AuthPass     string `json:"authPass,omitempty"`
+	PrivProtocol string `json:"privProtocol,omitempty"`
+	PrivPass     string `json:"privPass,omitempty"`
+	EngineID     string `json:"engineId,omitempty"`
+}
+
+// On reports whether the receiver should bind.
+func (t Traps) On() bool { return t.Enabled != nil && *t.Enabled }
+
+// Rule matches a stored log or trap and raises an alert (requirement 12.3).
+// A set severity is the least-severe syslog level that still matches:
+// a higher number is less severe and does not fire. Empty fields are
+// wildcards. Message is a RE2 expression. OID is an exact numeric OID.
+type Rule struct {
+	Name     string `json:"name"`
+	Host     string `json:"host,omitempty"`
+	Severity *int   `json:"severity,omitempty"`
+	Facility *int   `json:"facility,omitempty"`
+	OID      string `json:"oid,omitempty"`
+	Message  string `json:"message,omitempty"`
 }
 
 // Grafana is where d-solo panels are loaded from.
@@ -450,8 +504,20 @@ func Default() Config {
 		},
 		Checks:  []Check{},
 		Targets: []Target{},
+		Syslog: Syslog{
+			Enabled: flag(true),
+			UDP:     DefaultSyslogUDP,
+			TCP:     DefaultSyslogTCP,
+		},
+		Traps: Traps{
+			Enabled: flag(true),
+			Listen:  DefaultTrapListen,
+		},
+		Rules: []Rule{},
 	}
 }
+
+func flag(v bool) *bool { return &v }
 
 // PollInterval parses Interval. Call it on a config that has been validated.
 func (c Config) PollInterval() (time.Duration, error) {
@@ -712,6 +778,11 @@ func (c *Config) prepare() {
 	if c.Checks == nil {
 		c.Checks = []Check{}
 	}
+	c.Syslog.prepare()
+	c.Traps.prepare()
+	if c.Rules == nil {
+		c.Rules = []Rule{}
+	}
 	for i := range c.Checks {
 		c.Checks[i].prepare()
 	}
@@ -920,6 +991,148 @@ func (c Config) validate() error {
 	}
 	if err := validGrafana(c.Grafana); err != nil {
 		return err
+	}
+	if err := c.Syslog.validate(); err != nil {
+		return err
+	}
+	if err := c.Traps.validate(); err != nil {
+		return err
+	}
+	seenRule := make(map[string]struct{}, len(c.Rules))
+	for _, rule := range c.Rules {
+		if err := rule.validate(); err != nil {
+			return err
+		}
+		if _, ok := seenRule[rule.Name]; ok {
+			return fmt.Errorf("config: duplicate rule %q", rule.Name)
+		}
+		seenRule[rule.Name] = struct{}{}
+	}
+	return nil
+}
+
+func (s *Syslog) prepare() {
+	if s.Enabled == nil {
+		s.Enabled = flag(true)
+	}
+	if s.UDP == "" {
+		s.UDP = DefaultSyslogUDP
+	}
+	if s.TCP == "" {
+		s.TCP = DefaultSyslogTCP
+	}
+}
+
+func (s Syslog) validate() error {
+	if err := validListen(s.UDP); err != nil {
+		return fmt.Errorf("config: syslog.udp %s", s.UDP)
+	}
+	if err := validListen(s.TCP); err != nil {
+		return fmt.Errorf("config: syslog.tcp %s", s.TCP)
+	}
+	return nil
+}
+
+func (t *Traps) prepare() {
+	if t.Enabled == nil {
+		t.Enabled = flag(true)
+	}
+	if t.Listen == "" {
+		t.Listen = DefaultTrapListen
+	}
+}
+
+func (t Traps) validate() error {
+	if err := validListen(t.Listen); err != nil {
+		return fmt.Errorf("config: traps.listen %s", t.Listen)
+	}
+	if t.Community != "" {
+		if err := validCommunity(t.Community); err != nil {
+			return err
+		}
+	}
+	if t.User == "" {
+		if t.AuthProtocol != "" || t.AuthPass != "" || t.PrivProtocol != "" || t.PrivPass != "" || t.EngineID != "" {
+			return errors.New("config: traps v3 fields require user")
+		}
+		return nil
+	}
+	if err := validToken("traps.user", t.User, 32); err != nil {
+		return err
+	}
+	if err := validAuth(t.AuthProtocol, t.AuthPass); err != nil {
+		return fmt.Errorf("config: traps %w", err)
+	}
+	if err := validPriv(t.PrivProtocol, t.PrivPass, t.AuthProtocol); err != nil {
+		return fmt.Errorf("config: traps %w", err)
+	}
+	if t.EngineID != "" {
+		if len(t.EngineID) > 64 {
+			return fmt.Errorf("config: traps.engineId")
+		}
+		for _, r := range t.EngineID {
+			if r < 0x21 || r > 0x7e {
+				return fmt.Errorf("config: traps.engineId")
+			}
+		}
+	}
+	return nil
+}
+
+func (r Rule) validate() error {
+	if err := validTargetName(r.Name); err != nil {
+		return fmt.Errorf("config: rule %w", err)
+	}
+	if r.Host == "" && r.Severity == nil && r.Facility == nil && r.OID == "" && r.Message == "" {
+		return fmt.Errorf("config: rule %s matches everything", r.Name)
+	}
+	if r.Host != "" {
+		if len(r.Host) > 255 {
+			return fmt.Errorf("config: rule %s host", r.Name)
+		}
+		for _, c := range r.Host {
+			if c < 0x21 || c > 0x7e {
+				return fmt.Errorf("config: rule %s host", r.Name)
+			}
+		}
+	}
+	if r.Severity != nil && (*r.Severity < 0 || *r.Severity > 7) {
+		return fmt.Errorf("config: rule %s severity %d", r.Name, *r.Severity)
+	}
+	if r.Facility != nil && (*r.Facility < 0 || *r.Facility > 23) {
+		return fmt.Errorf("config: rule %s facility %d", r.Name, *r.Facility)
+	}
+	if err := validRuleOID(r.OID); err != nil {
+		return fmt.Errorf("config: rule %s %w", r.Name, err)
+	}
+	if r.Message != "" {
+		if len(r.Message) > 256 {
+			return fmt.Errorf("config: rule %s message", r.Name)
+		}
+		if _, err := regexp.Compile(r.Message); err != nil {
+			return fmt.Errorf("config: rule %s message", r.Name)
+		}
+	}
+	return nil
+}
+
+func validRuleOID(oid string) error {
+	if oid == "" {
+		return nil
+	}
+	oid = strings.TrimPrefix(oid, ".")
+	if oid == "" || len(oid) > 128 {
+		return errors.New("oid")
+	}
+	for _, part := range strings.Split(oid, ".") {
+		if part == "" {
+			return errors.New("oid")
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return errors.New("oid")
+			}
+		}
 	}
 	return nil
 }
