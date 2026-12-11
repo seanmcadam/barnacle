@@ -120,5 +120,6 @@ dump="$(compose run --rm -T --no-deps barnacle dump)"
 printf '%s\n' "$dump"
 printf '%s\n' "$dump" | grep -F 'device target=web state=up'
 printf '%s\n' "$dump" | grep -F 'device target=resolver state=up'
-printf '%s\n' "$dump" | grep -F 'sample series=http_ok target=web value=1'
-printf '%s\n' "$dump" | grep -F 'sample series=dns_ok target=resolver value=1'
+# The dump prints the sample time between the target and the value.
+printf '%s\n' "$dump" | grep -E 'sample series=http_ok target=web .* value=1$'
+printf '%s\n' "$dump" | grep -E 'sample series=dns_ok target=resolver .* value=1$'
