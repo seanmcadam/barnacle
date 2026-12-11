@@ -19,6 +19,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"github.com/seanmcadam/barnacle/internal/version"
 )
@@ -96,6 +97,7 @@ func (s staticMount) ReadMountInfo() ([]byte, error) { return s.data, nil }
 func TestBootBlankConfigSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
+	storageDir := filepath.Join(dir, "metrics")
 	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
 	opt := options{
 		ConfigPath: path,
@@ -136,6 +138,9 @@ func TestBootBlankConfigSurvivesRestart(t *testing.T) {
 	if !bytes.Equal(first, blank) {
 		t.Fatalf("first boot wrote\n%s", first)
 	}
+	if _, err := os.Stat(storageDir); !os.IsNotExist(err) {
+		t.Fatal("ephemeral boot created a metric store")
+	}
 	info, err := os.Stat(filepath.Join(dir, "keys"))
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +157,7 @@ func TestBootBlankConfigSurvivesRestart(t *testing.T) {
 		t.Fatal("config disappeared between boots")
 	}
 	file.Config.Timezone = "UTC"
-	file.Config.StoragePath = "/data"
+	file.Config.StoragePath = storageDir
 	if err := file.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +181,20 @@ func TestBootBlankConfigSurvivesRestart(t *testing.T) {
 	if strings.Contains(log, "config created") {
 		t.Fatalf("second boot created a config: %s", log)
 	}
-	if !strings.Contains(log, "config loaded "+path) || !strings.Contains(log, "storage path /data") {
+	entries, readErr := os.ReadDir(storageDir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	var marker bool
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "marker.") || entry.Name() == "LOCK" {
+			marker = true
+		}
+	}
+	if !marker {
+		t.Fatalf("boot did not create the store: %v", entries)
+	}
+	if !strings.Contains(log, "config loaded "+path) || !strings.Contains(log, "storage path "+storageDir) {
 		t.Fatalf("second boot log %q", log)
 	}
 	utc, err := timefmt.Format(now, time.UTC, timefmt.Hour24)
@@ -206,5 +224,68 @@ func TestBootRejectsInvalidConfig(t *testing.T) {
 	}
 	if string(got) != "{" {
 		t.Fatalf("invalid config was replaced: %q", got)
+	}
+}
+
+func TestOpenStoreEphemeralAndDisk(t *testing.T) {
+	ctx := context.Background()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	sample := []model.Sample{{Series: series, Time: when, Value: 1}}
+
+	ephemeral, err := openStore(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ephemeral.AppendSamples(ctx, sample); err != nil {
+		t.Fatal(err)
+	}
+	if err := ephemeral.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := openStore(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := again.QuerySamples(ctx, series, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ephemeral samples survived a new open: %+v", got)
+	}
+	if err := again.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := filepath.Join(t.TempDir(), "missing")
+	disk, err := openStore(config.Config{StoragePath: dir, Clock: "24", KeyStore: config.KeyStoreConfig{Mode: config.ModeKeystore}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.AppendSamples(ctx, sample); err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openStore(config.Config{StoragePath: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	got, err = reopened.QuerySamples(ctx, series, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Value != 1 {
+		t.Fatalf("disk samples = %+v", got)
 	}
 }

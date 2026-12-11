@@ -1,0 +1,110 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package storage is the Store interface collectors write and pages read.
+//
+// mem and pebble are the two backends. Both open Pebble. The conformance
+// suite in storagetest is the test a replacement backend has to pass
+// (requirement 3.4). An empty storage path is ephemeral (requirement 3.2).
+// This package does not open a database and does not import a backend.
+package storage
+
+import (
+	"context"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/model"
+)
+
+const (
+	// Rollup5m is the short rollup width. Each bucket stores the min, avg,
+	// and max of the samples that fell in that five minutes (requirement 6.1).
+	Rollup5m = 5 * time.Minute
+	// Rollup1h is the long rollup width, with the same min, avg, and max.
+	Rollup1h = time.Hour
+)
+
+// SeriesID is the stable id of one series. It is assigned from the metric
+// name and the canonical labels, and it does not change for the life of the
+// store. Zero is never a valid id.
+type SeriesID uint64
+
+// Rollup is one min/avg/max bucket. Avg is the arithmetic mean of the
+// sample values in [Start, End). Count is the number of those samples.
+type Rollup struct {
+	Start time.Time
+	End   time.Time
+	Min   float64
+	Avg   float64
+	Max   float64
+	Count int
+}
+
+// Store is the only storage API the scheduler and the web handlers use.
+//
+// Times are instants. A stored sample comes back as the same instant in
+// UTC; the location is not kept. A zero time.Time used as a range bound
+// means that side is unbounded. A set bound is half-open: start is
+// inclusive and end is exclusive.
+//
+// Implementations are safe for concurrent use. AppendSamples, AppendLogs,
+// AppendAlerts, AppendTraps, PutOutage, and DeleteRange are durable when
+// they return a nil error.
+type Store interface {
+	// SeriesID returns the id for series, creating it if this store has
+	// not seen that name and label set before. Label order does not matter.
+	SeriesID(ctx context.Context, series model.Series) (SeriesID, error)
+
+	// AppendSamples writes samples. One timestamp keeps one value per
+	// series; a later sample replaces the earlier one and the rollups
+	// for that bucket are recomputed.
+	AppendSamples(ctx context.Context, samples []model.Sample) error
+
+	// QuerySamples returns samples for series in the time range, ordered
+	// by time.
+	QuerySamples(ctx context.Context, series model.Series, start, end time.Time) ([]model.Sample, error)
+
+	// QueryRollup returns buckets of width Rollup5m or Rollup1h that
+	// overlap the time range, ordered by start.
+	QueryRollup(ctx context.Context, series model.Series, start, end time.Time, width time.Duration) ([]Rollup, error)
+
+	// DeleteRange removes samples, rollup buckets, logs, alerts, and traps
+	// strictly before horizon, and closed outages that ended before
+	// horizon. An open outage is kept. The removal is a Pebble DeleteRange
+	// on each time-ordered prefix, plus a rewrite of the one chunk or
+	// bucket that straddles horizon.
+	DeleteRange(ctx context.Context, horizon time.Time) error
+
+	// AppendLogs stores syslog events. The primary key is ts|seq.
+	AppendLogs(ctx context.Context, events []model.LogEvent) error
+
+	// QueryLogs returns events for one host and severity, ordered by time.
+	QueryLogs(ctx context.Context, host string, severity int, start, end time.Time) ([]model.LogEvent, error)
+
+	// PutOutage inserts or replaces the outage for this target and start.
+	// End may be zero while the outage is open.
+	PutOutage(ctx context.Context, outage model.Outage) error
+
+	// ListOutages returns outages for target, ordered by start.
+	ListOutages(ctx context.Context, target string) ([]model.Outage, error)
+
+	// AppendAlerts stores alerts and recoveries.
+	AppendAlerts(ctx context.Context, alerts []model.Alert) error
+
+	// QueryAlerts returns alerts in the time range, ordered by time.
+	QueryAlerts(ctx context.Context, start, end time.Time) ([]model.Alert, error)
+
+	// AppendTraps stores SNMP traps. Name may be empty; the standard-name
+	// map is applied by the trap parser, not here.
+	AppendTraps(ctx context.Context, traps []model.TrapEvent) error
+
+	// QueryTraps returns traps in the time range, ordered by time.
+	QueryTraps(ctx context.Context, start, end time.Time) ([]model.TrapEvent, error)
+
+	// Close releases the database. A second Close is a no-op.
+	Close() error
+}

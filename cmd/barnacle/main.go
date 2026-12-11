@@ -7,11 +7,13 @@
 
 // Command barnacle is the Barnacle process.
 //
-// With no arguments it loads the JSON config, logs the version, storage
-// mode, and clock, and stays running until SIGTERM or SIGINT. The first
-// boot writes a blank config; the next boot reuses the file. "barnacle
-// version" prints the version and exits. Later milestones start the
-// scheduler and the HTTP server in this same process.
+// With no arguments it loads the JSON config, opens the metric store, logs
+// the version, storage mode, and clock, and stays running until SIGTERM or
+// SIGINT. An empty storagePath opens an ephemeral store. A set path opens
+// Pebble there, creating the directory when it is missing. The first boot
+// writes a blank config; the next boot reuses the file. "barnacle version"
+// prints the version and exits. Later milestones start the scheduler and
+// the HTTP server in this same process.
 package main
 
 import (
@@ -27,6 +29,9 @@ import (
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore/fs"
+	"github.com/seanmcadam/barnacle/internal/storage"
+	"github.com/seanmcadam/barnacle/internal/storage/mem"
+	"github.com/seanmcadam/barnacle/internal/storage/pebble"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"github.com/seanmcadam/barnacle/internal/version"
 )
@@ -66,16 +71,20 @@ type options struct {
 func start(ctx context.Context, stderr io.Writer, opt options) int {
 	logger := log.New(stderr, "barnacle: ", log.LstdFlags|log.LUTC|log.Lmsgprefix)
 	logger.Print(version.Summary())
-	if err := boot(logger, opt); err != nil {
+	store, err := boot(logger, opt)
+	if err != nil {
 		logger.Print(err)
 		return 1
 	}
 	<-ctx.Done()
+	if err := store.Close(); err != nil {
+		logger.Printf("storage close: %v", err)
+	}
 	logger.Print("stopping")
 	return 0
 }
 
-func boot(logger *log.Logger, opt options) error {
+func boot(logger *log.Logger, opt options) (storage.Store, error) {
 	path := opt.ConfigPath
 	if path == "" {
 		path = os.Getenv("BARNACLE_CONFIG")
@@ -85,7 +94,7 @@ func boot(logger *log.Logger, opt options) error {
 	}
 	file, created, err := config.Open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if created {
 		logger.Printf("config created %s", path)
@@ -97,11 +106,21 @@ func boot(logger *log.Logger, opt options) error {
 	} else {
 		logger.Printf("storage path %s", file.Config.StoragePath)
 	}
+	store, err := openStore(file.Config)
+	if err != nil {
+		return nil, err
+	}
+	released := false
+	defer func() {
+		if !released {
+			_ = store.Close()
+		}
+	}()
 
 	root := filepath.Dir(path)
 	keys := filepath.Join(root, config.KeysDirName)
 	if _, err := fs.Open(keys); err != nil {
-		return err
+		return nil, err
 	}
 	logger.Printf("keys %s", keys)
 
@@ -124,12 +143,26 @@ func boot(logger *log.Logger, opt options) error {
 	}
 	loc, err := timefmt.LoadZone(file.Config.Timezone)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	text, err := timefmt.Format(clk.Now(), loc, file.Config.Clock)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	logger.Printf("clock %s", text)
-	return nil
+	released = true
+	return store, nil
+}
+
+// openStore opens ephemeral storage when the path is empty, and creates
+// the on-disk store otherwise.
+func openStore(cfg config.Config) (storage.Store, error) {
+	if cfg.Ephemeral() {
+		return mem.Open()
+	}
+	db, err := pebble.Open(cfg.StoragePath)
+	if err != nil {
+		return nil, err
+	}
+	return db, nil
 }

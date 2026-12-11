@@ -1,0 +1,399 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package storagetest is the conformance suite for storage.Store.
+//
+// It lives outside internal/storage so the production package does not
+// import testing. mem and pebble both run Conformance. Durability tests
+// that assert opposite things of the two backends stay next to each backend.
+package storagetest
+
+import (
+	"context"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/storage"
+)
+
+// Conformance runs the shared Store tests. open returns a fresh store;
+// the suite closes it.
+func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
+	t.Helper()
+	tests := []struct {
+		name string
+		fn   func(*testing.T, storage.Store)
+	}{
+		{"store: identical labels return the same series id; different labels do not", testSeriesID},
+		{"store: a Gorilla chunk round-trips its samples", testChunkRoundTrip},
+		{"store: a 5-minute bucket stores that bucket's min, avg, and max", testRollup5m},
+		{"store: a 1-hour bucket stores that bucket's min, avg, and max", testRollup1h},
+		{"store: DeleteRange removes samples older than the horizon and keeps newer ones", testDeleteRange},
+		{"store: a log is fetched by host and severity", testLogs},
+		{"store: an outage with start, end, and duration is listed for its target", testOutage},
+		{"store: an alert and a trap round-trip", testAlertAndTrap},
+		{"store: concurrent appends keep every sample", testConcurrent},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := open(t)
+			t.Cleanup(func() {
+				if err := s.Close(); err != nil {
+					t.Errorf("close: %v", err)
+				}
+			})
+			tc.fn(t, s)
+		})
+	}
+}
+
+func testSeriesID(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	a := model.Series{Name: "latency", Labels: []model.Label{
+		{Name: "target", Value: "wan"},
+		{Name: "host", Value: "pi"},
+	}}
+	b := model.Series{Name: "latency", Labels: []model.Label{
+		{Name: "host", Value: "pi"},
+		{Name: "target", Value: "wan"},
+	}}
+	c := model.Series{Name: "latency", Labels: []model.Label{
+		{Name: "host", Value: "nas"},
+		{Name: "target", Value: "wan"},
+	}}
+	otherName := model.Series{Name: "loss", Labels: a.Labels}
+	idA, err := s.SeriesID(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idB, err := s.SeriesID(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idC, err := s.SeriesID(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idName, err := s.SeriesID(ctx, otherName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idA == 0 || idA != idB {
+		t.Fatalf("ids a=%d b=%d", idA, idB)
+	}
+	if idA == idC || idA == idName || idC == idName {
+		t.Fatalf("ids collided a=%d c=%d name=%d", idA, idC, idName)
+	}
+	again, err := s.SeriesID(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != idA {
+		t.Fatalf("id changed from %d to %d", idA, again)
+	}
+}
+
+func testChunkRoundTrip(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	base := at(17, 16, 5)
+	zone := time.FixedZone("UTC+2", 2*60*60)
+	local := time.Date(2026, 12, 10, 19, 16, 5, 0, zone) // same instant as 17:16:05 UTC
+	samples := []model.Sample{
+		{Series: series, Time: local, Value: 1},
+		{Series: series, Time: base.Add(30 * time.Second), Value: 1},
+		{Series: series, Time: base.Add(time.Minute), Value: 0},
+		{Series: series, Time: base.Add(90 * time.Second), Value: -1.5},
+		{Series: series, Time: base.Add(2 * time.Minute), Value: math.NaN()},
+	}
+	if err := s.AppendSamples(ctx, samples); err != nil {
+		t.Fatal(err)
+	}
+	// Same timestamp, later value wins.
+	replaced := model.Sample{Series: series, Time: base.Add(2 * time.Minute), Value: 4}
+	if err := s.AppendSamples(ctx, []model.Sample{replaced}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QuerySamples(ctx, series, base.Add(-time.Hour), base.Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.Sample{
+		{Time: base, Value: 1},
+		{Time: base.Add(30 * time.Second), Value: 1},
+		{Time: base.Add(time.Minute), Value: 0},
+		{Time: base.Add(90 * time.Second), Value: -1.5},
+		{Time: base.Add(2 * time.Minute), Value: 4},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d samples, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !got[i].Time.Equal(want[i].Time) || got[i].Value != want[i].Value {
+			t.Fatalf("sample %d = {%s %v}", i, got[i].Time, got[i].Value)
+		}
+		if got[i].Series.Name != series.Name {
+			t.Fatalf("series name %q", got[i].Series.Name)
+		}
+	}
+}
+
+func testRollup5m(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	first := []model.Sample{
+		{Series: series, Time: at(17, 16, 5), Value: 10},
+		{Series: series, Time: at(17, 17, 0), Value: 30},
+		{Series: series, Time: at(17, 20, 0), Value: 100},
+	}
+	if err := s.AppendSamples(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := []model.Sample{{Series: series, Time: at(17, 19, 0), Value: 20}}
+	if err := s.AppendSamples(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueryRollup(ctx, series, at(17, 15, 0), at(17, 25, 0), time.Minute); err == nil {
+		t.Fatal("width of one minute was accepted")
+	}
+	got, err := s.QueryRollup(ctx, series, at(17, 15, 0), at(17, 25, 0), storage.Rollup5m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("buckets = %+v", got)
+	}
+	assertRollup(t, got[0], at(17, 15, 0), at(17, 20, 0), 10, 20, 30, 3)
+	assertRollup(t, got[1], at(17, 20, 0), at(17, 25, 0), 100, 100, 100, 1)
+}
+
+func testRollup1h(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	if err := s.AppendSamples(ctx, []model.Sample{
+		{Series: series, Time: at(17, 10, 0), Value: 5},
+		{Series: series, Time: at(18, 10, 0), Value: 100},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendSamples(ctx, []model.Sample{
+		{Series: series, Time: at(17, 50, 0), Value: 15},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QueryRollup(ctx, series, at(17, 0, 0), at(19, 0, 0), storage.Rollup1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("buckets = %+v", got)
+	}
+	assertRollup(t, got[0], at(17, 0, 0), at(18, 0, 0), 5, 10, 15, 2)
+	assertRollup(t, got[1], at(18, 0, 0), at(19, 0, 0), 100, 100, 100, 1)
+}
+
+func testDeleteRange(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	if err := s.AppendSamples(ctx, []model.Sample{
+		{Series: series, Time: at(16, 0, 0), Value: 1},
+		{Series: series, Time: at(17, 0, 0), Value: 2},
+		{Series: series, Time: at(17, 30, 0), Value: 3},
+		{Series: series, Time: at(18, 0, 0), Value: 4},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendLogs(ctx, []model.LogEvent{
+		{Time: at(16, 0, 0), Host: "pi", Severity: 3, Message: "old"},
+		{Time: at(18, 0, 0), Host: "pi", Severity: 3, Message: "new"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: "pi", Start: at(15, 0, 0), End: at(16, 0, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: "pi", Start: at(16, 30, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	horizon := at(17, 30, 0)
+	if err := s.DeleteRange(ctx, horizon); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QuerySamples(ctx, series, at(15, 0, 0), at(19, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got[0].Time.Equal(horizon) || got[0].Value != 3 || !got[1].Time.Equal(at(18, 0, 0)) || got[1].Value != 4 {
+		t.Fatalf("samples = %+v", got)
+	}
+	rolls, err := s.QueryRollup(ctx, series, at(16, 0, 0), at(19, 0, 0), storage.Rollup1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 16:00 was the only sample in the 16:00 hour. 17:00 keeps 17:30. 18:00 keeps 18:00.
+	if len(rolls) != 2 {
+		t.Fatalf("rollups = %+v", rolls)
+	}
+	assertRollup(t, rolls[0], at(17, 0, 0), at(18, 0, 0), 3, 3, 3, 1)
+	assertRollup(t, rolls[1], at(18, 0, 0), at(19, 0, 0), 4, 4, 4, 1)
+	logs, err := s.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].Message != "new" {
+		t.Fatalf("logs = %+v", logs)
+	}
+	outages, err := s.ListOutages(ctx, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outages) != 1 || !outages[0].Start.Equal(at(16, 30, 0)) || !outages[0].End.IsZero() {
+		t.Fatalf("outages = %+v", outages)
+	}
+}
+
+func testLogs(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	events := []model.LogEvent{
+		{Time: at(17, 1, 0), Host: "pi", Facility: 16, Severity: 3, Message: "down"},
+		{Time: at(17, 2, 0), Host: "pi", Facility: 16, Severity: 4, Message: "warn"},
+		{Time: at(17, 1, 30), Host: "nas", Facility: 1, Severity: 3, Message: "other"},
+	}
+	if err := s.AppendLogs(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Message != "down" || got[0].Facility != 16 || got[0].Host != "pi" || !got[0].Time.Equal(at(17, 1, 0)) {
+		t.Fatalf("logs = %+v", got)
+	}
+	ranged, err := s.QueryLogs(ctx, "pi", 4, at(17, 0, 0), at(17, 3, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ranged) != 1 || ranged[0].Message != "warn" {
+		t.Fatalf("ranged = %+v", ranged)
+	}
+}
+
+func testOutage(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	start := at(17, 0, 0)
+	end := start.Add(3 * time.Minute)
+	if err := s.PutOutage(ctx, model.Outage{Target: "pi", Start: start}); err != nil {
+		t.Fatal(err)
+	}
+	open, err := s.ListOutages(ctx, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 || !open[0].End.IsZero() || open[0].Duration() != 0 {
+		t.Fatalf("open = %+v duration %s", open, open[0].Duration())
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: "pi", Start: start, End: end}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: "nas", Start: start, End: end}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListOutages(ctx, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("outages = %+v", got)
+	}
+	if !got[0].Start.Equal(start) || !got[0].End.Equal(end) || got[0].Duration() != 3*time.Minute || got[0].Target != "pi" {
+		t.Fatalf("outage = %+v duration %s", got[0], got[0].Duration())
+	}
+	other, err := s.ListOutages(ctx, "edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 0 {
+		t.Fatalf("other = %+v", other)
+	}
+}
+
+func testAlertAndTrap(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	alert := model.Alert{
+		Time: at(17, 4, 0), Target: "pi", Name: "latency", State: model.StateWarn, Message: "high",
+	}
+	trap := model.TrapEvent{
+		Time: at(17, 5, 0), Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown",
+		VarBinds: []model.VarBind{{OID: "1.3.6.1.2.1.2.2.1.1.2", Value: "2"}},
+	}
+	if err := s.AppendAlerts(ctx, []model.Alert{alert}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendTraps(ctx, []model.TrapEvent{trap}); err != nil {
+		t.Fatal(err)
+	}
+	gotA, err := s.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotA) != 1 || gotA[0] != alert {
+		t.Fatalf("alert = %+v", gotA)
+	}
+	gotT, err := s.QueryTraps(ctx, at(17, 5, 0), at(17, 6, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotT) != 1 || gotT[0].Name != "linkDown" || gotT[0].OID != trap.OID || len(gotT[0].VarBinds) != 1 || gotT[0].VarBinds[0] != trap.VarBinds[0] {
+		t.Fatalf("trap = %+v", gotT)
+	}
+}
+
+func testConcurrent(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	const n = 8
+	errc := make(chan error, n)
+	for i := 0; i < n; i++ {
+		i := i
+		go func() {
+			series := model.Series{Name: "up", Labels: []model.Label{{Name: "i", Value: string(rune('a' + i))}}}
+			errc <- s.AppendSamples(ctx, []model.Sample{{
+				Series: series,
+				Time:   at(17, 0, 0),
+				Value:  float64(i),
+			}})
+		}()
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errc; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < n; i++ {
+		series := model.Series{Name: "up", Labels: []model.Label{{Name: "i", Value: string(rune('a' + i))}}}
+		got, err := s.QuerySamples(ctx, series, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Value != float64(i) {
+			t.Fatalf("series %d = %+v", i, got)
+		}
+	}
+}
+
+func at(hour, min, sec int) time.Time {
+	return time.Date(2026, 12, 10, hour, min, sec, 0, time.UTC)
+}
+
+func assertRollup(t *testing.T, got storage.Rollup, start, end time.Time, min, avg, max float64, count int) {
+	t.Helper()
+	if !got.Start.Equal(start) || !got.End.Equal(end) || got.Min != min || got.Avg != avg || got.Max != max || got.Count != count {
+		t.Fatalf("rollup = {%s %s min %v avg %v max %v count %d}", got.Start, got.End, got.Min, got.Avg, got.Max, got.Count)
+	}
+}
