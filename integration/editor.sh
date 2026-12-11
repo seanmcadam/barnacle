@@ -1,0 +1,120 @@
+#!/bin/sh
+# Config editor. Add a device through the HTTP API, add a second, restore
+# the previous revision, and check the first device remains. Then probe
+# the HTTP target and the SNMP agent. The suggestion list should name
+# those services. SSH preflight on a suggestion is covered by the probe
+# unit tests; this stack has no sshd.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+. ./integration/config-dir.sh
+prepare_ci_config
+
+compose() {
+  docker compose -f integration/compose.yaml --profile snmp "$@"
+}
+
+compose down -v --remove-orphans >/dev/null 2>&1 || true
+compose up -d
+
+cleanup() {
+  compose logs barnacle snmp web || true
+  compose down -v --remove-orphans >/dev/null 2>&1 || true
+  remove_ci_dir "$CI_CONFIG_DIR"
+}
+trap cleanup EXIT
+
+addr=""
+i=0
+while [ "$i" -lt 90 ]; do
+  addr="$(compose port barnacle 8080 2>/dev/null | tr -d '[:space:]' || true)"
+  if [ -n "$addr" ] && curl -fsS "http://${addr}/config" >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ -z "$addr" ] || ! curl -fsS "http://${addr}/config" >/dev/null 2>&1; then
+  echo "editor did not listen" >&2
+  exit 1
+fi
+
+api() {
+  curl -fsS -H 'X-Barnacle-Request: 1' -H 'Content-Type: application/json' "$@"
+}
+
+api -d '{"name":"editor-a","address":"192.0.2.50"}' "http://${addr}/api/config/target" >/dev/null
+api -d '{"name":"editor-b","address":"192.0.2.51"}' "http://${addr}/api/config/target" >/dev/null
+
+hist="$(curl -fsS -H 'X-Barnacle-Request: 1' "http://${addr}/api/config/history")"
+id="$(printf '%s\n' "$hist" | grep -oE '[0-9]{8}T[0-9]{6}[0-9.TZ-]*' | head -n 1)"
+if [ -z "$id" ]; then
+  echo "history did not record a revision: ${hist}" >&2
+  exit 1
+fi
+api -d "{\"id\":\"${id}\"}" "http://${addr}/api/config/history/restore" >/dev/null
+
+cfg="$(curl -fsS -H 'X-Barnacle-Request: 1' "http://${addr}/api/config")"
+printf '%s' "$cfg" | grep -q '"name": "editor-a"'
+if printf '%s' "$cfg" | grep -q '"name": "editor-b"'; then
+  echo "restore left editor-b in the active config" >&2
+  exit 1
+fi
+curl -fsS "http://${addr}/" | grep -q 'editor-a'
+
+found=0
+i=0
+while [ "$i" -lt 40 ]; do
+  end="$(date +%s)"
+  start="$((end - 600))"
+  body="$(curl -fsS --get "http://${addr}/api/v1/query_range" \
+    --data-urlencode 'query=ping_unreachable{target="editor-a"}' \
+    --data-urlencode "start=${start}" \
+    --data-urlencode "end=${end}" \
+    --data-urlencode 'step=1' || true)"
+  if printf '%s' "$body" | grep -q 'ping_unreachable' && printf '%s' "$body" | grep -q 'editor-a'; then
+    found=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$found" != 1 ]; then
+  echo "editor-a was not polled" >&2
+  exit 1
+fi
+
+ready=0
+i=0
+while [ "$i" -lt 90 ]; do
+  end="$(date +%s)"
+  start="$((end - 600))"
+  web_body="$(curl -fsS --get "http://${addr}/api/v1/query_range" \
+    --data-urlencode 'query=http_ok{target="web"}' \
+    --data-urlencode "start=${start}" \
+    --data-urlencode "end=${end}" \
+    --data-urlencode 'step=1' || true)"
+  snmp_body="$(curl -fsS --get "http://${addr}/api/v1/query_range" \
+    --data-urlencode 'query=if_in_octets_per_second{target="switch"}' \
+    --data-urlencode "start=${start}" \
+    --data-urlencode "end=${end}" \
+    --data-urlencode 'step=1' || true)"
+  if printf '%s' "$web_body" | grep -q 'http_ok' && printf '%s' "$snmp_body" | grep -q 'if_in_octets_per_second'; then
+    ready=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$ready" != 1 ]; then
+  echo "web or snmp was not ready for the probe" >&2
+  exit 1
+fi
+
+web_probe="$(api -d '{"host":"web"}' "http://${addr}/api/probe")"
+printf '%s' "$web_probe" | grep -q '"kind": "http"'
+snmp_probe="$(api -d '{"host":"snmp"}' "http://${addr}/api/probe")"
+printf '%s' "$snmp_probe" | grep -q '"kind": "snmp"'
+
+echo "editor ok"

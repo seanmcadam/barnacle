@@ -143,6 +143,20 @@ func (r *Receiver) Close() error {
 	return err
 }
 
+// SetRules replaces the alert rules. The sockets stay open.
+func (r *Receiver) SetRules(rules []alert.Rule) {
+	cp := append([]alert.Rule(nil), rules...)
+	r.mu.Lock()
+	r.Rules = cp
+	r.mu.Unlock()
+}
+
+func (r *Receiver) rules() []alert.Rule {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]alert.Rule(nil), r.Rules...)
+}
+
 func (r *Receiver) serveUDP(ctx context.Context, conn listen.PacketConn) error {
 	buf := make([]byte, parse.MaxSyslog)
 	for {
@@ -265,7 +279,7 @@ func (r *Receiver) ingest(ctx context.Context, payload []byte, remote net.Addr) 
 	if r.Alerts == nil {
 		return nil
 	}
-	for _, al := range alert.MatchLog(r.Rules, event) {
+	for _, al := range alert.MatchLog(r.rules(), event) {
 		if err := r.Alerts.Alert(ctx, al); err != nil {
 			return err
 		}

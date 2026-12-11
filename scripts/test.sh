@@ -405,7 +405,7 @@ stage_integration() {
     echo "test.sh: run: scripts/test.sh --arch ${arch} docker" >&2
     exit 1
   fi
-  for script in ping.sh snmp.sh service.sh ssh.sh syslog.sh; do
+  for script in ping.sh snmp.sh service.sh ssh.sh syslog.sh editor.sh; do
     if ! sh "${ROOT}/integration/${script}"; then
       echo "test.sh: integration/${script} failed" >&2
       exit 1

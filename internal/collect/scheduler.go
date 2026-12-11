@@ -126,27 +126,9 @@ func New(opt Options) (*Scheduler, error) {
 	if n == nil {
 		n = null.Notifier{}
 	}
-	seen := make(map[string]struct{}, len(opt.Collectors))
-	cols := make([]Collector, 0, len(opt.Collectors))
-	for _, c := range opt.Collectors {
-		if c == nil || c.Name() == "" {
-			return nil, errName
-		}
-		if _, ok := seen[c.Name()]; ok {
-			return nil, errName
-		}
-		seen[c.Name()] = struct{}{}
-		cols = append(cols, c)
-	}
-	policies := make(map[string]Policy, len(opt.Policies))
-	for name, policy := range opt.Policies {
-		metrics := make([]Metric, len(policy.Metrics))
-		for i, metric := range policy.Metrics {
-			metric.Labels = append([]model.Label(nil), metric.Labels...)
-			metrics[i] = metric
-		}
-		policy.Metrics = metrics
-		policies[name] = policy
+	cols, policies, err := prepareCollectors(opt.Collectors, opt.Policies)
+	if err != nil {
+		return nil, err
 	}
 	return &Scheduler{
 		store:      opt.Store,
@@ -161,20 +143,84 @@ func New(opt Options) (*Scheduler, error) {
 	}, nil
 }
 
+func prepareCollectors(in []Collector, policies map[string]Policy) ([]Collector, map[string]Policy, error) {
+	seen := make(map[string]struct{}, len(in))
+	cols := make([]Collector, 0, len(in))
+	for _, c := range in {
+		if c == nil || c.Name() == "" {
+			return nil, nil, errName
+		}
+		if _, ok := seen[c.Name()]; ok {
+			return nil, nil, errName
+		}
+		seen[c.Name()] = struct{}{}
+		cols = append(cols, c)
+	}
+	out := make(map[string]Policy, len(policies))
+	for name, policy := range policies {
+		metrics := make([]Metric, len(policy.Metrics))
+		for i, metric := range policy.Metrics {
+			metric.Labels = append([]model.Label(nil), metric.Labels...)
+			metrics[i] = metric
+		}
+		policy.Metrics = metrics
+		out[name] = policy
+	}
+	return cols, out, nil
+}
+
+// Replace swaps the collectors, policies, notifier, and interval.
+// The next Poll uses the new set, so a device added from the config editor
+// is collected without restarting the process. Up/down state is reloaded
+// from the store on that poll. Store and clock stay as they were.
+func (s *Scheduler) Replace(cols []Collector, policies map[string]Policy, interval time.Duration, n notify.Notifier) error {
+	if interval <= 0 {
+		return errInterval
+	}
+	prepared, pol, err := prepareCollectors(cols, policies)
+	if err != nil {
+		return err
+	}
+	if n == nil {
+		n = null.Notifier{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.collectors = prepared
+	s.policies = pol
+	s.interval = interval
+	s.notifier = n
+	s.loaded = false
+	return nil
+}
+
 // Run polls immediately and then once per interval until ctx is cancelled.
 // A poll error is logged. The alert from that poll, if it was stored
-// before the error, stays stored.
+// before the error, stays stored. The wait is read after each poll so
+// Replace can change the interval.
 func (s *Scheduler) Run(ctx context.Context) error {
-	ticker := time.NewTicker(s.interval)
-	defer ticker.Stop()
 	for {
 		if err := s.Poll(ctx); err != nil && ctx.Err() == nil {
 			s.logf("poll: %v", err)
 		}
+		s.mu.Lock()
+		wait := s.interval
+		s.mu.Unlock()
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			stopTimer(timer)
 			return nil
-		case <-ticker.C:
+		case <-timer.C:
+		}
+	}
+}
+
+func stopTimer(timer *time.Timer) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
 		}
 	}
 }
@@ -189,12 +235,13 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	err := s.load(ctx)
+	cols := append([]Collector(nil), s.collectors...)
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	var first error
-	for _, c := range s.collectors {
+	for _, c := range cols {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

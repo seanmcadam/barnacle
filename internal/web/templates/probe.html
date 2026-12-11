@@ -1,0 +1,52 @@
+{{define "probe"}}{{template "head" .}}
+<main class="page">
+<h1>Probe</h1>
+<p><a href="/">Home</a> · <a href="/config">Config</a> · <a href="/preflight">Preflight</a></p>
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{range .Restart}}<p class="warnbox">{{.}}</p>{{end}}
+<form method="post" action="/probe">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Host or IP <input name="host" value="{{.Host}}" required></label>
+<button type="submit">Probe</button>
+</form>
+{{if .Report}}
+<h2>Steps</h2>
+<table class="checks">
+<thead><tr><th>Step</th><th>Detail</th><th>Error</th></tr></thead>
+<tbody>
+{{range .Report.Steps}}<tr>
+<td>{{.Name}}</td><td>{{.Detail}}</td><td>{{.Err}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{if .Report.Suggestions}}
+<h2>Suggestions</h2>
+<form method="post" action="/probe/apply">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+{{range .Report.Suggestions}}
+<fieldset>
+<legend>{{.Title}}</legend>
+<p>{{.Detail}}</p>
+{{if .Blocked}}<p class="error">{{.Blocked}}</p>{{end}}
+<label><input type="checkbox" name="suggestion" value="{{.ID}}" {{if .Blocked}}disabled{{end}}> Add</label>
+{{if .Threshold}}<label><input type="checkbox" name="threshold" value="{{.Threshold.ID}}"> {{.Threshold.Label}}</label>{{end}}
+{{if .Preflight}}
+<table class="checks">
+<thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Hint</th></tr></thead>
+<tbody>
+{{range .Preflight.Checks}}<tr class="check-{{.Status}}">
+<td>{{.Name}}</td><td>{{.Status}}</td><td>{{.Detail}}</td><td>{{.Hint}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</fieldset>
+{{end}}
+<label><input type="checkbox" name="acknowledge" value="1"> Acknowledge preflight warnings</label>
+<button type="submit">Save checked</button>
+</form>
+{{end}}
+{{end}}
+</main>
+{{template "foot" .}}{{end}}

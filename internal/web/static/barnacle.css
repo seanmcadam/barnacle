@@ -101,6 +101,10 @@ textarea.key { width: 100%; min-height: 9rem; font-family: ui-monospace, monospa
 table.keys { width: 100%; }
 table.keys td.line { width: 48%; }
 p.warnbox { background: var(--yellow); padding: 0.6rem 0.8rem; }
+p.notice { background: var(--green); padding: 0.6rem 0.8rem; }
+section.page section, main.page section { margin: 1.25rem 0; padding: 0.75rem 1rem; background: #fff; border: 1px solid var(--line); }
+fieldset { margin: 0.75rem 0; border: 1px solid var(--line); }
+input, select, textarea { max-width: 100%; }
 tr.check-pass { background: var(--green); }
 tr.check-warn { background: var(--yellow); }
 tr.check-fail { background: var(--red); }

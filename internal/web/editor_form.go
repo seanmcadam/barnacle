@@ -1,0 +1,513 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/seanmcadam/barnacle/internal/config"
+	"golang.org/x/crypto/bcrypt"
+)
+
+func applyGeneral(cfg *config.Config, v url.Values) error {
+	cfg.Timezone = strings.TrimSpace(v.Get("timezone"))
+	if clock := strings.TrimSpace(v.Get("clock")); clock != "" {
+		cfg.Clock = clock
+	}
+	if listen := strings.TrimSpace(v.Get("listen")); listen != "" {
+		cfg.Listen = listen
+	}
+	cfg.StoragePath = strings.TrimSpace(v.Get("storagePath"))
+	if interval := strings.TrimSpace(v.Get("interval")); interval != "" {
+		cfg.Interval = interval
+	}
+	if notifier := strings.TrimSpace(v.Get("notifier")); notifier != "" {
+		cfg.Notifier = notifier
+	}
+	if renderer := strings.TrimSpace(v.Get("graphRenderer")); renderer != "" {
+		cfg.GraphRenderer = renderer
+	}
+	cfg.Grafana.URL = strings.TrimSpace(v.Get("grafanaUrl"))
+	if org := strings.TrimSpace(v.Get("grafanaOrg")); org != "" {
+		n, err := strconv.Atoi(org)
+		if err != nil {
+			return fmt.Errorf("config: grafana.orgId")
+		}
+		cfg.Grafana.OrgID = n
+	}
+	if uid := strings.TrimSpace(v.Get("grafanaDashboard")); uid != "" {
+		cfg.Grafana.DashboardUID = uid
+	}
+	cfg.Grafana.AllowEmbedding = flagOn(v.Get("grafanaEmbed"))
+	if raw := strings.TrimSpace(v.Get("pingCount")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("config: ping count")
+		}
+		cfg.Ping.Count = n
+	}
+	if period := strings.TrimSpace(v.Get("pingPeriod")); period != "" {
+		cfg.Ping.Period = period
+	}
+	if timeout := strings.TrimSpace(v.Get("pingTimeout")); timeout != "" {
+		cfg.Ping.Timeout = timeout
+	}
+	return cfg.Validate()
+}
+
+func applyAuth(cfg *config.Config, v url.Values) error {
+	mode := strings.TrimSpace(v.Get("mode"))
+	if mode == "" {
+		mode = config.AuthNone
+	}
+	names := v["user"]
+	passwords := v["password"]
+	hashes := v["hash"]
+	drop := map[string]bool{}
+	for _, name := range v["delete"] {
+		drop[name] = true
+	}
+	users := make([]config.User, 0, len(names))
+	for i, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || drop[name] {
+			continue
+		}
+		hash := ""
+		if i < len(hashes) {
+			hash = hashes[i]
+		}
+		pass := ""
+		if i < len(passwords) {
+			pass = passwords[i]
+		}
+		if pass != "" {
+			sum, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
+			if err != nil {
+				return err
+			}
+			hash = string(sum)
+		}
+		users = append(users, config.User{Name: name, PasswordHash: hash})
+	}
+	cfg.Auth.Mode = mode
+	cfg.Auth.Users = users
+	return cfg.Validate()
+}
+
+func applyHost(cfg *config.Config, v url.Values) error {
+	cfg.Host.Enabled = flagOn(v.Get("enabled"))
+	if proc := strings.TrimSpace(v.Get("proc")); proc != "" {
+		cfg.Host.Proc = proc
+	}
+	if sys := strings.TrimSpace(v.Get("sys")); sys != "" {
+		cfg.Host.Sys = sys
+	}
+	if disks := strings.TrimSpace(v.Get("disks")); disks != "" {
+		parts := strings.Split(disks, ",")
+		cfg.Host.Disks = cfg.Host.Disks[:0]
+		for _, part := range parts {
+			part = strings.TrimSpace(part)
+			if part != "" {
+				cfg.Host.Disks = append(cfg.Host.Disks, part)
+			}
+		}
+	}
+	cfg.Host.SkipNet = flagOn(v.Get("skipNet"))
+	return cfg.Validate()
+}
+
+func applySyslog(cfg *config.Config, v url.Values) error {
+	cfg.Syslog.Enabled = boolPtr(flagOn(v.Get("enabled")))
+	if udp := strings.TrimSpace(v.Get("udp")); udp != "" {
+		cfg.Syslog.UDP = udp
+	}
+	if tcp := strings.TrimSpace(v.Get("tcp")); tcp != "" {
+		cfg.Syslog.TCP = tcp
+	}
+	return cfg.Validate()
+}
+
+func applyTraps(cfg *config.Config, v url.Values) error {
+	cfg.Traps.Enabled = boolPtr(flagOn(v.Get("enabled")))
+	if listen := strings.TrimSpace(v.Get("listen")); listen != "" {
+		cfg.Traps.Listen = listen
+	}
+	cfg.Traps.Community = v.Get("community")
+	cfg.Traps.User = strings.TrimSpace(v.Get("user"))
+	cfg.Traps.AuthProtocol = strings.TrimSpace(v.Get("authProtocol"))
+	cfg.Traps.AuthPass = v.Get("authPass")
+	cfg.Traps.PrivProtocol = strings.TrimSpace(v.Get("privProtocol"))
+	cfg.Traps.PrivPass = v.Get("privPass")
+	cfg.Traps.EngineID = strings.TrimSpace(v.Get("engineId"))
+	return cfg.Validate()
+}
+
+func applyRule(cfg *config.Config, v url.Values) error {
+	rule := config.Rule{
+		Name:    strings.TrimSpace(v.Get("name")),
+		Host:    strings.TrimSpace(v.Get("host")),
+		OID:     strings.TrimSpace(v.Get("oid")),
+		Message: strings.TrimSpace(v.Get("message")),
+	}
+	if raw := strings.TrimSpace(v.Get("severity")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("config: rule severity")
+		}
+		rule.Severity = &n
+	}
+	if raw := strings.TrimSpace(v.Get("facility")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("config: rule facility")
+		}
+		rule.Facility = &n
+	}
+	replaced := false
+	for i := range cfg.Rules {
+		if cfg.Rules[i].Name == rule.Name {
+			cfg.Rules[i] = rule
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		cfg.Rules = append(cfg.Rules, rule)
+	}
+	return cfg.Validate()
+}
+
+func deleteRule(cfg *config.Config, name string) error {
+	next := cfg.Rules[:0]
+	for _, rule := range cfg.Rules {
+		if rule.Name != name {
+			next = append(next, rule)
+		}
+	}
+	cfg.Rules = next
+	return cfg.Validate()
+}
+
+func applyTarget(cfg *config.Config, v url.Values) error {
+	target, err := targetFromForm(v)
+	if err != nil {
+		return err
+	}
+	return upsertTarget(cfg, target)
+}
+
+func targetFromForm(v url.Values) (config.Target, error) {
+	target := config.Target{
+		Name:    strings.TrimSpace(v.Get("name")),
+		Address: strings.TrimSpace(v.Get("address")),
+	}
+	if display := strings.TrimSpace(v.Get("display")); display != "" {
+		target.Display = display
+	}
+	down, err := optInt(v.Get("downAfter"))
+	if err != nil {
+		return config.Target{}, err
+	}
+	up, err := optInt(v.Get("upAfter"))
+	if err != nil {
+		return config.Target{}, err
+	}
+	if down > 0 {
+		target.DownAfter = down
+	}
+	if up > 0 {
+		target.UpAfter = up
+	}
+	target.Latency, err = pair(v, "latency")
+	if err != nil {
+		return config.Target{}, err
+	}
+	target.Loss, err = pair(v, "loss")
+	if err != nil {
+		return config.Target{}, err
+	}
+	target.Unreachable, err = pair(v, "unreachable")
+	if err != nil {
+		return config.Target{}, err
+	}
+	if len(v["uplink"]) > 0 {
+		target.UplinkMetrics = append([]string(nil), v["uplink"]...)
+	}
+	if flagOn(v.Get("snmp")) || strings.TrimSpace(v.Get("snmpVersion")) != "" {
+		snmp, err := snmpFromForm(v)
+		if err != nil {
+			return config.Target{}, err
+		}
+		target.SNMP = snmp
+	}
+	if flagOn(v.Get("ssh")) || strings.TrimSpace(v.Get("sshUser")) != "" {
+		sshCfg := &config.SSH{
+			User:    strings.TrimSpace(v.Get("sshUser")),
+			KeyID:   strings.TrimSpace(v.Get("keyId")),
+			Profile: strings.TrimSpace(v.Get("profile")),
+			HostKey: strings.TrimSpace(v.Get("hostKey")),
+			From:    strings.TrimSpace(v.Get("from")),
+			WarnAck: flagOn(v.Get("warnAck")),
+		}
+		if port, err := optInt(v.Get("sshPort")); err != nil {
+			return config.Target{}, err
+		} else if port > 0 {
+			sshCfg.Port = port
+		}
+		if timeout := strings.TrimSpace(v.Get("sshTimeout")); timeout != "" {
+			sshCfg.Timeout = timeout
+		}
+		if sshCfg.HostKey == "" {
+			return config.Target{}, errors.New("run preflight before saving an SSH monitor")
+		}
+		if flagOn(v.Get("smart")) {
+			smart := &config.SMART{Enabled: true}
+			if interval := strings.TrimSpace(v.Get("smartInterval")); interval != "" {
+				smart.Interval = interval
+			}
+			smart.Temperature, err = pair(v, "temperature")
+			if err != nil {
+				return config.Target{}, err
+			}
+			sshCfg.SMART = smart
+		}
+		target.SSH = sshCfg
+	}
+	return target, nil
+}
+
+func snmpFromForm(v url.Values) (*config.SNMP, error) {
+	snmp := &config.SNMP{
+		Version:      strings.TrimSpace(v.Get("snmpVersion")),
+		Community:    v.Get("community"),
+		User:         strings.TrimSpace(v.Get("snmpUser")),
+		AuthProtocol: strings.TrimSpace(v.Get("authProtocol")),
+		AuthPass:     v.Get("authPass"),
+		PrivProtocol: strings.TrimSpace(v.Get("privProtocol")),
+		PrivPass:     v.Get("privPass"),
+	}
+	if port, err := optInt(v.Get("snmpPort")); err != nil {
+		return nil, err
+	} else if port > 0 {
+		snmp.Port = port
+	}
+	if timeout := strings.TrimSpace(v.Get("snmpTimeout")); timeout != "" {
+		snmp.Timeout = timeout
+	}
+	if retries, err := optInt(v.Get("snmpRetries")); err != nil {
+		return nil, err
+	} else if retries > 0 {
+		snmp.Retries = retries
+	}
+	metrics := append([]string(nil), v["ifaceMetric"]...)
+	for i, name := range v["iface"] {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		iface := config.Interface{Name: name, Metrics: append([]string(nil), metrics...)}
+		if i < len(v["ifaceIndex"]) {
+			n, err := optInt(v["ifaceIndex"][i])
+			if err != nil {
+				return nil, err
+			}
+			iface.Index = n
+		}
+		bw, err := pairIndexed(v, "bandwidth", i)
+		if err != nil {
+			return nil, err
+		}
+		errs, err := pairIndexed(v, "errors", i)
+		if err != nil {
+			return nil, err
+		}
+		iface.Bandwidth = bw
+		iface.Errors = errs
+		snmp.Interfaces = append(snmp.Interfaces, iface)
+	}
+	return snmp, nil
+}
+
+func upsertTarget(cfg *config.Config, target config.Target) error {
+	if target.SSH != nil && target.SSH.HostKey == "" {
+		return errors.New("run preflight before saving an SSH monitor")
+	}
+	for i := range cfg.Targets {
+		if cfg.Targets[i].Name == target.Name {
+			cfg.Targets[i] = target
+			return cfg.Validate()
+		}
+	}
+	cfg.Targets = append(cfg.Targets, target)
+	return cfg.Validate()
+}
+
+func deleteTarget(cfg *config.Config, name string) error {
+	next := cfg.Targets[:0]
+	for _, target := range cfg.Targets {
+		if target.Name != name {
+			next = append(next, target)
+		}
+	}
+	cfg.Targets = next
+	return cfg.Validate()
+}
+
+func applyCheck(cfg *config.Config, v url.Values) error {
+	check := config.Check{
+		Name:            strings.TrimSpace(v.Get("name")),
+		Kind:            strings.TrimSpace(v.Get("kind")),
+		Display:         strings.TrimSpace(v.Get("display")),
+		Liveness:        flagOn(v.Get("liveness")),
+		Server:          strings.TrimSpace(v.Get("server")),
+		Query:           strings.TrimSpace(v.Get("query")),
+		Type:            strings.TrimSpace(v.Get("type")),
+		Expected:        strings.TrimSpace(v.Get("expected")),
+		URL:             strings.TrimSpace(v.Get("url")),
+		Method:          strings.TrimSpace(v.Get("method")),
+		FollowRedirects: flagOn(v.Get("follow")),
+		SkipVerify:      flagOn(v.Get("skipVerify")),
+	}
+	down, err := optInt(v.Get("downAfter"))
+	if err != nil {
+		return err
+	}
+	up, err := optInt(v.Get("upAfter"))
+	if err != nil {
+		return err
+	}
+	if down > 0 {
+		check.DownAfter = down
+	}
+	if up > 0 {
+		check.UpAfter = up
+	}
+	if timeout := strings.TrimSpace(v.Get("timeout")); timeout != "" {
+		check.Timeout = timeout
+	}
+	if raw := strings.TrimSpace(v.Get("status")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			n, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil {
+				return fmt.Errorf("config: status")
+			}
+			check.Status = append(check.Status, n)
+		}
+	}
+	if kind := strings.TrimSpace(v.Get("matchKind")); kind != "" {
+		check.Match = &config.Match{Kind: kind, Expr: v.Get("matchExpr")}
+	}
+	check.Slow, err = pair(v, "slow")
+	if err != nil {
+		return err
+	}
+	if warn, crit, ok, err := certPair(v); err != nil {
+		return err
+	} else if ok {
+		check.CertDays = &config.CertDays{Warn: warn, Critical: crit}
+	}
+	for i := range cfg.Checks {
+		if cfg.Checks[i].Name == check.Name {
+			cfg.Checks[i] = check
+			return cfg.Validate()
+		}
+	}
+	cfg.Checks = append(cfg.Checks, check)
+	return cfg.Validate()
+}
+
+func deleteCheck(cfg *config.Config, name string) error {
+	next := cfg.Checks[:0]
+	for _, check := range cfg.Checks {
+		if check.Name != name {
+			next = append(next, check)
+		}
+	}
+	cfg.Checks = next
+	return cfg.Validate()
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func optInt(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %q", raw)
+	}
+	return n, nil
+}
+
+func pair(v url.Values, prefix string) (*config.Threshold, error) {
+	warn := strings.TrimSpace(v.Get(prefix + "Warn"))
+	crit := strings.TrimSpace(v.Get(prefix + "Critical"))
+	if warn == "" && crit == "" {
+		return nil, nil
+	}
+	w, err := strconv.ParseFloat(warn, 64)
+	if err != nil {
+		return nil, fmt.Errorf("config: %s warn", prefix)
+	}
+	c, err := strconv.ParseFloat(crit, 64)
+	if err != nil {
+		return nil, fmt.Errorf("config: %s critical", prefix)
+	}
+	return &config.Threshold{Warn: w, Critical: c}, nil
+}
+
+func pairIndexed(v url.Values, prefix string, index int) (*config.Threshold, error) {
+	warns := v[prefix+"Warn"]
+	crits := v[prefix+"Critical"]
+	if index >= len(warns) && index >= len(crits) {
+		return nil, nil
+	}
+	warn, crit := "", ""
+	if index < len(warns) {
+		warn = strings.TrimSpace(warns[index])
+	}
+	if index < len(crits) {
+		crit = strings.TrimSpace(crits[index])
+	}
+	if warn == "" && crit == "" {
+		return nil, nil
+	}
+	w, err := strconv.ParseFloat(warn, 64)
+	if err != nil {
+		return nil, fmt.Errorf("config: %s warn", prefix)
+	}
+	c, err := strconv.ParseFloat(crit, 64)
+	if err != nil {
+		return nil, fmt.Errorf("config: %s critical", prefix)
+	}
+	return &config.Threshold{Warn: w, Critical: c}, nil
+}
+
+func certPair(v url.Values) (float64, float64, bool, error) {
+	warn := strings.TrimSpace(v.Get("certWarn"))
+	crit := strings.TrimSpace(v.Get("certCritical"))
+	if warn == "" && crit == "" {
+		return 0, 0, false, nil
+	}
+	w, err := strconv.ParseFloat(warn, 64)
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("config: certDays warn")
+	}
+	c, err := strconv.ParseFloat(crit, 64)
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("config: certDays critical")
+	}
+	return w, c, true, nil
+}

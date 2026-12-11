@@ -330,6 +330,24 @@ func TestSchedulerStoresCollectorAlerts(t *testing.T) {
 	}
 }
 
+func TestReplace(t *testing.T) {
+	t.Run("scheduler: replace swaps the collector used on the next poll", func(t *testing.T) {
+		store := openMem(t)
+		first := &fakeCollector{name: "old", result: Result{Success: true}}
+		sched := newSched(t, store, nil, clock.NewFake(time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)), []Collector{first}, nil, nil)
+		next := &fakeCollector{name: "new", result: Result{Success: true}}
+		if err := sched.Replace([]Collector{next}, nil, time.Second, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if first.calls != 0 || next.calls != 1 {
+			t.Fatalf("old %d new %d", first.calls, next.calls)
+		}
+	})
+}
+
 func newSched(t *testing.T, store storage.Store, n notify.Notifier, clk clock.Clock, cols []Collector, policies map[string]Policy, logger *log.Logger) *Scheduler {
 	t.Helper()
 	sched, err := New(Options{

@@ -11,7 +11,7 @@
 {{range .Tiles}}<li><a class="tile tile-{{.Tone}}" href="{{.Href}}" data-mode="{{.Mode}}" data-reason="{{.Reason}}"><span class="name">{{.Name}}</span><span class="tone">{{.Tone}}</span><span class="mode">{{.ModeLabel}}</span><span class="since">{{.Since}}</span></a></li>
 {{end}}</ul>
 </section>
-<p class="more"><a href="/logs">Logs and traps</a></p>
+<p class="more"><a href="/logs">Logs and traps</a> · <a href="/config">Config</a> · <a href="/probe">Probe</a></p>
 {{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
 {{if .Charts}}{{template "charts" .}}{{end}}
 </main>
