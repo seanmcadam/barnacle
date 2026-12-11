@@ -37,6 +37,7 @@ prints devices, outages, alerts, and the latest samples.
 
 - [Requirements](docs/requirements.md)
 - [Development plan](docs/development-plan.md)
+- [Local development](docs/development.md)
 - [ADR 0001: implementation language](docs/adr/0001-choose-implementation-language.md)
 - [ADR 0002: architecture](docs/adr/0002-architecture.md)
 
@@ -205,12 +206,16 @@ Go module and build caches are the Docker volumes `barnacle-go-mod` and
 [`integration/snmp.sh`](integration/snmp.sh),
 [`integration/service.sh`](integration/service.sh), and
 [`integration/ssh.sh`](integration/ssh.sh) against that image.
+`scripts/test.sh dev` runs the local-dev smoke in
+[`scripts/dev-smoke.sh`](scripts/dev-smoke.sh) against that same image.
+It is not part of `all`. The amd64 GitHub Actions job runs
+`scripts/test.sh all dev`.
 `--arch arm64` (or `amd64`) selects the image architecture when buildx and
 binfmt can run it. Unit tests stay on the host architecture because `-race`
 needs a native C toolchain.
 
-GitHub Actions on `ubuntu-24.04` runs `scripts/test.sh all`. The arm runner
-runs `scripts/test.sh lint fmt vet unit`. The amd64 job uploads
+GitHub Actions on `ubuntu-24.04` runs `scripts/test.sh all dev`. The arm
+runner runs `scripts/test.sh lint fmt vet unit`. The amd64 job uploads
 `coverage.out`. There is no coverage percentage gate.
 
 Golden files live in `testdata/` next to the package. The first line of an
@@ -230,6 +235,32 @@ docker run --rm -u "$(id -u):$(id -g)" \
 
 Fakes live in the package that owns the interface (`mem`, `recording`).
 `internal/example/recording` is the sample of that shape.
+
+## Local development
+
+[`scripts/dev.sh`](scripts/dev.sh) builds this tree and serves the UI on
+the workstation, using the host network so collectors can reach LAN
+addresses. State lives in `~/.local/share/barnacle-dev` (or
+`$XDG_DATA_HOME/barnacle-dev`), not in the checkout.
+[Local development](docs/development.md) has the full reference.
+Addresses below are documentation ranges. Use your own LAN addresses.
+
+```bash
+scripts/dev.sh up
+scripts/dev.sh config new lan \
+  --ping 192.0.2.1=gateway \
+  --ping 198.51.100.20=nas \
+  --dns 192.0.2.1=resolver \
+  --http https://203.0.113.5=router \
+  --snmp 192.0.2.1:public=gateway/eth0
+scripts/dev.sh config save lan
+scripts/dev.sh config restore lan
+scripts/dev.sh down
+```
+
+`config new` validates with `barnacle check` before it replaces the
+active file. `restore` restarts the container when it is up. The URL
+printed by `up` is `http://127.0.0.1:8080/` unless `--port` is set.
 
 ## License
 

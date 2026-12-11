@@ -19,6 +19,10 @@ Thumbs.db
 tmp/
 temp/
 
+# scripts/dev.sh state when BARNACLE_DEV_DIR points inside the checkout.
+# The default directory is outside the repo. Real LAN addresses stay there.
+local/
+
 # Toolchain output.
 build/
 dist/
