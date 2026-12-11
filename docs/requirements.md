@@ -321,9 +321,8 @@ defaults to Status.
    flapping (10.2). Red means down or the critical threshold is
    crossed (8.11).
 
-How the two graphs are drawn is an open decision (see
-[Open decisions](#open-decisions)). The page order does not depend on
-that choice.
+How those graphs are drawn is 8.12. The page order is the same for
+both renderers.
 
 ```text
 +--------------------------------------------------------------------------------+
@@ -346,9 +345,10 @@ that choice.
 +--------------------------------------------------------------------------------+
 ```
 
-The `..` on the status bar is reserved space for a later status item.
-Each band (the status bar, each graph, each tile) is a link to a
-detail page.
+The `..` on the status bar is reserved space for a later status item,
+including the fallback note in 8.12. Each graph header also carries
+the session renderer toggle (8.12). Each band (the status bar, each
+graph, each tile) is a link to a detail page.
 
 **8.11** Every metric threshold is two levels, warn and critical, set
 per target in the config. Evaluation is a pure function of the sample
@@ -356,6 +356,30 @@ and those two levels: inside both bounds, warn crossed, or critical
 crossed. Warn is yellow on the bingo board. Critical is red. A down
 target is red even when no metric sample is critical. Recovery clears
 the level when the sample is back inside the warn bound.
+
+**8.12** Home graphs and graph detail pages have two renderers behind
+one `Renderer` interface. Both draw the same series from the same
+store. The series are the ones chosen in 8.6 and 8.7.
+
+- `native` draws the charts in Barnacle's own page (for example
+  uPlot) by reading Barnacle's Prometheus API subset (3.5).
+- `grafana` embeds Grafana `d-solo` panels. That needs a Grafana
+  instance with `allow_embedding`, and anonymous or proxied auth.
+  Grafana's deep-dive dashboards (8.4) stay in addition to these
+  panels.
+
+The JSON config has a `graphRenderer` field, `native` or `grafana`.
+The default is `native`. The field is saved and restored with the rest
+of the config (4.2, 4.5).
+
+The home page and the graph detail pages have a toggle. It switches
+the renderer for the current browser session and leaves the saved
+default alone. A separate action saves the current choice as the new
+default.
+
+If `grafana` is selected and Grafana is unreachable, or embedding is
+not configured, the graphs fall back to `native`. The status bar shows
+a short note on the same line (8.10).
 
 ## 9. Probe tool
 
@@ -481,10 +505,3 @@ they affect.
   (5.5.1).
 - The config directory path. 4.4 assumes `/config`, separate from metric
   storage. Key files are under that directory (5.5.3).
-- How the home graphs are drawn (8.10). Two options, and neither is
-  chosen yet:
-  - Embed Grafana panels with `d-solo` iframes. Grafana needs
-    `allow_embedding`, and auth is anonymous or proxied.
-  - Native charts in the Barnacle UI (for example uPlot) reading
-    Barnacle's Prometheus API subset (3.5). Grafana stays for the
-    deep-dive dashboards (8.4).

@@ -168,12 +168,20 @@ returns (8.11). The status bar, each graph, and each tile link to a
 detail page.
 
 Which series the two graphs show is config written by the same handlers
-(8.6, 8.7). The drawing method is an open decision: Grafana `d-solo`
-iframes, or native charts (for example uPlot) against the Prometheus
-subset above. Both leave collectors writing only to `Store`. The iframe
-option sends the browser to Grafana. The native option reads the
-Prometheus handler, which reads `Store`. Grafana's own dashboards
-(8.4) stay either way. The page order does not wait on that choice.
+(8.6, 8.7). Drawing goes through a `Renderer` (8.12). `native` builds
+charts in the page (for example uPlot) from the Prometheus handler,
+which reads `Store`. `grafana` emits `d-solo` iframe URLs. The browser
+loads those from Grafana, and Grafana reads the same Prometheus
+handler. Collectors still only write to `Store`. Grafana's own
+dashboards (8.4) stay as well.
+
+`graphRenderer` in the JSON config is `native` (the default) or
+`grafana`. A toggle on the home page and on the graph detail pages
+picks the other renderer for the browser session, stored in the
+session and not in the config file. Saving that choice as the default
+writes `graphRenderer`. If the selected Grafana cannot be reached, or
+embedding is not configured, the page uses `native` and adds a short
+status-bar item.
 
 ### Secrets
 

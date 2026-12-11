@@ -16,10 +16,9 @@ wrong milestone:
   that are required (6.2, 6.3). The same function can take discard
   counters once that decision is accepted. M5 leaves discards off
   until then.
-- Home graph pixels wait on the renderer decision (8.10). M4 still
-  lays the two graph bands out under the status bar. M5 still ships
-  the Prometheus API and the Grafana dashboards. M3's alert function
-  returns warn and critical so M4 can color the bingo board.
+- Home graphs ship both renderers in M5 (8.12). M4 still lays the two
+  graph bands out under the status bar, empty of series. M3's alert
+  function returns warn and critical so M4 can color the bingo board.
 
 M9 stays late on purpose. M1 already loads and saves pretty JSON, so
 M3 and M4 run from a file the operator edits. Pulling a partial config
@@ -34,7 +33,7 @@ UI into M4 would be replaced by the editor in M9.
 | M2 | Store, Pebble, conformance | 3.1–3.5, 10.4 |
 | M3 | fping, up/down, alerts, null notifier | 2.2, 6.1, 7.2, 10, 11 |
 | M4 | Auth, status bar, bingo board | 2.5, 4.6, 8.1–8.3, 8.5, 8.8–8.11, 10.3, 10.5 |
-| M5 | SNMP, Prometheus API, Grafana, home graphs | 6.2, 6.3, 7.1, 8.4, 8.6, 8.7, 8.10 |
+| M5 | SNMP, Prometheus API, both home graph renderers | 6.2, 6.3, 7.1, 8.4, 8.6, 8.7, 8.10, 8.12 |
 | M6 | Host stats, DNS, HTTP/HTTPS | 5.1, 5.3, 6.4, 7.3, 7.5 |
 | M7 | SSH, preflight, keys UI, SMART | 5.5–5.5.3, 6.5, 7.4 |
 | M8 | Syslog and SNMP traps | 5.4, 12 |
@@ -240,11 +239,11 @@ thresholds.
 
 **Goal.** Interface bandwidth and errors, queryable by Grafana, and the
 two home graphs filled with the series chosen in config (8.6, 8.7,
-8.10). The uplink graph can use the M3 fping samples. The bandwidth
-graph uses the new SNMP rates. Drawing those graphs waits if the
-renderer is still open: Grafana `d-solo` iframes, or native charts
-against the Prometheus subset. Dashboard JSON for deep-dive Grafana
-(8.4) is in this milestone either way.
+8.10, 8.12). The uplink graph can use the M3 fping samples. The
+bandwidth graph uses the new SNMP rates. Both renderers ship:
+`native` charts in the page, and Grafana `d-solo` iframes. The saved
+default is `native`. Dashboard JSON for deep-dive Grafana (8.4) is in
+this milestone as well.
 
 **Packages.** `internal/collect/snmp`, `internal/parse` for SNMP
 values if any text needs it, Prometheus handlers in `internal/web`,
@@ -263,6 +262,14 @@ Grafana is not added to the Barnacle image.
 - `home: the bandwidth graph lists the selected interfaces, in and out`
 - `home: each graph's time range is the range the page was given`
 - `home: a graph selection survives a pretty-JSON round trip`
+- `renderer: native and grafana receive the same series list`
+- `renderer: a missing graphRenderer field loads as native`
+- `renderer: graphRenderer native and grafana round-trip through pretty JSON`
+- `home: the session toggle renders grafana while the saved graphRenderer stays native`
+- `home: save-as-default writes the session choice into graphRenderer`
+- `detail: the graph detail page uses the same session renderer as the home page`
+- `home: Grafana unreachable falls back to native and the status bar carries a short note`
+- `home: embedding not configured falls back the same way`
 - `grafana file: ranges are 1d, 7d, 30d, and 1y; inbound is an area; outbound is a line; legend has max, avg, and current`
 
 Discard counters are not in this list until the open decision accepts
@@ -282,8 +289,10 @@ run on every PR.
 - [ ] The dashboard JSON matches 8.4
 - [ ] A target set to Graph contributes the metrics saved in config to
       the matching home graph, and a new target is still a Status tile
-- [ ] If the renderer decision is still open, the home graph bands stay
-      as in M4 and this exit item stays open with them
+- [ ] `native` is the default, the session toggle does not rewrite
+      config, and save-as-default does
+- [ ] An unreachable Grafana, and Grafana without embedding, both fall
+      back to `native` with a status-bar note
 
 ## M6 DNS, HTTP, host stats
 
@@ -546,7 +555,6 @@ Nothing in this table is scheduled as its own milestone.
 | NTP offset | Not scheduled. It is not accepted. |
 | `smartctl` on the Pi's own disks | Not scheduled. M7 is SSH SMART for other PCs. |
 | `/config` path | M1 uses `/config`. Key files are `<config>/keys`. Moving the root is one config constant plus the mount check. |
-| Home graph renderer (8.10) | M4 builds the page order, the status bar, and the bingo board. M5 builds the Prometheus subset and the Grafana dashboards either way. The pixels inside the two home graphs wait on iframe versus native charts. |
 | Full MIB loading | M8 stores numeric OIDs and the five standard names (12.2). MIB files are a later option with no milestone. |
 | OIDC / LDAP | Allowed by 2.5. `none` and `local` are the v0.1.0 auth. A later backend is another `internal/auth` package. |
 
