@@ -14,11 +14,13 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 ## Status
 
-Go is the implementation language
+The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-The process is not written yet. This repository still builds a placeholder
-image that prints a heartbeat, so the Dockerfile, Compose file, and publish
-workflow can be exercised before that process lands.
+Milestone M0 is in the tree: `cmd/barnacle` is a static binary. With no
+arguments it logs its version and architecture and stays running, so Compose
+leaves the container up. `barnacle version` prints the version and exits.
+Collectors, storage, and the web UI come in later milestones
+([development plan](docs/development-plan.md)).
 
 ## Docs
 
@@ -43,8 +45,14 @@ docker compose up -d
 docker compose logs -f barnacle
 ```
 
-The placeholder logs a line about once a minute. `BARNACLE_HEARTBEAT_INTERVAL`
-is that period in seconds.
+The process logs one line with its version and architecture, then waits.
+`docker stop` sends SIGTERM; the process logs `stopping` and exits.
+
+Print the version without leaving the process running:
+
+```bash
+docker run --rm ghcr.io/seanmcadam/barnacle:latest version
+```
 
 Until the first image is on the registry, build the same tag locally:
 
@@ -61,8 +69,8 @@ The Docker socket is sensitive even read-only.
 
 On Raspberry Pi OS Lite 64-bit, install Docker and the Docker Compose plugin.
 Copy `compose.yaml` onto the Pi, for example to `/opt/barnacle/compose.yaml`.
-The Compose file caps json-file logs at two 1 MB files so the placeholder
-heartbeat cannot fill the SD card.
+The Compose file caps json-file logs at two 1 MB files so container logs
+cannot fill the SD card.
 
 A cron job pulls updates and recreates the container:
 
@@ -82,19 +90,61 @@ registry login.
 
 ## Build the image
 
+The Dockerfile cross-compiles on the builder (`FROM --platform=$BUILDPLATFORM`)
+with `CGO_ENABLED=0` and `GOARCH=$TARGETARCH`, then copies the static binary
+into `alpine:3.25`.
+
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 .
 ```
 
-The Dockerfile is still the placeholder. Comments in it show where the Go
-build stage will cross-compile with `FROM --platform=$BUILDPLATFORM` and
-`ARG TARGETARCH`. That stage is milestone M0 in the
-[development plan](docs/development-plan.md).
+Version, commit, and build time are Docker build args, injected with
+`-ldflags`:
+
+```bash
+docker build \
+  --build-arg VERSION=dev \
+  --build-arg COMMIT=none \
+  --build-arg DATE=unknown \
+  -t ghcr.io/seanmcadam/barnacle:latest .
+```
 
 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) builds
 `linux/amd64` and `linux/arm64` on pull requests (no push). On a push to
 `main` it pushes `:latest`. On a `v*` tag it pushes semver tags (`1.2.3`,
-`1.2`, and `1`).
+`1.2`, and `1`). The amd64 image built in that workflow runs `barnacle version`
+and must exit 0 on SIGTERM.
+
+Build the binary without Docker (defaults are `version=dev`, `commit=none`,
+`built=unknown`):
+
+```bash
+go build -o bin/barnacle ./cmd/barnacle
+./bin/barnacle version
+```
+
+## Test
+
+CI runs `golangci-lint`, `go vet`, and `go test -race` on `ubuntu-24.04` and
+`ubuntu-24.04-arm`. The amd64 job uploads a coverage profile. There is no
+coverage percentage gate.
+
+```bash
+golangci-lint run
+go vet ./...
+go test -race -coverprofile=coverage.out ./...
+```
+
+Golden files live in `testdata/` next to the package. The first line of an
+input file is `# source: <where it came from>`. `-update` rewrites the
+expected file. CI does not pass it.
+
+```bash
+go test ./internal/testutil -update
+```
+
+Fakes live in the package that owns the interface (`mem`, `recording`).
+`internal/example/recording` is the sample of that shape.
 
 ## License
 

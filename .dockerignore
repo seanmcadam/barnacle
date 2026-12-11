@@ -1,6 +1,5 @@
-# Keep the build context small. The placeholder image only needs the
-# entrypoint script and the license. When a language-specific build stage
-# copies the source tree, revisit this list.
+# The image build copies go.mod, cmd, internal, and LICENSE.
+# Tests, docs, and git metadata stay out of the context.
 
 .git
 .github
@@ -9,9 +8,14 @@ docs
 compose.yaml
 .editorconfig
 .gitignore
+.dockerignore
 **/.DS_Store
 **/*.log
 .env
 .env.*
 tmp
 temp
+bin
+coverage.out
+**/*_test.go
+**/testdata
