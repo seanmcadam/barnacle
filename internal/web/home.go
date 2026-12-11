@@ -21,8 +21,8 @@ const (
 	// seriesUnreachable is the ping collector's liveness sample.
 	// 0 means a reply arrived, 1 means the burst got none. The web package
 	// reads the series. It does not import the collector.
-	seriesUnreachable = "ping_unreachable"
-	labelTarget       = "target"
+	seriesUnreachable = model.MetricPingUnreachable
+	labelTarget       = model.LabelTarget
 
 	reasonUp        = "up"
 	reasonWarn      = "warn"
@@ -57,21 +57,17 @@ type homeView struct {
 	Bandwidth graphView
 	Tiles     []tileView
 	User      string
-}
-
-type graphView struct {
-	Title string
-	Href  string
-	Range string
-	Empty string
+	Charts    bool
 }
 
 type tileView struct {
-	Name   string
-	Href   string
-	Tone   string
-	Reason string
-	Since  string
+	Name      string
+	Href      string
+	Tone      string
+	Reason    string
+	Since     string
+	Mode      string
+	ModeLabel string
 }
 
 type alertKey struct {
@@ -91,9 +87,10 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 	sampleStart := now.Add(-window)
 	sampleEnd := now.Add(time.Second)
 
-	tiles := make([]tileView, 0, len(s.cfg.Targets))
+	cfg := s.config()
+	tiles := make([]tileView, 0, len(cfg.Targets))
 	collectorsOK := true
-	for _, target := range s.cfg.Targets {
+	for _, target := range cfg.Targets {
 		outages, err := s.store.ListOutages(ctx, target.Name)
 		if err != nil {
 			return homeView{}, err
@@ -105,10 +102,19 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		if !fresh {
 			collectorsOK = false
 		}
-		tiles = append(tiles, classify(target.Name, now, outages, latest, sample, fresh))
+		tile := classify(target.Name, now, outages, latest, sample, fresh)
+		tile.Mode = target.Display
+		if tile.Mode == "" {
+			tile.Mode = "status"
+		}
+		tile.ModeLabel = "Status"
+		if tile.Mode == "graph" {
+			tile.ModeLabel = "Graph"
+		}
+		tiles = append(tiles, tile)
 	}
 
-	clockText, err := timefmt.Format(now, s.location(), s.cfg.Clock)
+	clockText, err := timefmt.Format(now, s.location(), cfg.Clock)
 	if err != nil {
 		return homeView{}, err
 	}
@@ -119,7 +125,7 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		}
 	}
 	storage := "storage persistent"
-	if s.cfg.Ephemeral() {
+	if cfg.Ephemeral() {
 		storage = "storage ephemeral"
 	}
 	collectors := "collectors ok"
@@ -136,6 +142,10 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		items = append(items, StatusItem{Class: "status-config", Text: "config not persistent", Href: "/status"})
 	}
 	items = append(items, s.extra...)
+	uplink, bandwidth, note, charts := s.bands(r, cfg)
+	if note != "" {
+		items = append(items, StatusItem{Class: "status-grafana", Text: note, Href: "/status"})
+	}
 	for i := range items {
 		if items[i].Href == "" {
 			items[i].Href = "/status"
@@ -144,22 +154,13 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 	items = append(items, StatusItem{Class: "status-reserve", Text: "..", Href: "/status"})
 
 	return homeView{
-		Title:  "Home",
-		Status: items,
-		Uplink: graphView{
-			Title: "Uplink latency",
-			Href:  "/graph/uplink",
-			Range: "1d",
-			Empty: "No series yet.",
-		},
-		Bandwidth: graphView{
-			Title: "Interface bandwidth",
-			Href:  "/graph/bandwidth",
-			Range: "1d",
-			Empty: "No series yet.",
-		},
-		Tiles: tiles,
-		User:  s.user(r),
+		Title:     "Home",
+		Status:    items,
+		Uplink:    uplink,
+		Bandwidth: bandwidth,
+		Tiles:     tiles,
+		User:      s.user(r),
+		Charts:    charts,
 	}, nil
 }
 

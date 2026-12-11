@@ -49,8 +49,12 @@ type Collector interface {
 }
 
 // Metric is one threshold evaluated against a stored sample series.
+// Labels, when set, must all be present on the sample. An empty Labels
+// matches the series name alone, which is how a single-series collector
+// such as ping is selected.
 type Metric struct {
 	Series    string
+	Labels    []model.Label
 	Name      string
 	Threshold alert.Threshold
 }
@@ -129,7 +133,12 @@ func New(opt Options) (*Scheduler, error) {
 	}
 	policies := make(map[string]Policy, len(opt.Policies))
 	for name, policy := range opt.Policies {
-		policy.Metrics = append([]Metric(nil), policy.Metrics...)
+		metrics := make([]Metric, len(policy.Metrics))
+		for i, metric := range policy.Metrics {
+			metric.Labels = append([]model.Label(nil), metric.Labels...)
+			metrics[i] = metric
+		}
+		policy.Metrics = metrics
 		policies[name] = policy
 	}
 	return &Scheduler{
@@ -231,7 +240,7 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 
 func (s *Scheduler) evaluate(ctx context.Context, target string, samples []model.Sample) error {
 	for _, metric := range s.policies[target].Metrics {
-		sample, ok := latest(samples, metric.Series)
+		sample, ok := latest(samples, metric)
 		if !ok {
 			continue
 		}
@@ -249,17 +258,33 @@ func (s *Scheduler) evaluate(ctx context.Context, target string, samples []model
 	return nil
 }
 
-func latest(samples []model.Sample, series string) (model.Sample, bool) {
+func latest(samples []model.Sample, metric Metric) (model.Sample, bool) {
 	var found model.Sample
 	ok := false
 	for _, sample := range samples {
-		if sample.Series.Name != series {
+		if sample.Series.Name != metric.Series || !hasLabels(sample.Series.Labels, metric.Labels) {
 			continue
 		}
 		found = sample
 		ok = true
 	}
 	return found, ok
+}
+
+func hasLabels(have, want []model.Label) bool {
+	for _, w := range want {
+		matched := false
+		for _, h := range have {
+			if h.Name == w.Name && h.Value == w.Value {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Scheduler) emit(ctx context.Context, al model.Alert) error {

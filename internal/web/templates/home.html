@@ -3,26 +3,15 @@
 <ol class="status" id="status" aria-label="System status">
 {{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
 {{end}}</ol>
-<section class="graph" id="uplink">
-<a class="region" href="{{.Uplink.Href}}">
-<h2>{{.Uplink.Title}}</h2>
-<p class="range">{{.Uplink.Range}}</p>
-<p class="empty">{{.Uplink.Empty}}</p>
-</a>
-</section>
-<section class="graph" id="bandwidth">
-<a class="region" href="{{.Bandwidth.Href}}">
-<h2>{{.Bandwidth.Title}}</h2>
-<p class="range">{{.Bandwidth.Range}}</p>
-<p class="empty">{{.Bandwidth.Empty}}</p>
-</a>
-</section>
+{{template "band" .Uplink}}
+{{template "band" .Bandwidth}}
 <section class="board" id="devices">
 <h2>Devices</h2>
 <ul class="tiles">
-{{range .Tiles}}<li><a class="tile tile-{{.Tone}}" href="{{.Href}}" data-mode="status" data-reason="{{.Reason}}"><span class="name">{{.Name}}</span><span class="tone">{{.Tone}}</span><span class="mode">Status</span><span class="since">{{.Since}}</span></a></li>
+{{range .Tiles}}<li><a class="tile tile-{{.Tone}}" href="{{.Href}}" data-mode="{{.Mode}}" data-reason="{{.Reason}}"><span class="name">{{.Name}}</span><span class="tone">{{.Tone}}</span><span class="mode">{{.ModeLabel}}</span><span class="since">{{.Since}}</span></a></li>
 {{end}}</ul>
 </section>
 {{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
+{{if .Charts}}{{template "charts" .}}{{end}}
 </main>
 {{template "foot" .}}{{end}}

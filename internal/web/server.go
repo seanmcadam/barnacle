@@ -5,13 +5,14 @@
 // it under the terms of the GNU General Public License, version 2, as
 // published by the Free Software Foundation.
 
-// Package web is the home page, device detail, downtime report, and login.
+// Package web is the home page, device detail, downtime report, login,
+// and the Prometheus HTTP API subset.
 //
 // Handlers read Store. They do not import collectors and they do not call
 // them. Warn and critical colors come from alerts already stored by the
 // scheduler. Auth is the Authenticator passed in, so this package does not
-// import a concrete backend. Graph bands are on the page and empty of
-// series; drawing them is a later milestone.
+// import a concrete backend. Home graphs draw the series chosen in config.
+// native reads the Prometheus API in the page. grafana emits d-solo URLs.
 package web
 
 import (
@@ -24,6 +25,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/auth"
@@ -60,6 +64,10 @@ type Options struct {
 	Login      auth.Login
 	Log        *log.Logger
 	Extra      []StatusItem
+	// ConfigPath is where save-as-default and graph selection write pretty JSON.
+	ConfigPath string
+	// Probe checks Grafana. Nil uses an HTTP GET of {url}/api/health.
+	Probe Reachability
 }
 
 // Server serves the web UI. It reads the store and does not poll.
@@ -73,6 +81,10 @@ type Server struct {
 	login      auth.Login
 	log        *log.Logger
 	extra      []StatusItem
+	path       string
+	probe      Reachability
+	mu         sync.RWMutex
+	reach      grafanaCache
 	tmpl       *template.Template
 	static     http.Handler
 	handler    http.Handler
@@ -108,6 +120,8 @@ func New(opt Options) (*Server, error) {
 		login:      opt.Login,
 		log:        opt.Log,
 		extra:      append([]StatusItem(nil), opt.Extra...),
+		path:       opt.ConfigPath,
+		probe:      opt.Probe,
 		tmpl:       tmpl,
 		static:     http.FileServer(http.FS(sub)),
 	}
@@ -167,6 +181,14 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /report", s.report)
 	protected.HandleFunc("GET /status", s.status)
 	protected.HandleFunc("GET /graph/{kind}", s.graph)
+	protected.HandleFunc("POST /graph/renderer", s.postRenderer)
+	protected.HandleFunc("POST /graph/{kind}/selection", s.postSelection)
+	protected.HandleFunc("GET /api/v1/query", s.promQuery)
+	protected.HandleFunc("GET /api/v1/query_range", s.promQueryRange)
+	protected.HandleFunc("GET /api/v1/labels", s.promLabels)
+	protected.HandleFunc("GET /api/v1/label/{name}/values", s.promLabelValues)
+	protected.HandleFunc("GET /api/v1/series", s.promSeries)
+	protected.HandleFunc("GET /api/v1/status/buildinfo", s.promBuildInfo)
 
 	root := http.NewServeMux()
 	root.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -180,16 +202,28 @@ func (s *Server) routes() http.Handler {
 		root.HandleFunc("POST /logout", s.logout)
 	}
 	root.Handle("/", s.authn.Wrap(protected))
-	return secure(root)
-}
-
-func secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'")
-		next.ServeHTTP(w, r)
+		w.Header().Set("Content-Security-Policy", s.csp())
+		root.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) csp() string {
+	frame := "'none'"
+	if origin := grafanaOrigin(s.config().Grafana.URL); origin != "" {
+		frame = origin
+	}
+	return "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'; frame-src " + frame
+}
+
+func grafanaOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Host, " ;") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
@@ -225,7 +259,7 @@ func (s *Server) location() *time.Location {
 }
 
 func (s *Server) interval() time.Duration {
-	d, err := s.cfg.PollInterval()
+	d, err := s.config().PollInterval()
 	if err != nil || d <= 0 {
 		return 30 * time.Second
 	}
@@ -244,7 +278,7 @@ func (s *Server) user(r *http.Request) string {
 }
 
 func (s *Server) known(name string) bool {
-	for _, target := range s.cfg.Targets {
+	for _, target := range s.config().Targets {
 		if target.Name == name {
 			return true
 		}
@@ -256,5 +290,5 @@ func (s *Server) stamp(t time.Time) (string, error) {
 	if t.IsZero() {
 		return "open", nil
 	}
-	return timefmt.Format(t, s.location(), s.cfg.Clock)
+	return timefmt.Format(t, s.location(), s.config().Clock)
 }

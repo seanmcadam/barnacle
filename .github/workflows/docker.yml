@@ -119,3 +119,6 @@ jobs:
 
       - name: Ping integration
         run: sh integration/ping.sh
+
+      - name: SNMP and Grafana integration
+        run: sh integration/snmp.sh

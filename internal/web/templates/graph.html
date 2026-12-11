@@ -1,8 +1,22 @@
 {{define "graph"}}{{template "head" .}}
 <main class="page">
 <p class="back"><a href="/">Home</a></p>
-<h1>{{.Title}}</h1>
-<p class="range">{{.Range}}</p>
-<p class="empty">No series yet.</p>
+{{if .Note}}<p class="note">{{.Note}}</p>{{end}}
+{{template "band" .Band}}
+<form class="selection" method="post" action="/graph/{{.Band.Kind}}/selection">
+<input type="hidden" name="range" value="{{.Band.Range}}">
+{{range .Choices}}
+<fieldset>
+<legend>{{.Name}}</legend>
+<label><input type="radio" name="mode.{{.Name}}" value="status"{{if not .Graph}} checked{{end}}> Status</label>
+<label><input type="radio" name="mode.{{.Name}}" value="graph"{{if .Graph}} checked{{end}}> Graph</label>
+{{range .Boxes}}
+<label><input type="checkbox" name="pick.{{.Owner}}" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+{{end}}
+</fieldset>
+{{end}}
+<button type="submit">Save selection</button>
+</form>
+{{if .Charts}}{{template "charts" .}}{{end}}
 </main>
 {{template "foot" .}}{{end}}

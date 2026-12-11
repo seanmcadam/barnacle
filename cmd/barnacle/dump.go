@@ -23,7 +23,7 @@ import (
 
 func dump(stdout, stderr io.Writer, opt options) int {
 	logger := log.New(stderr, "barnacle: ", log.LstdFlags|log.LUTC|log.Lmsgprefix)
-	store, cfg, _, _, err := boot(logger, opt)
+	store, cfg, _, _, _, err := boot(logger, opt)
 	if err != nil {
 		logger.Print(err)
 		return 1

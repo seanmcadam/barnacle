@@ -47,6 +47,28 @@
         "warn": 1,
         "critical": 1
       }
+    },
+    {
+      "name": "switch",
+      "address": "snmp",
+      "display": "status",
+      "downAfter": 30,
+      "upAfter": 1,
+      "uplinkMetrics": [],
+      "snmp": {
+        "port": 1161,
+        "version": "2c",
+        "community": "public",
+        "timeout": "2s",
+        "retries": 1,
+        "interfaces": [
+          {
+            "name": "lo",
+            "index": 1,
+            "metrics": []
+          }
+        ]
+      }
     }
   ]
 }

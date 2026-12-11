@@ -59,6 +59,10 @@ type Store interface {
 	// not seen that name and label set before. Label order does not matter.
 	SeriesID(ctx context.Context, series model.Series) (SeriesID, error)
 
+	// ListSeries returns every series that has been assigned an id.
+	// The order is the metric name, then the canonical labels.
+	ListSeries(ctx context.Context) ([]model.Series, error)
+
 	// AppendSamples writes samples. One timestamp keeps one value per
 	// series; a later sample replaces the earlier one and the rollups
 	// for that bucket are recomputed.

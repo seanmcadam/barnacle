@@ -277,14 +277,20 @@ func TestIntegrationConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Notifier != NotifierNull || cfg.Auth.Mode != AuthNone || cfg.Listen != DefaultListen || cfg.Interval != "1s" || len(cfg.Targets) != 2 {
+	if cfg.Notifier != NotifierNull || cfg.Auth.Mode != AuthNone || cfg.Listen != DefaultListen || cfg.Interval != "1s" || len(cfg.Targets) != 3 {
 		t.Fatalf("config = %+v", cfg)
+	}
+	if cfg.GraphRenderer != RendererNative {
+		t.Fatalf("renderer = %q", cfg.GraphRenderer)
 	}
 	if cfg.Targets[0].Name != "up" || cfg.Targets[0].Address != "answer" || cfg.Targets[0].DownAfter != 5 {
 		t.Fatalf("up = %+v", cfg.Targets[0])
 	}
 	if cfg.Targets[1].Name != "blackhole" || cfg.Targets[1].Address != "192.0.2.1" || cfg.Targets[1].DownAfter != 2 {
 		t.Fatalf("blackhole = %+v", cfg.Targets[1])
+	}
+	if cfg.Targets[2].Name != "switch" || cfg.Targets[2].Display != DisplayStatus || cfg.Targets[2].SNMP == nil || cfg.Targets[2].SNMP.Interfaces[0].Name != "lo" {
+		t.Fatalf("switch = %+v", cfg.Targets[2])
 	}
 	if cfg.StoragePath != "/data" || cfg.Ping.Count != 1 || cfg.Ping.Timeout != "200ms" {
 		t.Fatalf("ping = %+v storage %s", cfg.Ping, cfg.StoragePath)
@@ -414,6 +420,102 @@ func TestAuthAndListen(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGraphConfig(t *testing.T) {
+	t.Run("renderer: a missing graphRenderer field loads as native", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte("{}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.GraphRenderer != RendererNative {
+			t.Fatalf("renderer = %q", cfg.GraphRenderer)
+		}
+		if cfg.Grafana.OrgID != DefaultGrafanaOrg || cfg.Grafana.DashboardUID != DefaultDashboardUID || cfg.Grafana.AllowEmbedding {
+			t.Fatalf("grafana = %+v", cfg.Grafana)
+		}
+	})
+
+	t.Run("renderer: graphRenderer native and grafana round-trip through pretty JSON", func(t *testing.T) {
+		for _, renderer := range []string{RendererNative, RendererGrafana} {
+			cfg := Default()
+			cfg.GraphRenderer = renderer
+			cfg.Grafana.URL = "http://grafana.example:3000"
+			cfg.Grafana.AllowEmbedding = renderer == RendererGrafana
+			data, err := Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertPretty(t, data)
+			loaded, err := Unmarshal(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, err := Marshal(loaded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(data, again) {
+				t.Fatalf("resave changed bytes\n%s\n%s", data, again)
+			}
+			if loaded.GraphRenderer != renderer || loaded.Grafana.URL != cfg.Grafana.URL {
+				t.Fatalf("loaded = %+v", loaded.Grafana)
+			}
+		}
+		if _, err := Unmarshal([]byte("{\"graphRenderer\":\"svg\"}\n")); err == nil {
+			t.Fatal("bad renderer was accepted")
+		}
+	})
+
+	t.Run("home: a graph selection survives a pretty-JSON round trip", func(t *testing.T) {
+		cfg := Default()
+		cfg.Targets = []Target{{
+			Name:          "router",
+			Address:       "192.0.2.10",
+			Display:       DisplayGraph,
+			UplinkMetrics: []string{UplinkMin, UplinkAvg, UplinkMax, UplinkLoss},
+			SNMP: &SNMP{
+				Community: "public",
+				Interfaces: []Interface{{
+					Name:      "eth0",
+					Metrics:   []string{IfaceIn, IfaceOut},
+					Bandwidth: &Threshold{Warn: 1000, Critical: 100000},
+				}},
+			},
+		}, {
+			Name:    "pi",
+			Address: "192.0.2.11",
+		}}
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPretty(t, data)
+		loaded, err := Unmarshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := Marshal(loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(data, again) {
+			t.Fatalf("resave changed bytes\n%s\n%s", data, again)
+		}
+		if loaded.Targets[0].Display != DisplayGraph {
+			t.Fatalf("display = %q", loaded.Targets[0].Display)
+		}
+		if strings.Join(loaded.Targets[0].UplinkMetrics, ",") != "min,avg,max,loss" {
+			t.Fatalf("uplink = %v", loaded.Targets[0].UplinkMetrics)
+		}
+		iface := loaded.Targets[0].SNMP.Interfaces[0]
+		if iface.Name != "eth0" || strings.Join(iface.Metrics, ",") != "in,out" || iface.Bandwidth.Critical != 100000 {
+			t.Fatalf("interface = %+v", iface)
+		}
+		if loaded.Targets[1].Display != DisplayStatus {
+			t.Fatalf("new target display = %q", loaded.Targets[1].Display)
+		}
+	})
 }
 
 func assertPretty(t *testing.T, data []byte) {

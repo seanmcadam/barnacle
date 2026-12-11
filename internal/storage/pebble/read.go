@@ -10,6 +10,7 @@ package pebble
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/model"
@@ -54,6 +55,55 @@ func (d *DB) SeriesID(ctx context.Context, series model.Series) (storage.SeriesI
 		return 0, err
 	}
 	return storage.SeriesID(next), nil
+}
+
+// ListSeries returns every series that has been assigned an id.
+func (d *DB) ListSeries(ctx context.Context) ([]model.Series, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.usable(); err != nil {
+		return nil, err
+	}
+	prefix := []byte{prefixSeriesID}
+	var out []model.Series
+	err := d.forEach(prefix, prefixSuccessor(prefix), func(k, v []byte) error {
+		if _, err := parseSeriesRevKey(k); err != nil {
+			return err
+		}
+		series, err := parseSeriesBody(v)
+		if err != nil {
+			return err
+		}
+		out = append(out, series)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		ai := out[i].CanonicalLabels()
+		aj := out[j].CanonicalLabels()
+		n := len(ai)
+		if len(aj) < n {
+			n = len(aj)
+		}
+		for k := 0; k < n; k++ {
+			if ai[k].Name != aj[k].Name {
+				return ai[k].Name < aj[k].Name
+			}
+			if ai[k].Value != aj[k].Value {
+				return ai[k].Value < aj[k].Value
+			}
+		}
+		return len(ai) < len(aj)
+	})
+	return out, nil
 }
 
 // QuerySamples returns samples for series in the half-open range.

@@ -77,7 +77,7 @@ type options struct {
 func start(ctx context.Context, stderr io.Writer, opt options) int {
 	logger := log.New(stderr, "barnacle: ", log.LstdFlags|log.LUTC|log.Lmsgprefix)
 	logger.Print(version.Summary())
-	store, cfg, clk, persistent, err := boot(logger, opt)
+	store, cfg, clk, persistent, path, err := boot(logger, opt)
 	if err != nil {
 		logger.Print(err)
 		return 1
@@ -92,7 +92,7 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 		logger.Print(err)
 		return 1
 	}
-	webSrv, err := buildWeb(cfg, store, clk, persistent, logger)
+	webSrv, err := buildWeb(cfg, path, store, clk, persistent, logger)
 	if err != nil {
 		logger.Print(err)
 		return 1
@@ -148,7 +148,7 @@ func listenAddress(cfg config.Config, opt options) string {
 	return config.DefaultListen
 }
 
-func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.Clock, bool, error) {
+func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.Clock, bool, string, error) {
 	path := opt.ConfigPath
 	if path == "" {
 		path = os.Getenv("BARNACLE_CONFIG")
@@ -158,7 +158,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	}
 	file, created, err := config.Open(path)
 	if err != nil {
-		return nil, config.Config{}, nil, false, err
+		return nil, config.Config{}, nil, false, "", err
 	}
 	if created {
 		logger.Printf("config created %s", path)
@@ -173,7 +173,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	}
 	store, err := openStore(cfg)
 	if err != nil {
-		return nil, config.Config{}, nil, false, err
+		return nil, config.Config{}, nil, false, "", err
 	}
 	released := false
 	defer func() {
@@ -185,7 +185,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	root := filepath.Dir(path)
 	keys := filepath.Join(root, config.KeysDirName)
 	if _, err := fs.Open(keys); err != nil {
-		return nil, config.Config{}, nil, false, err
+		return nil, config.Config{}, nil, false, "", err
 	}
 	logger.Printf("keys %s", keys)
 
@@ -208,18 +208,19 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	}
 	loc, err := timefmt.LoadZone(cfg.Timezone)
 	if err != nil {
-		return nil, config.Config{}, nil, false, err
+		return nil, config.Config{}, nil, false, "", err
 	}
 	text, err := timefmt.Format(clk.Now(), loc, cfg.Clock)
 	if err != nil {
-		return nil, config.Config{}, nil, false, err
+		return nil, config.Config{}, nil, false, "", err
 	}
 	logger.Printf("clock %s", text)
 	logger.Printf("notifier %s", cfg.Notifier)
+	logger.Printf("renderer %s", cfg.GraphRenderer)
 	logger.Printf("interval %s", cfg.Interval)
 	logger.Printf("targets %d", len(cfg.Targets))
 	released = true
-	return store, cfg, clk, persistent, nil
+	return store, cfg, clk, persistent, path, nil
 }
 
 // openStore opens ephemeral storage when the path is empty, and creates

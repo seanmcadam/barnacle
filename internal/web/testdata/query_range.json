@@ -1,0 +1,29 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "if_in_octets_per_second",
+          "interface": "eth0",
+          "target": "router"
+        },
+        "values": [
+          [
+            1796860800,
+            "2"
+          ],
+          [
+            1796904000,
+            "10"
+          ],
+          [
+            1796946600,
+            "4"
+          ]
+        ]
+      }
+    ],
+    "resultType": "matrix"
+  },
+  "status": "success"
+}

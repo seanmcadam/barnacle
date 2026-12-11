@@ -80,3 +80,21 @@ th, td { padding: 0.35rem 0.7rem; border: 1px solid var(--line); text-align: lef
 form.signout { padding: 1rem; }
 form label { display: block; margin: 0.5rem 0; }
 p.error { color: #9f1239; }
+div.region {
+  min-height: 5.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px dashed #94a3b8;
+  border-radius: 0.4rem;
+  background: #fff;
+}
+div.region h2 { margin: 0 0 0.25rem; font-size: 1rem; }
+div.region .range { float: right; margin: 0; color: #57534e; }
+nav.ranges { margin: 0.25rem 0; }
+nav.ranges a { margin-right: 0.5rem; }
+form.renderer { display: inline; margin-right: 0.5rem; }
+ul.series { margin: 0.5rem 0 0; padding-left: 1.1rem; }
+.chart { width: 100%; min-height: 180px; }
+iframe.grafana { width: 100%; height: 220px; border: 0; background: #fff; }
+form.selection { padding: 0.75rem 1rem 1.5rem; }
+form.selection fieldset { margin: 0.5rem 0; border: 1px solid var(--line); }
+p.note { margin: 0.5rem 1rem 0; }

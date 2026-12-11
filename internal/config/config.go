@@ -14,7 +14,9 @@
 // storagePath means metric storage is ephemeral (requirement 3.2). Targets
 // and their warn and critical thresholds are the ping slice. An empty
 // notifier is null. An empty auth mode is none. An empty listen address
-// is :8080. This package does not open a store and does not ping.
+// is :8080. An empty graphRenderer is native. An empty target display is
+// status, a bingo tile and not a home graph. This package does not open
+// a store, ping, or poll SNMP.
 package config
 
 import (
@@ -25,6 +27,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -75,6 +78,45 @@ const (
 	DefaultDownAfter = 3
 	// DefaultUpAfter is M, consecutive successes before a target is up.
 	DefaultUpAfter = 2
+
+	// RendererNative draws charts in the page. It is the default.
+	RendererNative = "native"
+	// RendererGrafana embeds Grafana d-solo panels.
+	RendererGrafana = "grafana"
+
+	// DisplayStatus is a bingo tile and not a home graph. It is the default.
+	DisplayStatus = "status"
+	// DisplayGraph draws the target's saved metrics on the matching home graph.
+	DisplayGraph = "graph"
+
+	// UplinkMin is the minimum RTT series on the uplink graph.
+	UplinkMin = "min"
+	// UplinkAvg is the average RTT series on the uplink graph.
+	UplinkAvg = "avg"
+	// UplinkMax is the maximum RTT series on the uplink graph.
+	UplinkMax = "max"
+	// UplinkLoss is the loss series on the uplink graph.
+	UplinkLoss = "loss"
+
+	// IfaceIn is inbound octets per second on the bandwidth graph.
+	IfaceIn = "in"
+	// IfaceOut is outbound octets per second on the bandwidth graph.
+	IfaceOut = "out"
+
+	// DefaultGrafanaOrg is the Grafana organization when orgId is empty.
+	DefaultGrafanaOrg = 1
+	// DefaultDashboardUID is the provisioned traffic dashboard.
+	DefaultDashboardUID = "barnacle"
+	// DefaultSNMPPort is the agent port when port is empty.
+	DefaultSNMPPort = 161
+	// SNMPV2c is community SNMP.
+	SNMPV2c = "2c"
+	// SNMPV3 is user-based SNMP.
+	SNMPV3 = "3"
+	// DefaultSNMPTimeout is one request timeout.
+	DefaultSNMPTimeout = "2s"
+	// DefaultSNMPRetries is the retry count when retries is empty.
+	DefaultSNMPRetries = 1
 )
 
 // Config is the on-disk configuration.
@@ -99,8 +141,21 @@ type Config struct {
 	Interval string `json:"interval"`
 	// Ping is the fping burst used for every target.
 	Ping Ping `json:"ping"`
+	// GraphRenderer is native or grafana. Empty means native.
+	GraphRenderer string `json:"graphRenderer"`
+	// Grafana is the d-solo embed target. It is not part of the Barnacle image.
+	Grafana Grafana `json:"grafana"`
 	// Targets are the devices to ping. Thresholds are per target.
 	Targets []Target `json:"targets"`
+}
+
+// Grafana is where d-solo panels are loaded from.
+// URL empty, or AllowEmbedding false, means embedding is not configured.
+type Grafana struct {
+	URL            string `json:"url"`
+	OrgID          int    `json:"orgId"`
+	DashboardUID   string `json:"dashboardUid"`
+	AllowEmbedding bool   `json:"allowEmbedding"`
 }
 
 // AuthConfig selects none or local users (requirement 2.5).
@@ -138,14 +193,48 @@ type Ping struct {
 
 // Target is one device to ping. N and M are DownAfter and UpAfter.
 // A nil threshold means that metric is not alerted.
+// Display is status or graph. A new device is status: a tile only.
+// UplinkMetrics lists min, avg, max, and loss. They are drawn on the
+// uplink graph only when Display is graph.
 type Target struct {
-	Name        string     `json:"name"`
-	Address     string     `json:"address"`
-	DownAfter   int        `json:"downAfter"`
-	UpAfter     int        `json:"upAfter"`
-	Latency     *Threshold `json:"latency,omitempty"`
-	Loss        *Threshold `json:"loss,omitempty"`
-	Unreachable *Threshold `json:"unreachable,omitempty"`
+	Name          string     `json:"name"`
+	Address       string     `json:"address"`
+	Display       string     `json:"display"`
+	DownAfter     int        `json:"downAfter"`
+	UpAfter       int        `json:"upAfter"`
+	Latency       *Threshold `json:"latency,omitempty"`
+	Loss          *Threshold `json:"loss,omitempty"`
+	Unreachable   *Threshold `json:"unreachable,omitempty"`
+	UplinkMetrics []string   `json:"uplinkMetrics"`
+	SNMP          *SNMP      `json:"snmp,omitempty"`
+}
+
+// SNMP is one agent. Bandwidth thresholds are octets per second.
+// A 100 Mbit/s interface is 12500000 octets/s. Discards are not collected.
+type SNMP struct {
+	Port         int         `json:"port"`
+	Version      string      `json:"version"`
+	Community    string      `json:"community,omitempty"`
+	User         string      `json:"user,omitempty"`
+	AuthProtocol string      `json:"authProtocol,omitempty"`
+	AuthPass     string      `json:"authPass,omitempty"`
+	PrivProtocol string      `json:"privProtocol,omitempty"`
+	PrivPass     string      `json:"privPass,omitempty"`
+	Timeout      string      `json:"timeout"`
+	Retries      int         `json:"retries"`
+	Interfaces   []Interface `json:"interfaces"`
+}
+
+// Interface is one SNMP interface.
+// Metrics is in and out. A nil Metrics on a graph target means both.
+// An empty Metrics list draws neither direction. Index 0 is resolved
+// from ifName, then ifDescr. Bandwidth and Errors alert when set.
+type Interface struct {
+	Name      string     `json:"name"`
+	Index     int        `json:"index,omitempty"`
+	Metrics   []string   `json:"metrics"`
+	Bandwidth *Threshold `json:"bandwidth,omitempty"`
+	Errors    *Threshold `json:"errors,omitempty"`
 }
 
 // Threshold is a higher-is-worse warn and critical pair.
@@ -211,6 +300,11 @@ func Default() Config {
 			Count:   DefaultPingCount,
 			Period:  DefaultPingPeriod,
 			Timeout: DefaultPingTimeout,
+		},
+		GraphRenderer: RendererNative,
+		Grafana: Grafana{
+			OrgID:        DefaultGrafanaOrg,
+			DashboardUID: DefaultDashboardUID,
 		},
 		Targets: []Target{},
 	}
@@ -438,15 +532,64 @@ func (c *Config) prepare() {
 	if c.Ping.Timeout == "" {
 		c.Ping.Timeout = DefaultPingTimeout
 	}
+	if c.GraphRenderer == "" {
+		c.GraphRenderer = RendererNative
+	}
+	if c.Grafana.OrgID == 0 {
+		c.Grafana.OrgID = DefaultGrafanaOrg
+	}
+	if c.Grafana.DashboardUID == "" {
+		c.Grafana.DashboardUID = DefaultDashboardUID
+	}
 	if c.Targets == nil {
 		c.Targets = []Target{}
 	}
 	for i := range c.Targets {
-		if c.Targets[i].DownAfter == 0 {
-			c.Targets[i].DownAfter = DefaultDownAfter
+		t := &c.Targets[i]
+		if t.DownAfter == 0 {
+			t.DownAfter = DefaultDownAfter
 		}
-		if c.Targets[i].UpAfter == 0 {
-			c.Targets[i].UpAfter = DefaultUpAfter
+		if t.UpAfter == 0 {
+			t.UpAfter = DefaultUpAfter
+		}
+		if t.Display == "" {
+			t.Display = DisplayStatus
+		}
+		if t.Display == DisplayGraph && t.UplinkMetrics == nil && t.SNMP == nil {
+			t.UplinkMetrics = []string{UplinkMin, UplinkAvg, UplinkMax, UplinkLoss}
+		}
+		if t.UplinkMetrics == nil {
+			t.UplinkMetrics = []string{}
+		}
+		if t.SNMP != nil {
+			t.SNMP.prepare(t.Display)
+		}
+	}
+}
+
+func (s *SNMP) prepare(display string) {
+	if s.Port == 0 {
+		s.Port = DefaultSNMPPort
+	}
+	if s.Version == "" {
+		s.Version = SNMPV2c
+	}
+	if s.Timeout == "" {
+		s.Timeout = DefaultSNMPTimeout
+	}
+	if s.Retries == 0 {
+		s.Retries = DefaultSNMPRetries
+	}
+	if s.Interfaces == nil {
+		s.Interfaces = []Interface{}
+	}
+	for i := range s.Interfaces {
+		iface := &s.Interfaces[i]
+		if display == DisplayGraph && iface.Metrics == nil {
+			iface.Metrics = []string{IfaceIn, IfaceOut}
+		}
+		if iface.Metrics == nil {
+			iface.Metrics = []string{}
 		}
 	}
 }
@@ -549,6 +692,23 @@ func (c Config) validate() error {
 		if err := validThreshold("unreachable", target.Unreachable); err != nil {
 			return err
 		}
+		if err := validDisplay(target.Display); err != nil {
+			return err
+		}
+		if err := validUplinkMetrics(target.UplinkMetrics); err != nil {
+			return err
+		}
+		if target.SNMP != nil {
+			if err := target.SNMP.validate(target.Name); err != nil {
+				return err
+			}
+		}
+	}
+	if err := validRenderer(c.GraphRenderer); err != nil {
+		return err
+	}
+	if err := validGrafana(c.Grafana); err != nil {
+		return err
 	}
 	return nil
 }
@@ -627,6 +787,212 @@ func validAddress(address string) error {
 		case r == '.' || r == '-' || r == '_' || r == ':' || r == '%':
 		default:
 			return fmt.Errorf("config: address %q", address)
+		}
+	}
+	return nil
+}
+
+func validRenderer(name string) error {
+	switch name {
+	case RendererNative, RendererGrafana:
+		return nil
+	default:
+		return fmt.Errorf("config: graphRenderer %q", name)
+	}
+}
+
+func validDisplay(name string) error {
+	switch name {
+	case DisplayStatus, DisplayGraph:
+		return nil
+	default:
+		return fmt.Errorf("config: display %q", name)
+	}
+}
+
+func validUplinkMetrics(metrics []string) error {
+	seen := make(map[string]struct{}, len(metrics))
+	for _, metric := range metrics {
+		switch metric {
+		case UplinkMin, UplinkAvg, UplinkMax, UplinkLoss:
+		default:
+			return fmt.Errorf("config: uplink metric %q", metric)
+		}
+		if _, ok := seen[metric]; ok {
+			return fmt.Errorf("config: duplicate uplink metric %q", metric)
+		}
+		seen[metric] = struct{}{}
+	}
+	return nil
+}
+
+func validGrafana(g Grafana) error {
+	if g.URL != "" {
+		u, err := url.Parse(g.URL)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("config: grafana.url %q", g.URL)
+		}
+		if len(g.URL) > 256 {
+			return fmt.Errorf("config: grafana.url %q", g.URL)
+		}
+	}
+	if g.OrgID < 1 || g.OrgID > 10000 {
+		return fmt.Errorf("config: grafana.orgId %d", g.OrgID)
+	}
+	if err := validToken("grafana.dashboardUid", g.DashboardUID, 64); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s SNMP) validate(target string) error {
+	if s.Port < 1 || s.Port > 65535 {
+		return fmt.Errorf("config: %s snmp port %d", target, s.Port)
+	}
+	switch s.Version {
+	case SNMPV2c, SNMPV3:
+	default:
+		return fmt.Errorf("config: %s snmp version %q", target, s.Version)
+	}
+	if err := positiveDuration(target+" snmp.timeout", s.Timeout, 100*time.Millisecond, 30*time.Second); err != nil {
+		return err
+	}
+	if s.Retries < 1 || s.Retries > 5 {
+		return fmt.Errorf("config: %s snmp retries %d", target, s.Retries)
+	}
+	if len(s.Interfaces) == 0 {
+		return fmt.Errorf("config: %s snmp requires an interface", target)
+	}
+	switch s.Version {
+	case SNMPV2c:
+		if err := validCommunity(s.Community); err != nil {
+			return err
+		}
+		if s.User != "" || s.AuthProtocol != "" || s.AuthPass != "" || s.PrivProtocol != "" || s.PrivPass != "" {
+			return fmt.Errorf("config: %s snmp v2c does not take v3 fields", target)
+		}
+	case SNMPV3:
+		if err := validToken(target+" snmp.user", s.User, 32); err != nil {
+			return err
+		}
+		if err := validAuth(s.AuthProtocol, s.AuthPass); err != nil {
+			return fmt.Errorf("config: %s %w", target, err)
+		}
+		if err := validPriv(s.PrivProtocol, s.PrivPass, s.AuthProtocol); err != nil {
+			return fmt.Errorf("config: %s %w", target, err)
+		}
+	}
+	seen := make(map[string]struct{}, len(s.Interfaces))
+	indexes := make(map[int]struct{}, len(s.Interfaces))
+	for _, iface := range s.Interfaces {
+		if err := validIface(iface.Name); err != nil {
+			return err
+		}
+		if _, ok := seen[iface.Name]; ok {
+			return fmt.Errorf("config: %s duplicate interface %q", target, iface.Name)
+		}
+		seen[iface.Name] = struct{}{}
+		if iface.Index < 0 || iface.Index > 2147483647 {
+			return fmt.Errorf("config: %s interface %s index %d", target, iface.Name, iface.Index)
+		}
+		if iface.Index != 0 {
+			if _, ok := indexes[iface.Index]; ok {
+				return fmt.Errorf("config: %s duplicate ifIndex %d", target, iface.Index)
+			}
+			indexes[iface.Index] = struct{}{}
+		}
+		if err := validIfaceMetrics(iface.Metrics); err != nil {
+			return err
+		}
+		if err := validThreshold(iface.Name+" bandwidth", iface.Bandwidth); err != nil {
+			return err
+		}
+		if err := validThreshold(iface.Name+" errors", iface.Errors); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validCommunity(community string) error {
+	if community == "" || len(community) > 128 {
+		return fmt.Errorf("config: snmp community")
+	}
+	for _, r := range community {
+		if r < 0x21 || r > 0x7e {
+			return fmt.Errorf("config: snmp community")
+		}
+	}
+	return nil
+}
+
+func validAuth(protocol, pass string) error {
+	switch protocol {
+	case "":
+		if pass != "" {
+			return errors.New("snmp authPass requires authProtocol")
+		}
+		return nil
+	case "MD5", "SHA", "SHA256":
+		if len(pass) < 8 || len(pass) > 128 {
+			return errors.New("snmp authPass")
+		}
+		return nil
+	default:
+		return fmt.Errorf("snmp authProtocol %q", protocol)
+	}
+}
+
+func validPriv(protocol, pass, auth string) error {
+	switch protocol {
+	case "":
+		if pass != "" {
+			return errors.New("snmp privPass requires privProtocol")
+		}
+		return nil
+	case "DES", "AES":
+		if auth == "" {
+			return errors.New("snmp privacy requires authentication")
+		}
+		if len(pass) < 8 || len(pass) > 128 {
+			return errors.New("snmp privPass")
+		}
+		return nil
+	default:
+		return fmt.Errorf("snmp privProtocol %q", protocol)
+	}
+}
+
+func validIface(name string) error {
+	return validToken("interface", name, 32)
+}
+
+func validIfaceMetrics(metrics []string) error {
+	seen := make(map[string]struct{}, len(metrics))
+	for _, metric := range metrics {
+		switch metric {
+		case IfaceIn, IfaceOut:
+		default:
+			return fmt.Errorf("config: interface metric %q", metric)
+		}
+		if _, ok := seen[metric]; ok {
+			return fmt.Errorf("config: duplicate interface metric %q", metric)
+		}
+		seen[metric] = struct{}{}
+	}
+	return nil
+}
+
+func validToken(what, name string, max int) error {
+	if name == "" || len(name) > max {
+		return fmt.Errorf("config: %s %q", what, name)
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.':
+		default:
+			return fmt.Errorf("config: %s %q", what, name)
 		}
 	}
 	return nil

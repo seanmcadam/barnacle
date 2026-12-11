@@ -1,0 +1,13 @@
+apiVersion: 1
+
+datasources:
+  - name: Barnacle
+    uid: barnacle
+    type: prometheus
+    access: proxy
+    url: http://barnacle:8080
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 5m
+      httpMethod: GET
