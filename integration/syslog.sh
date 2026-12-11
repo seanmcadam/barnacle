@@ -42,9 +42,10 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
-compose port barnacle 514/udp >/dev/null
-compose port barnacle 514/tcp >/dev/null
-compose port barnacle 162/udp >/dev/null
+# compose port takes a number. The protocol is a flag, not "514/udp".
+compose port --protocol udp barnacle 514 >/dev/null
+compose port --protocol tcp barnacle 514 >/dev/null
+compose port --protocol udp barnacle 162 >/dev/null
 
 # The logs page shows the last 24 hours, so the timestamp has to be now.
 stamp="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
