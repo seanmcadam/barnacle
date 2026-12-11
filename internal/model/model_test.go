@@ -1,0 +1,79 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package model_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/model"
+)
+
+func TestCanonicalLabels(t *testing.T) {
+	series := model.Series{
+		Name: "latency",
+		Labels: []model.Label{
+			{Name: "host", Value: "b"},
+			{Name: "iface", Value: "eth0"},
+			{Name: "host", Value: "a"},
+		},
+	}
+	got := series.CanonicalLabels()
+	want := []model.Label{
+		{Name: "host", Value: "a"},
+		{Name: "host", Value: "b"},
+		{Name: "iface", Value: "eth0"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("CanonicalLabels() = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("CanonicalLabels() = %v", got)
+		}
+	}
+	if series.Labels[0].Value != "b" {
+		t.Fatal("CanonicalLabels mutated the series")
+	}
+}
+
+func TestSameSeries(t *testing.T) {
+	a := model.Series{Name: "loss", Labels: []model.Label{{Name: "host", Value: "pi"}, {Name: "target", Value: "uplink"}}}
+	b := model.Series{Name: "loss", Labels: []model.Label{{Name: "target", Value: "uplink"}, {Name: "host", Value: "pi"}}}
+	if !model.SameSeries(a, b) {
+		t.Fatal("reordered labels should be the same series")
+	}
+	c := model.Series{Name: "loss", Labels: []model.Label{{Name: "host", Value: "nas"}}}
+	if model.SameSeries(a, c) {
+		t.Fatal("different labels matched")
+	}
+	if model.SameSeries(a, model.Series{Name: "latency"}) {
+		t.Fatal("different names matched")
+	}
+	empty := model.Series{Name: "up"}
+	also := model.Series{Name: "up", Labels: []model.Label{}}
+	if !model.SameSeries(empty, also) {
+		t.Fatal("nil and empty labels should match")
+	}
+}
+
+func TestOutageDuration(t *testing.T) {
+	start := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	closed := model.Outage{Target: "pi", Start: start, End: start.Add(3 * time.Minute)}
+	if closed.Duration() != 3*time.Minute {
+		t.Fatalf("Duration() = %s", closed.Duration())
+	}
+	open := model.Outage{Target: "pi", Start: start}
+	if open.Duration() != 0 {
+		t.Fatalf("open Duration() = %s", open.Duration())
+	}
+	backward := model.Outage{Target: "pi", Start: start, End: start.Add(-time.Second)}
+	if backward.Duration() != 0 {
+		t.Fatalf("backward Duration() = %s", backward.Duration())
+	}
+}

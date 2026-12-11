@@ -1,0 +1,299 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package config
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/seanmcadam/barnacle/internal/testutil"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
+)
+
+func TestOpen(t *testing.T) {
+	t.Run("missing file writes the blank default; a second open keeps it", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.json")
+		file, created, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !created {
+			t.Fatal("created = false")
+		}
+		if !file.Config.Ephemeral() {
+			t.Fatal("blank config should be ephemeral")
+		}
+		if file.Config.Clock != timefmt.Hour24 || file.Config.KeyStore.Mode != ModeKeystore {
+			t.Fatalf("default = %+v", file.Config)
+		}
+		first, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := Marshal(Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(first, want) {
+			t.Fatalf("blank default =\n%s\nwant\n%s", first, want)
+		}
+
+		again, created, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created {
+			t.Fatal("second open created a file")
+		}
+		second, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(first, second) {
+			t.Fatal("second open rewrote the blank default")
+		}
+		if again.Config.Clock != timefmt.Hour24 {
+			t.Fatalf("second config = %+v", again.Config)
+		}
+
+		const replacement = "{\"storagePath\":\"/data\",\"timezone\":\"UTC\",\"clock\":\"12\",\"keyStore\":{\"mode\":\"keystore\",\"inlineAck\":false,\"keys\":[{\"id\":\"edge\"}]}}\n"
+		if err := os.WriteFile(path, []byte(replacement), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		loaded, created, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created {
+			t.Fatal("open of an existing file reported created")
+		}
+		kept, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(kept) != replacement {
+			t.Fatalf("open rewrote an existing file:\n%s", kept)
+		}
+		if loaded.Config.StoragePath != "/data" || loaded.Config.Timezone != "UTC" || loaded.Config.Clock != timefmt.Hour12 {
+			t.Fatalf("loaded = %+v", loaded.Config)
+		}
+		if loaded.Config.Ephemeral() {
+			t.Fatal("storagePath /data should not be ephemeral")
+		}
+		if len(loaded.Config.KeyStore.Keys) != 1 || loaded.Config.KeyStore.Keys[0].ID != "edge" {
+			t.Fatalf("keys = %+v", loaded.Config.KeyStore.Keys)
+		}
+	})
+}
+
+func TestSaveLoadSave(t *testing.T) {
+	t.Run("save, load, save is byte-for-byte the same pretty JSON", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nested", "config.json")
+		cfg := Default()
+		cfg.StoragePath = "/var/lib/barnacle"
+		cfg.Timezone = "UTC"
+		cfg.Clock = timefmt.Hour12
+		cfg.KeyStore.Keys = []KeyRef{{ID: "edge"}}
+		if err := Save(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		first, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := Unmarshal(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Save(path, loaded); err != nil {
+			t.Fatal(err)
+		}
+		second, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(first, second) {
+			t.Fatalf("resave changed bytes\nfirst:\n%s\nsecond:\n%s", first, second)
+		}
+	})
+}
+
+func TestPretty(t *testing.T) {
+	t.Run("two-space indent and a single trailing newline", func(t *testing.T) {
+		cfg := Default()
+		cfg.KeyStore.Keys = []KeyRef{{ID: "edge"}}
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPretty(t, data)
+
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := Save(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		onDisk, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(onDisk, data) {
+			t.Fatal("Save bytes differ from Marshal")
+		}
+	})
+}
+
+func TestFieldOrder(t *testing.T) {
+	t.Run("struct field order matches the golden file", func(t *testing.T) {
+		data, err := Marshal(Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		testutil.Golden(t, filepath.Join("testdata", "default.golden"), data)
+	})
+}
+
+func TestUnknownField(t *testing.T) {
+	t.Run("unknown JSON field fails validation", func(t *testing.T) {
+		_, err := Unmarshal([]byte("{\n  \"storagePath\": \"\",\n  \"nope\": true\n}\n"))
+		if err == nil {
+			t.Fatal("unknown field was accepted")
+		}
+		if !strings.Contains(err.Error(), "unknown field") {
+			t.Fatalf("error = %v", err)
+		}
+		_, err = Unmarshal([]byte("{\"keyStore\":{\"mode\":\"keystore\",\"extra\":1}}\n"))
+		if err == nil || !strings.Contains(err.Error(), "unknown field") {
+			t.Fatalf("nested unknown field error = %v", err)
+		}
+	})
+}
+
+func TestRejects(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{name: "null", body: "null\n"},
+		{name: "array", body: "[]\n"},
+		{name: "empty", body: ""},
+		{name: "trailing", body: "{}\n{}"},
+		{name: "bad clock", body: "{\"clock\":\"13\"}\n"},
+		{name: "bad zone", body: "{\"timezone\":\"Not/AZone\"}\n"},
+		{name: "inline without ack", body: "{\"keyStore\":{\"mode\":\"inline\",\"inlineAck\":false,\"keys\":[]}}\n"},
+		{name: "private key in keystore mode", body: "{\"keyStore\":{\"mode\":\"keystore\",\"keys\":[{\"id\":\"a\",\"privateKey\":\"secret\"}]}}\n"},
+		{name: "bad id", body: "{\"keyStore\":{\"keys\":[{\"id\":\"../x\"}]}}\n"},
+		{name: "duplicate id", body: "{\"keyStore\":{\"keys\":[{\"id\":\"a\"},{\"id\":\"a\"}]}}\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Unmarshal([]byte(tc.body)); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestInvalidFileIsLeftInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Open(path); err == nil {
+		t.Fatal("expected an error")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "{" {
+		t.Fatalf("file = %q", got)
+	}
+}
+
+func TestEmptyObjectNormalizes(t *testing.T) {
+	cfg, err := Unmarshal([]byte("{}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Ephemeral() || cfg.Clock != timefmt.Hour24 || cfg.KeyStore.Mode != ModeKeystore {
+		t.Fatalf("normalized = %+v", cfg)
+	}
+	data, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Marshal(Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, want) {
+		t.Fatalf("marshal =\n%s", data)
+	}
+}
+
+func TestDefaultPaths(t *testing.T) {
+	if DefaultPath != "/config/config.json" {
+		t.Fatal(DefaultPath)
+	}
+	if DefaultKeysPath != "/config/keys" {
+		t.Fatal(DefaultKeysPath)
+	}
+}
+
+func TestBundleWithoutEnvelopeMatchesConfig(t *testing.T) {
+	cfg := Default()
+	plain, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := MarshalBundle(Bundle{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(plain, bundle) {
+		t.Fatalf("bundle without keys differs\n%s\n%s", plain, bundle)
+	}
+	if _, err := Unmarshal(plain); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertPretty(t *testing.T, data []byte) {
+	t.Helper()
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		t.Fatalf("missing trailing newline: %q", data)
+	}
+	if bytes.HasSuffix(data, []byte("\n\n")) {
+		t.Fatal("more than one trailing newline")
+	}
+	if !bytes.HasSuffix(data, []byte("}\n")) {
+		t.Fatalf("document = %q", data)
+	}
+	if bytes.Contains(data, []byte("\t")) || bytes.Contains(data, []byte("\r")) {
+		t.Fatal("tab or carriage return in pretty JSON")
+	}
+	lines := bytes.Split(data[:len(data)-1], []byte("\n"))
+	for _, line := range lines {
+		if len(line) == 0 {
+			t.Fatal("blank line")
+		}
+		n := 0
+		for n < len(line) && line[n] == ' ' {
+			n++
+		}
+		if n%2 != 0 {
+			t.Fatalf("odd indent %d on %q", n, line)
+		}
+		if bytes.HasSuffix(line, []byte(" ")) {
+			t.Fatalf("trailing space on %q", line)
+		}
+	}
+}

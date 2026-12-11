@@ -10,14 +10,22 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"github.com/seanmcadam/barnacle/internal/version"
 )
 
 func TestVersionCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("BARNACLE_CONFIG", path)
 	var stdout, stderr bytes.Buffer
 	code := run(&stdout, &stderr, []string{"version"})
 	if code != 0 {
@@ -35,6 +43,9 @@ func TestVersionCommand(t *testing.T) {
 		if !strings.Contains(got, part) {
 			t.Fatalf("stdout %q missing %q", got, part)
 		}
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("version wrote a config file")
 	}
 }
 
@@ -61,16 +72,139 @@ func TestUsage(t *testing.T) {
 }
 
 func TestServeStopsWhenContextEnds(t *testing.T) {
+	t.Setenv("BARNACLE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var stderr bytes.Buffer
 	if code := serve(ctx, &stderr); code != 0 {
-		t.Fatalf("code %d", code)
+		t.Fatalf("code %d, log %q", code, stderr.String())
 	}
 	got := stderr.String()
 	for _, part := range []string{"version=", "arch=" + runtime.GOARCH, "stopping"} {
 		if !strings.Contains(got, part) {
 			t.Fatalf("log %q missing %q", got, part)
 		}
+	}
+}
+
+type staticMount struct {
+	data []byte
+}
+
+func (s staticMount) ReadMountInfo() ([]byte, error) { return s.data, nil }
+
+func TestBootBlankConfigSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
+	opt := options{
+		ConfigPath: path,
+		Clock:      clock.NewFake(now),
+		Mounts:     staticMount{data: []byte("21 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n")},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var stderr bytes.Buffer
+	if code := start(ctx, &stderr, opt); code != 0 {
+		t.Fatalf("code %d, log %q", code, stderr.String())
+	}
+	wantClock, err := timefmt.Format(now, time.Local, timefmt.Hour24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := stderr.String()
+	for _, part := range []string{
+		"config created " + path,
+		"storage ephemeral",
+		"not persistent",
+		"clock " + wantClock,
+		"stopping",
+	} {
+		if !strings.Contains(log, part) {
+			t.Fatalf("log %q missing %q", log, part)
+		}
+	}
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err := config.Marshal(config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, blank) {
+		t.Fatalf("first boot wrote\n%s", first)
+	}
+	info, err := os.Stat(filepath.Join(dir, "keys"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("keys mode %o", info.Mode().Perm())
+	}
+
+	file, created, err := config.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created {
+		t.Fatal("config disappeared between boots")
+	}
+	file.Config.Timezone = "UTC"
+	file.Config.StoragePath = "/data"
+	if err := file.Save(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stderr.Reset()
+	if code := start(ctx, &stderr, opt); code != 0 {
+		t.Fatalf("second boot code %d, log %q", code, stderr.String())
+	}
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(saved, second) {
+		t.Fatalf("second boot rewrote config\n%s", second)
+	}
+	log = stderr.String()
+	if strings.Contains(log, "config created") {
+		t.Fatalf("second boot created a config: %s", log)
+	}
+	if !strings.Contains(log, "config loaded "+path) || !strings.Contains(log, "storage path /data") {
+		t.Fatalf("second boot log %q", log)
+	}
+	utc, err := timefmt.Format(now, time.UTC, timefmt.Hour24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log, "clock "+utc) {
+		t.Fatalf("second boot log %q missing clock %q", log, utc)
+	}
+}
+
+func TestBootRejectsInvalidConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stderr bytes.Buffer
+	code := start(ctx, &stderr, options{ConfigPath: path})
+	if code != 1 {
+		t.Fatalf("code %d, log %q", code, stderr.String())
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "{" {
+		t.Fatalf("invalid config was replaced: %q", got)
 	}
 }

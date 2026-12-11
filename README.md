@@ -16,11 +16,14 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M0 is in the tree: `cmd/barnacle` is a static binary. With no
-arguments it logs its version and architecture and stays running, so Compose
-leaves the container up. `barnacle version` prints the version and exits.
-Collectors, storage, and the web UI come in later milestones
-([development plan](docs/development-plan.md)).
+Milestone M1 is in the tree: model types, a clock, date and time
+formatting, JSON config, and SSH key storage. With no arguments the
+process logs its version and stays running, so Compose leaves the
+container up. The first boot writes a blank `/config/config.json`. The
+next boot reuses that file. Metric storage is ephemeral until the config
+sets `storagePath`; the store itself is a later milestone. `barnacle
+version` prints the version and exits. Collectors and the web UI come
+later ([development plan](docs/development-plan.md)).
 
 ## Docs
 
@@ -45,8 +48,14 @@ docker compose up -d
 docker compose logs -f barnacle
 ```
 
-The process logs one line with its version and architecture, then waits.
+The process logs its version, whether it created or loaded the config,
+`storage ephemeral` unless `storagePath` is set, and the clock as
+`yyyy mm dd (Day)` in 24-hour form unless `clock` is `12`. It then waits.
 `docker stop` sends SIGTERM; the process logs `stopping` and exits.
+
+`compose.yaml` mounts a volume at `/config`. That directory holds
+`config.json` and `keys/`. `BARNACLE_CONFIG` overrides the config file
+path; the default is `/config/config.json`.
 
 Print the version without leaving the process running:
 

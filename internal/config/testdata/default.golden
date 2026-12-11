@@ -1,0 +1,10 @@
+{
+  "storagePath": "",
+  "timezone": "",
+  "clock": "24",
+  "keyStore": {
+    "mode": "keystore",
+    "inlineAck": false,
+    "keys": []
+  }
+}

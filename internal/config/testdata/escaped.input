@@ -1,0 +1,2 @@
+# source: fixture
+50 21 8:3 / /mnt/my\040disk rw,relatime - ext4 /dev/sdc1 rw
