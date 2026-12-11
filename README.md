@@ -16,14 +16,15 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M1 is in the tree: model types, a clock, date and time
-formatting, JSON config, and SSH key storage. With no arguments the
-process logs its version and stays running, so Compose leaves the
-container up. The first boot writes a blank `/config/config.json`. The
-next boot reuses that file. Metric storage is ephemeral until the config
-sets `storagePath`; the store itself is a later milestone. `barnacle
-version` prints the version and exits. Collectors and the web UI come
-later ([development plan](docs/development-plan.md)).
+Milestone M2 is in the tree: model types, a clock, date and time
+formatting, JSON config, SSH key storage, and a Pebble metric store.
+With no arguments the process logs its version and stays running, so
+Compose leaves the container up. The first boot writes a blank
+`/config/config.json`. The next boot reuses that file. Metric storage
+is ephemeral until the config sets `storagePath`. A set path is created
+on boot and kept across restarts. `barnacle version` prints the version
+and exits. Collectors and the web UI come later
+([development plan](docs/development-plan.md)).
 
 ## Docs
 
@@ -50,7 +51,9 @@ docker compose logs -f barnacle
 
 The process logs its version, whether it created or loaded the config,
 `storage ephemeral` unless `storagePath` is set, and the clock as
-`yyyy mm dd (Day)` in 24-hour form unless `clock` is `12`. It then waits.
+`yyyy mm dd (Day)` in 24-hour form unless `clock` is `12`. A set
+`storagePath` is a Pebble directory, created when it does not exist.
+It then waits.
 `docker stop` sends SIGTERM; the process logs `stopping` and exits.
 
 `compose.yaml` mounts a volume at `/config`. That directory holds

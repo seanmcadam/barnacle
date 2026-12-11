@@ -18,7 +18,7 @@ services:
         max-size: "1m"
         max-file: "2"
     # Config and SSH private keys. Metric samples stay ephemeral until
-    # storagePath is set; the store is a later milestone.
+    # storagePath is set. A set path is a Pebble directory, created on boot.
     volumes:
       - barnacle-config:/config
     #

@@ -1,0 +1,26 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package mem is the ephemeral Store. It opens Pebble on vfs.NewMem, so
+// the key layout cannot drift from the on-disk backend. A new Open has
+// an empty filesystem. Closing the process drops every sample.
+package mem
+
+import (
+	"github.com/cockroachdb/pebble/v2/vfs"
+	"github.com/seanmcadam/barnacle/internal/storage"
+	"github.com/seanmcadam/barnacle/internal/storage/pebble"
+)
+
+// Open returns an empty in-memory store.
+func Open() (storage.Store, error) {
+	db, err := pebble.OpenFS(vfs.NewMem(), "barnacle")
+	if err != nil {
+		return nil, err
+	}
+	return db, nil
+}

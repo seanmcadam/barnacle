@@ -1,0 +1,292 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package pebble
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/storage"
+)
+
+// SeriesID returns the stable id for series, creating it when needed.
+func (d *DB) SeriesID(ctx context.Context, series model.Series) (storage.SeriesID, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if err := d.usable(); err != nil {
+		return 0, err
+	}
+	id, key, found, err := d.lookupSeries(series)
+	if err != nil || found {
+		return storage.SeriesID(id), err
+	}
+	b := d.pdb.NewBatch()
+	next, err := d.readCounter(metaSeries)
+	if err != nil {
+		_ = b.Close()
+		return 0, err
+	}
+	next++
+	if err := b.Set(key, encodeU64(next), nil); err != nil {
+		_ = b.Close()
+		return 0, err
+	}
+	body := append([]byte(nil), key[1:]...)
+	if err := b.Set(seriesRevKey(next), body, nil); err != nil {
+		_ = b.Close()
+		return 0, err
+	}
+	if err := b.Set(metaKey(metaSeries), encodeU64(next), nil); err != nil {
+		_ = b.Close()
+		return 0, err
+	}
+	if err := d.apply(b, true); err != nil {
+		return 0, err
+	}
+	return storage.SeriesID(next), nil
+}
+
+// QuerySamples returns samples for series in the half-open range.
+func (d *DB) QuerySamples(ctx context.Context, series model.Series, start, end time.Time) ([]model.Sample, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.usable(); err != nil {
+		return nil, err
+	}
+	if !start.IsZero() && !end.IsZero() && !start.Before(end) {
+		return nil, nil
+	}
+	id, _, found, err := d.lookupSeries(series)
+	if err != nil || !found {
+		return nil, err
+	}
+	prefix := idPrefix(prefixSample, id)
+	var out []model.Sample
+	err = d.forEach(prefix, prefixSuccessor(prefix), func(_, v []byte) error {
+		pts, err := decodeChunk(v)
+		if err != nil {
+			return err
+		}
+		for _, p := range pts {
+			ts := instant(p.t)
+			if !inRange(ts, start, end) {
+				continue
+			}
+			out = append(out, model.Sample{Series: series, Time: ts, Value: p.v})
+		}
+		return nil
+	})
+	return out, err
+}
+
+// QueryRollup returns min/avg/max buckets of width that overlap the range.
+func (d *DB) QueryRollup(ctx context.Context, series model.Series, start, end time.Time, width time.Duration) ([]storage.Rollup, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.usable(); err != nil {
+		return nil, err
+	}
+	kind, widthNS, err := rollupKind(width)
+	if err != nil {
+		return nil, err
+	}
+	if !start.IsZero() && !end.IsZero() && !start.Before(end) {
+		return nil, nil
+	}
+	id, _, found, err := d.lookupSeries(series)
+	if err != nil || !found {
+		return nil, err
+	}
+	prefix := idPrefix(kind, id)
+	var out []storage.Rollup
+	err = d.forEach(prefix, prefixSuccessor(prefix), func(k, v []byte) error {
+		_, _, bucket, err := parseRollupKey(k)
+		if err != nil {
+			return err
+		}
+		bStart := instant(bucket)
+		bEnd := bStart.Add(time.Duration(widthNS))
+		if !bucketOverlaps(bStart, bEnd, start, end) {
+			return nil
+		}
+		min, max, sum, count, err := decodeRollup(v)
+		if err != nil {
+			return err
+		}
+		out = append(out, storage.Rollup{
+			Start: bStart,
+			End:   bEnd,
+			Min:   min,
+			Avg:   sum / float64(count),
+			Max:   max,
+			Count: int(count),
+		})
+		return nil
+	})
+	return out, err
+}
+
+func rollupKind(width time.Duration) (byte, int64, error) {
+	switch width {
+	case storage.Rollup5m:
+		return prefixRollup5m, int64(storage.Rollup5m), nil
+	case storage.Rollup1h:
+		return prefixRollup1h, int64(storage.Rollup1h), nil
+	default:
+		return 0, 0, fmt.Errorf("storage: rollup width %s", width)
+	}
+}
+
+// QueryLogs returns events for host and severity, ordered by time.
+func (d *DB) QueryLogs(ctx context.Context, host string, severity int, start, end time.Time) ([]model.LogEvent, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.usable(); err != nil {
+		return nil, err
+	}
+	if !start.IsZero() && !end.IsZero() && !start.Before(end) {
+		return nil, nil
+	}
+	sev, err := fitInt32(severity)
+	if err != nil {
+		return nil, err
+	}
+	lower, err := logIndexPrefix(host, sev)
+	if err != nil {
+		return nil, err
+	}
+	upper := prefixSuccessor(lower)
+	if !start.IsZero() {
+		lower, err = logIndexKey(host, sev, start.UnixNano(), 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !end.IsZero() {
+		upper, err = logIndexKey(host, sev, end.UnixNano(), 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var out []model.LogEvent
+	err = d.forEach(lower, upper, func(k, v []byte) error {
+		_, _, ts, _, err := parseLogIndexKey(k)
+		if err != nil {
+			return err
+		}
+		event, err := decodeLog(v, instant(ts))
+		if err != nil {
+			return err
+		}
+		out = append(out, event)
+		return nil
+	})
+	return out, err
+}
+
+// ListOutages returns outages for target, ordered by start.
+func (d *DB) ListOutages(ctx context.Context, target string) ([]model.Outage, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.usable(); err != nil {
+		return nil, err
+	}
+	prefix, err := outagePrefix(target)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Outage
+	err = d.forEach(prefix, prefixSuccessor(prefix), func(k, v []byte) error {
+		got, start, err := parseOutageKey(k)
+		if err != nil {
+			return err
+		}
+		if got != target {
+			return nil
+		}
+		end, err := decodeOutageEnd(v)
+		if err != nil {
+			return err
+		}
+		out = append(out, model.Outage{Target: target, Start: instant(start), End: end})
+		return nil
+	})
+	return out, err
+}
+
+// QueryAlerts returns alerts in the time range, ordered by time.
+func (d *DB) QueryAlerts(ctx context.Context, start, end time.Time) ([]model.Alert, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []model.Alert
+	err := d.queryTimed(ctx, prefixAlert, start, end, func(ts int64, v []byte) error {
+		alert, err := decodeAlert(v, instant(ts))
+		if err != nil {
+			return err
+		}
+		out = append(out, alert)
+		return nil
+	})
+	return out, err
+}
+
+// QueryTraps returns traps in the time range, ordered by time.
+func (d *DB) QueryTraps(ctx context.Context, start, end time.Time) ([]model.TrapEvent, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []model.TrapEvent
+	err := d.queryTimed(ctx, prefixTrap, start, end, func(ts int64, v []byte) error {
+		trap, err := decodeTrap(v, instant(ts))
+		if err != nil {
+			return err
+		}
+		out = append(out, trap)
+		return nil
+	})
+	return out, err
+}
+
+func (d *DB) queryTimed(ctx context.Context, kind byte, start, end time.Time, fn func(ts int64, v []byte) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := d.usable(); err != nil {
+		return err
+	}
+	if !start.IsZero() && !end.IsZero() && !start.Before(end) {
+		return nil
+	}
+	prefix := []byte{kind}
+	return d.forEach(prefix, prefixSuccessor(prefix), func(k, v []byte) error {
+		ts, _, err := parseTimeSeq(kind, k)
+		if err != nil {
+			return err
+		}
+		if !inRange(instant(ts), start, end) {
+			return nil
+		}
+		return fn(ts, v)
+	})
+}
