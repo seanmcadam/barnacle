@@ -6,6 +6,10 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+SSH_CONFIG_DIR="$(mktemp -d)"
+export SSH_CONFIG_DIR
+cp integration/ssh-config.json "$SSH_CONFIG_DIR/config.json"
+
 compose() {
   docker compose -f integration/compose.ssh.yaml "$@"
 }
@@ -16,6 +20,7 @@ compose up -d
 cleanup() {
   compose logs barnacle sshd || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$SSH_CONFIG_DIR"
 }
 trap cleanup EXIT
 
@@ -103,19 +108,23 @@ if [ "$stored" != 1 ]; then
 fi
 echo "stored load and SMART"
 
+ready_before="$(compose logs sshd 2>&1 | grep -c 'sshd ready' || true)"
+listen_before="$(compose logs sshd 2>&1 | grep -c 'Server listening' || true)"
 compose exec -T sshd rm -f /etc/ssh/keys/ssh_host_ed25519_key /etc/ssh/keys/ssh_host_ed25519_key.pub
 compose restart sshd >/dev/null
-count=0
+ready_now=$ready_before
+listen_now=$listen_before
 i=0
 while [ "$i" -lt 120 ]; do
-  count="$(compose logs sshd 2>&1 | grep -c 'Server listening' || true)"
-  if [ "$count" -ge 2 ]; then
+  ready_now="$(compose logs sshd 2>&1 | grep -c 'sshd ready' || true)"
+  listen_now="$(compose logs sshd 2>&1 | grep -c 'Server listening' || true)"
+  if [ "$ready_now" -gt "$ready_before" ] && [ "$listen_now" -gt "$listen_before" ]; then
     break
   fi
   i=$((i + 1))
   sleep 1
 done
-if [ "$count" -lt 2 ]; then
+if [ "$ready_now" -le "$ready_before" ] || [ "$listen_now" -le "$listen_before" ]; then
   echo "sshd did not listen with the new host key" >&2
   exit 1
 fi
@@ -140,8 +149,8 @@ if doc.get("pin") != pin:
     sys.exit(1)
 PY
 python3 - <<'PY'
-import json
-cfg = json.load(open("integration/ssh-config.json"))
+import json, os
+cfg = json.load(open(os.environ["SSH_CONFIG_DIR"] + "/config.json"))
 pin = open("/tmp/barnacle-pin").read().strip()
 got = cfg["targets"][0]["ssh"]["hostKey"]
 if got != pin:

@@ -13,7 +13,9 @@ services:
       - NET_RAW
     volumes:
       - ssh-data:/data
-      - ./ssh-config.json:/config/config.json
+      # A directory mount, not a single file. Saving the config renames a
+      # temp file onto config.json, and that rename fails on a file mount.
+      - ${SSH_CONFIG_DIR}:/config
     ports:
       - "127.0.0.1::8080"
     depends_on:
