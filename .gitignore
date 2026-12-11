@@ -1,0 +1,41 @@
+# Operating systems
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Secrets and local env
+.env
+.env.*
+!.env.example
+
+# Logs and scratch
+*.log
+tmp/
+temp/
+
+# Common toolchain output. No implementation language is selected yet.
+build/
+dist/
+target/
+bin/
+obj/
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+vendor/

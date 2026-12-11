@@ -1,0 +1,41 @@
+# Barnacle on a single host. Pulls the published image; a cron job on the
+# Raspberry Pi runs `docker compose pull && docker compose up -d`.
+
+name: barnacle
+
+services:
+  barnacle:
+    image: ghcr.io/seanmcadam/barnacle:latest
+    container_name: barnacle
+    restart: unless-stopped
+    # Uncomment to build the placeholder from this directory instead of pulling.
+    # build: .
+    #
+    # Heartbeat interval for the placeholder entrypoint, in seconds.
+    # environment:
+    #   BARNACLE_HEARTBEAT_INTERVAL: "60"
+    #
+    # Bound json-file logs so a long-running heartbeat cannot fill a Pi disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+    #
+    # Optional monitoring mounts. Leave these commented until a collector
+    # needs them. docker.sock is sensitive even when mounted read-only,
+    # because the Docker API can still inspect and, on many engines, control
+    # the host's containers.
+    # volumes:
+    #   - type: bind
+    #     source: /proc
+    #     target: /host/proc
+    #     read_only: true
+    #   - type: bind
+    #     source: /sys
+    #     target: /host/sys
+    #     read_only: true
+    #   - type: bind
+    #     source: /var/run/docker.sock
+    #     target: /var/run/docker.sock
+    #     read_only: true

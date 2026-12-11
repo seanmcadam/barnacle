@@ -1,0 +1,507 @@
+# Requirements
+
+Numbered requirements for Barnacle. The numbers stay put so later notes
+can cite them (for example 6.2 or 10.6). Items under
+[Open decisions](#open-decisions) are not requirements yet.
+
+The language is Go ([ADR 0001](adr/0001-choose-implementation-language.md)).
+The package layout is [ADR 0002](adr/0002-architecture.md). The build order
+is the [development plan](development-plan.md).
+
+## 1. Platform and delivery
+
+**1.1** Docker images run on `linux/amd64` and `linux/arm64`.
+
+**1.2** Images publish to `ghcr.io/seanmcadam/barnacle` from GitHub Actions
+with buildx. `main` pushes `:latest`. Tags matching `v*` push semver tags.
+Pull requests build and do not push.
+
+**1.3** The Raspberry Pi target is Raspberry Pi OS Lite 64-bit, with
+unattended-upgrades, Docker, and the Compose plugin. A cron job runs
+`docker compose pull && docker compose up -d`.
+
+**1.4** The license is GPL-2.0-only. The repository is public.
+
+**1.5** Where Barnacle has a choice of file format, configuration is JSON.
+Compose files and GitHub Actions workflows stay YAML. Every JSON config
+Barnacle writes is pretty-printed (4.5), including downloads and exports.
+
+**1.6** The repository contains the Dockerfile and the tooling that build
+and publish the image.
+
+## 2. Architecture
+
+**2.1** Three layers. Storage is the base. Collection sits on top and
+writes to storage. The web display reads from storage. Config and auth
+are separate modules.
+
+**2.2** Collectors only write to storage. The display only reads from
+storage.
+
+**2.3** All components are Go. Collectors are written in this
+repository.
+
+**2.4** Components stay small and unit-testable on their own. Network,
+OS, and clock access sit behind interfaces.
+
+**2.5** Authentication is modular. The first backend is local users with
+bcrypt password hashes and session cookies. A deployment can run with no
+authentication. Later backends (OIDC, LDAP) plug in behind the same
+interface.
+
+## 3. Storage
+
+**3.1** Storage is either ephemeral or long-term.
+
+**3.2** Storage is ephemeral unless the config sets a storage location.
+
+**3.3** If no store exists at boot, Barnacle creates one.
+
+**3.4** Every backend implements one `Store` interface. A shared
+conformance suite is the test a replacement backend has to pass.
+
+**3.5** The first backend is Pebble (`github.com/cockroachdb/pebble`,
+BSD-3-Clause). Ephemeral mode uses `vfs.NewMem()`. A configured path uses
+the on-disk VFS. The schema is:
+
+- a series index from canonical labels to a series id
+- chunked Gorilla-compressed samples, keyed `series_id|chunk_start`
+- 5-minute and 1-hour rollups of min, avg, and max, so a long-range query
+  still has the true min and max of the samples in each bucket (6.1)
+- retention by `DeleteRange`
+- logs keyed `ts|seq`, with an index by host and severity
+- a Prometheus HTTP API subset, `query_range` and `labels`, so Grafana's
+  built-in Prometheus data source can read Barnacle
+
+With ephemeral storage, samples, logs, and outage history are gone after
+a restart (10.6). Config and SSH private keys are not stored here (4.6,
+5.5.3).
+
+## 4. Configuration
+
+**4.1** The operator configures Barnacle through a web page.
+
+**4.2** The config can be saved (download) and restored (upload).
+
+**4.3** The config is reused across reboots. If none exists at boot,
+Barnacle writes a blank default.
+
+**4.4** Config lives at a fixed `/config` location, separate from metric
+storage. That path is an assumption and can change (see
+[Open decisions](#open-decisions)). SSH key files live under the same
+config root (5.5.3).
+
+**4.5** JSON config is pretty-printed so it diffs cleanly and can be
+edited by hand:
+
+- two-space indentation, from `json.MarshalIndent`
+- field order taken from the Go struct definitions (config types are
+  structs, so the order does not depend on map iteration)
+- a single trailing newline
+- downloads and exports use that same format
+
+**4.6** `/config` is a mounted persistent volume. Barnacle shows a home
+page warning when `/config` is not persistent. Detection reads mount
+information through an interface, not by guessing from free space.
+
+## 5. What it monitors
+
+**5.1** Host stats: CPU, memory, disk, and temperature.
+
+**5.2** Network and uplink, including Starlink.
+
+**5.3** Services: reachability, DNS checks, and HTTP/HTTPS checks for
+configured URLs.
+
+An HTTP check has a method, one or more expected status codes, a timeout,
+optional redirect following, and an optional content match (substring or
+regular expression). HTTPS checks record certificate expiry and validity,
+and can skip verification for a self-signed device. Alerts fire on check
+failure, on response time above a threshold, and when a certificate
+expires within N days. If the check is marked as the device's liveness
+check, a failure also counts toward up/down state (10). Metrics are 6.4.
+Collection is 7.5.
+
+**5.4** Logs. Inbound syslog and SNMP traps are 12. Other local sources
+are an open decision.
+
+**5.5** PCs over SSH, with no agent on the PC. Each poll collects health,
+disk space, load, and network usage over one persistent connection, as
+one batched command, with key authentication and a dedicated read-only
+user.
+
+- Linux: `/proc` and `df -P`
+- macOS: `sysctl`, `vm_stat`, `df`, and `netstat -ib`
+- Windows OpenSSH: PowerShell `Get-CimInstance`
+
+**5.5.1** SMART disk health for those PCs, over the same SSH access.
+smartmontools must be installed. The period is configurable and defaults
+to hourly. Discovery is `smartctl --scan-open -j`. Each drive is then
+`smartctl -j -a -n standby <dev>` (smartctl 7 or newer, JSON output).
+`-n standby` leaves a sleeping disk spun down.
+
+`smartctl` needs root. The read-only user gets a sudoers entry limited
+to that binary, for example:
+
+```
+<user> ALL=(root) NOPASSWD: /usr/sbin/smartctl
+```
+
+On Linux and macOS that sudoers line is how the privilege is granted.
+On Windows the same user must be able to run smartctl non-interactively.
+Preflight (5.5.2) checks the binary and the non-interactive run on every
+OS. Metrics and alerts are 6.5. The JSON parser is a pure function with
+ATA and NVMe golden files.
+
+Reading the Pi's own disks with `smartctl` inside the Barnacle container
+is optional and later (see [Open decisions](#open-decisions)).
+
+**5.5.2** SSH permissions preflight. Before an SSH monitor is saved,
+Barnacle runs a preflight against the target with the chosen credentials
+and collector profile (Linux, macOS, or Windows, with or without SMART).
+
+Checks:
+
+- key login works with no prompts
+- the host key fingerprint is shown and pinned in the config on first use
+  (trust on first use); a later mismatch blocks the connection and does
+  not overwrite the pin
+- OS detection matches the selected profile
+- each command the profile will run executes, and its output parses with
+  the same parser the collector uses (`/proc`, `df -P`, `netstat`,
+  `Get-CimInstance`, and the SMART parser when SMART is enabled)
+- required binaries are present (`smartctl` version 7 or newer when SMART
+  is enabled, because the collector needs JSON)
+- when SMART is enabled, `sudo -n smartctl --version` succeeds with no
+  password prompt
+- the account is not root (warn)
+- the account has no shell beyond the monitoring commands (info only)
+
+Each check is pass, warn, or fail, with a fix hint. Hints include the
+sudoers line, a missing package name, and an `authorized_keys` `command=`
+restriction. Any fail blocks the save. A warn can be acknowledged and
+then saved. Info does not block. The operator can re-run preflight from
+the device's config page. Preflight also runs on its own when a collector
+starts getting permission errors.
+
+The probe tool uses this same preflight when it suggests SSH monitoring
+(9.4).
+
+**5.5.3** SSH keys for PC logins. Barnacle generates ed25519 keypairs
+from the web UI. The UI shows the public key and a ready-to-paste
+`authorized_keys` line. That line is restricted with `command=` to the
+monitoring commands for the profile, and can optionally add `from=`.
+The private key is never shown in the UI.
+
+Key storage is a config setting, per key or global. The default is
+`keystore`:
+
+1. **keystore** (default). Private keys are files at
+   `/config/keys/<key-id>` with mode `0600`, and the config stores the
+   key id. A normal config download leaves the keys out. An "include
+   keys" export bundles them encrypted with a passphrase typed at export
+   time. Restore asks for that passphrase.
+2. **inline**. The private key is plaintext inside the config JSON.
+   Turning this on requires an explicit acknowledgement stored with the
+   config. Every download of a config that holds an inline key warns that
+   the file contains a working login key.
+
+Private keys are never written to ephemeral metric storage. `/config`
+must be a mounted persistent volume (4.6).
+
+**5.6** Docker container metrics are out of scope for now.
+
+## 6. Metrics
+
+**6.1** Uplink latency and packet loss. Each interval records min, avg,
+and max from an `fping -C` burst, plus loss. Long-range queries report
+the true min and max over the range, from the rollup min and max (3.5).
+
+**6.2** SNMP interface bandwidth in and out, from the 64-bit counters
+`ifHCInOctets` and `ifHCOutOctets`.
+
+**6.3** SNMP interface errors in and out.
+
+**6.4** HTTP/HTTPS check metrics: total response time; the DNS, connect,
+TLS, and time-to-first-byte breakdown from `net/http/httptrace`; status
+code; pass or fail. HTTPS also records days of certificate life remaining
+and whether the certificate is currently valid.
+
+**6.5** SMART metrics, from the smartctl JSON in 5.5.1:
+
+- overall health, pass or fail
+- temperature
+- power-on hours
+- ATA attributes 5 Reallocated_Sector_Ct, 187 Reported_Uncorrect,
+  188 Command_Timeout, 197 Current_Pending_Sector,
+  198 Offline_Uncorrectable, and 199 UDMA_CRC_Error_Count
+- NVMe `critical_warning`, `media_errors`, `num_err_log_entries`,
+  `percentage_used`, and `available_spare` against its threshold
+- the most recent self-test result, and the error log count
+
+Alerts: health check failed; any of those error counters increased since
+the previous reading; NVMe `critical_warning` nonzero; `available_spare`
+below its threshold; temperature above a threshold; a failed self-test.
+
+## 7. Collection methods
+
+**7.1** SNMP polling.
+
+**7.2** `fping`.
+
+**7.3** DNS lookups.
+
+**7.4** SSH command collection (5.5, 5.5.1).
+
+**7.5** HTTP and HTTPS requests to configured URLs (5.3, 6.4). The
+transport sits behind an interface satisfied by `http.RoundTripper`, so
+unit tests use a fake transport.
+
+## 8. Display
+
+**8.1** The display is a web interface.
+
+**8.2** A top-level home page summarizes every monitored item. The
+sections and their order are 8.10. Each item links to its detail page.
+
+**8.3** The home page alerts when any metric is out of bounds: packet
+loss, high latency, high bandwidth, unreachable links, and the other
+alert conditions in these requirements. Thresholds are per target, in
+the config. Each metric has a warn level and a critical level (8.11).
+
+**8.4** Grafana dashboards, including MRTG-style traffic graphs for 1 day,
+7 days, 30 days, and 1 year. Inbound traffic is a filled area, outbound
+is a line, and the legend shows max, avg, and current. The graphs are
+drawn in Grafana. MRTG is dropped.
+
+**8.5** The page shows the current date and time. The date form is
+`yyyy mm dd (Day)`, for example `2026 12 10 (Thu) 17:16:05`. The day is
+a three-letter English abbreviation, and the fields are separated by
+spaces. A 24-hour clock is optional; with it off, the time is 12-hour
+with an AM/PM marker (`2026 12 10 (Thu) 5:16:05 PM`). The timezone comes
+from config and defaults to the host timezone. The same clock is the
+first item on the home status bar (8.10). Remaining date-format details
+are an open decision; this shape is the working assumption.
+
+**8.6** Every device has a tile on the bingo board (8.10). Separately,
+an item can feed the home graphs. Graph means that item's chosen
+metrics are drawn on the uplink graph or the interface graph. Status
+means the item is a tile only. New devices default to Status (8.9).
+
+**8.7** The operator chooses which items and metrics feed the home
+graphs in the web UI. The choice is stored in the JSON config.
+
+**8.8** Every home item links to a detail page with all metrics, history,
+outages, and alerts. The status bar and each home graph are links too
+(8.10).
+
+**8.9** Alerts show on the home page in either display mode, including
+the status-bar count and the tile color (8.10, 8.11). A new device
+defaults to Status.
+
+### Home page layout
+
+**8.10** The home page is one page, top to bottom:
+
+1. System status bar. One line across the top. It shows the date and
+   time (8.5, 12-hour or 24-hour) and the overall Barnacle status:
+   alert count, storage mode (ephemeral or persistent), and collector
+   health. The line is an ordered list of status items, and it keeps
+   room for later items on that same line.
+2. Uplink latency graph. A time-series of latency for the uplinks, with
+   a configurable time range. A min/avg/max band and a loss overlay fit
+   this graph. Which uplinks appear is 8.6 and 8.7.
+3. Interface bandwidth graph. A time-series of bandwidth for the
+   selected interfaces, in and out, with a configurable time range.
+   Which interfaces appear is 8.6 and 8.7.
+4. Device bingo board. A grid of tiles, one per device or target. The
+   tile shows the name and how long it has been in the current color.
+   Green means up and inside both thresholds. Yellow means the warn
+   threshold is crossed, the reading is degraded, or the target is
+   flapping (10.2). Red means down or the critical threshold is
+   crossed (8.11).
+
+How those graphs are drawn is 8.12. The page order is the same for
+both renderers.
+
+```text
++--------------------------------------------------------------------------------+
+| 2026 12 10 (Thu) 17:16:05 | alerts 2 | storage persistent | collectors ok | .. |
++--------------------------------------------------------------------------------+
+| Uplink latency                                                          [1d v] |
+| min/avg/max band, loss overlay                                                 |
+| ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                         |
++--------------------------------------------------------------------------------+
+| Interface bandwidth                                                     [1d v] |
+| in / out                                                                       |
+| ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                         |
++--------------------------------------------------------------------------------+
+| Devices                                                                        |
+| +------------------+  +------------------+  +------------------+               |
+| | router           |  | pi               |  | nas              |               |
+| | GREEN            |  | YELLOW           |  | RED              |               |
+| | up for 2h        |  | warn for 14m     |  | down for 3m      |               |
+| +------------------+  +------------------+  +------------------+               |
++--------------------------------------------------------------------------------+
+```
+
+The `..` on the status bar is reserved space for a later status item,
+including the fallback note in 8.12. Each graph header also carries
+the session renderer toggle (8.12). Each band (the status bar, each
+graph, each tile) is a link to a detail page.
+
+**8.11** Every metric threshold is two levels, warn and critical, set
+per target in the config. Evaluation is a pure function of the sample
+and those two levels: inside both bounds, warn crossed, or critical
+crossed. Warn is yellow on the bingo board. Critical is red. A down
+target is red even when no metric sample is critical. Recovery clears
+the level when the sample is back inside the warn bound.
+
+**8.12** Home graphs and graph detail pages have two renderers behind
+one `Renderer` interface. Both draw the same series from the same
+store. The series are the ones chosen in 8.6 and 8.7.
+
+- `native` draws the charts in Barnacle's own page (for example
+  uPlot) by reading Barnacle's Prometheus API subset (3.5).
+- `grafana` embeds Grafana `d-solo` panels. That needs a Grafana
+  instance with `allow_embedding`, and anonymous or proxied auth.
+  Grafana's deep-dive dashboards (8.4) stay in addition to these
+  panels.
+
+The JSON config has a `graphRenderer` field, `native` or `grafana`.
+The default is `native`. The field is saved and restored with the rest
+of the config (4.2, 4.5).
+
+The home page and the graph detail pages have a toggle. It switches
+the renderer for the current browser session and leaves the saved
+default alone. A separate action saves the current choice as the new
+default.
+
+If `grafana` is selected and Grafana is unreachable, or embedding is
+not configured, the graphs fall back to `native`. The status bar shows
+a short note on the same line (8.10).
+
+## 9. Probe tool
+
+**9.1** The operator starts a probe from the web UI against a host or IP.
+Probes are rate-limited, time out, and run only when requested.
+
+**9.2** Steps, in order:
+
+- `fping` reachability and reverse DNS
+- common ports: TCP 22, 53, 80, 443, 8080, 8443, 9100, and 9200; UDP 161
+  and 53
+- SNMP v2c with the configured communities, then v3: `sysDescr`,
+  `sysObjectID`, `sysName`, a walk of `ifTable` and `ifXTable`, and a
+  HOST-RESOURCES-MIB check
+- SSH banner and OS detection, using configured credentials
+- HTTP and HTTPS: status, title, server header, TLS certificate expiry,
+  and known endpoints such as `/metrics`
+- a DNS resolver check
+- Starlink dish gRPC at `192.168.100.1:9200`
+
+**9.3** The probe produces suggested monitors and starting thresholds as
+checkboxes. Checked items are added to the config.
+
+**9.4** When the probe suggests SSH monitoring, it runs the 5.5.2
+preflight and shows that result with the suggestion.
+
+## 10. Up/down monitoring
+
+**10.1** Each interval, `fping` pings every configured device.
+
+**10.2** Each device has a state machine. N consecutive failures mark it
+down. M consecutive successes mark it up. N and M are configurable.
+That is the flap protection.
+
+**10.3** Down is a home page alert immediately. The alert clears on
+recovery. The recovery stays visible in recent history.
+
+**10.4** Each outage is an event with start, end, and duration.
+
+**10.5** A downtime report shows uptime percent per day, week, month, and
+custom range, and lists outages per device. The detail page shows the
+full outage history.
+
+**10.6** The state step is a pure function: probe results plus current
+state produce the new state and any events. Tests drive it with a fake
+clock. The scheduler loads the current state, calls the function, and
+writes the result. With ephemeral storage (3.2), outage history is lost
+on reboot.
+
+An HTTP liveness check (5.3) and a `linkDown` / `linkUp` trap (12.4) are
+further inputs to the same function.
+
+## 11. Notifications
+
+**11.1** Notifications are a separate module behind a `Notifier`
+interface, `Notify(ctx, Alert) error`, selected in the JSON config.
+A recovery is an `Alert` with a recovered state, so it uses the same
+method.
+
+**11.2** The first backend, and the default, is a null notifier. It
+accepts alerts and discards them. It can debug-log them. It is the
+backend for tests and for deployments that have no external notifier yet.
+
+**11.3** Alert evaluation (`internal/alert` and `internal/updown`) emits
+alert and recovery events to the notifier. The scheduler writes the
+alert to storage first, then notifies. A notifier error is logged and
+does not remove the stored alert. Home page alerts work with the null
+notifier and when a later backend fails.
+
+**11.4** Later backends (email, push, webhook) implement `Notifier`
+without changes to alert or up/down logic.
+
+## 12. Inbound logs and traps
+
+**12.1** A syslog receiver listens on port 514, UDP and TCP, and parses
+RFC 3164 and RFC 5424. Each message is stored as a log event: host,
+facility, severity, timestamp, and message.
+
+**12.2** An SNMP trap receiver listens on UDP 162. It accepts v1 and
+v2c, and v3 when the config holds credentials. A trap is stored as an
+event with source, OID, and varbinds. Numeric OIDs are stored as received.
+A small built-in map names the standard traps `coldStart`, `warmStart`,
+`linkDown`, `linkUp`, and `authenticationFailure`. Loading full MIB files
+is a later option.
+
+**12.3** Log and trap alert rules live in the JSON config. A rule can
+match host, severity, facility, OID, and a regular expression on the
+message text. A match raises a home page alert and is passed to the
+notifier (11).
+
+**12.4** `linkDown` and `linkUp` traps can feed up/down state for the
+matching interface (10.6).
+
+**12.5** The receivers are collectors: they write to storage and do not
+read it (2.2). Syslog framing and trap PDUs are parsed by pure functions
+with golden inputs. The network listener sits behind an interface.
+
+**12.6** Deployment. Ports below 1024 need `NET_BIND_SERVICE` on the
+container, or root. Compose publishes `514/udp`, `514/tcp`, and
+`162/udp`. On the Pi, check that the host `rsyslog` is not already bound
+to 514.
+
+## Open decisions
+
+These are not requirements. The development plan names the milestones
+they affect.
+
+- SNMP discards (`ifInDiscards` and `ifOutDiscards`) alongside interface
+  errors (6.3).
+- Which real notification backend or backends to add later: email, push,
+  webhook. Until then the null notifier is the default (11.2).
+- Whether to also read local journald or files beyond inbound syslog, and
+  the initial set of log and trap alert rules (12).
+- Which SNMP devices to target first, and which Starlink metrics to
+  collect. The probe still contacts the dish (9.2).
+- Date-format details beyond the working assumption in 8.5 (spaces, a
+  three-letter day, and the 12-hour form with an AM/PM marker).
+- NTP offset. This is a suggested extra and is not accepted. HTTP
+  response and content checks, and TLS certificate expiry, are in scope
+  (5.3, 6.4, 7.5).
+- The Pi's own disks via `smartctl` inside the container. That needs
+  device access and is optional. SMART over SSH to other PCs is in scope
+  (5.5.1).
+- The config directory path. 4.4 assumes `/config`, separate from metric
+  storage. Key files are under that directory (5.5.3).
