@@ -19,11 +19,13 @@ Thumbs.db
 tmp/
 temp/
 
-# Common toolchain output. No implementation language is selected yet.
+# Toolchain output.
 build/
 dist/
 target/
 bin/
+coverage.out
+*.test
 obj/
 *.o
 *.a

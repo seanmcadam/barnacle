@@ -8,14 +8,10 @@ services:
     image: ghcr.io/seanmcadam/barnacle:latest
     container_name: barnacle
     restart: unless-stopped
-    # Uncomment to build the placeholder from this directory instead of pulling.
+    # Uncomment to build from this directory instead of pulling.
     # build: .
     #
-    # Heartbeat interval for the placeholder entrypoint, in seconds.
-    # environment:
-    #   BARNACLE_HEARTBEAT_INTERVAL: "60"
-    #
-    # Bound json-file logs so a long-running heartbeat cannot fill a Pi disk.
+    # Bound json-file logs so a long-running container cannot fill a Pi disk.
     logging:
       driver: json-file
       options:
