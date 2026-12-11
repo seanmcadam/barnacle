@@ -85,6 +85,8 @@ type Options struct {
 	Configs string
 	// Transport is the probe network. Nil dials for real.
 	Transport probe.Transport
+	// Password installs an SSH monitoring key. Nil dials with a password.
+	Password ssh.PasswordRunner
 }
 
 // Server serves the web UI. It reads the store and does not poll.
@@ -103,6 +105,7 @@ type Server struct {
 	keys       keystore.KeyStore
 	sshSlots   *ssh.Slots
 	runner     ssh.Runner
+	password   ssh.PasswordRunner
 	apply      ApplyFunc
 	configs    string
 	transport  probe.Transport
@@ -150,6 +153,7 @@ func New(opt Options) (*Server, error) {
 		keys:       opt.Keys,
 		sshSlots:   opt.SSH,
 		runner:     opt.Runner,
+		password:   opt.Password,
 		apply:      opt.Apply,
 		configs:    opt.Configs,
 		transport:  opt.Transport,
@@ -230,6 +234,8 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /preflight", s.preflightPage)
 	protected.HandleFunc("POST /preflight", s.preflightPost)
 	protected.HandleFunc("POST /api/preflight", s.preflightPost)
+	protected.HandleFunc("POST /preflight/install", s.installPost)
+	protected.HandleFunc("POST /api/preflight/install", s.installPost)
 	protected.HandleFunc("GET /config", s.configPage)
 	protected.HandleFunc("POST /config/general", s.configGeneral)
 	protected.HandleFunc("POST /config/auth", s.configAuth)

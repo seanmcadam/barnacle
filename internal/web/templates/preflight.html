@@ -27,6 +27,32 @@
 <label><input type="checkbox" name="save" value="1" {{if .Form.Save}}checked{{end}}> Save when preflight allows it</label>
 <button type="submit">Run preflight</button>
 </form>
+<h2>Install key</h2>
+<p>One password login installs the monitoring key, then preflight runs again. The password is not stored. Plain HTTP is accepted only from localhost. Windows is not supported yet.</p>
+<form method="post" action="/preflight/install" autocomplete="off">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Name <input name="name" value="{{.Form.Name}}" required></label>
+<label>Address <input name="address" value="{{.Form.Address}}" required></label>
+<label>Port <input name="port" value="{{.Form.Port}}" inputmode="numeric"></label>
+<label>Monitoring user <input name="user" value="{{.Form.User}}" required></label>
+<label>Key
+<select name="keyId">
+{{range .Keys}}<option value="{{.}}" {{if eq . $.Form.KeyID}}selected{{end}}>{{.}}</option>{{end}}
+</select>
+</label>
+<label>Profile
+<select name="profile">
+<option value="linux" {{if eq .Form.Profile "linux"}}selected{{end}}>Linux</option>
+<option value="macos" {{if eq .Form.Profile "macos"}}selected{{end}}>macOS</option>
+<option value="windows" {{if eq .Form.Profile "windows"}}selected{{end}}>Windows</option>
+</select>
+</label>
+<label><input type="checkbox" name="smart" value="1" {{if .Form.SMART}}checked{{end}}> SMART</label>
+<label><input type="checkbox" name="save" value="1"> Save when preflight allows it</label>
+<label>Login user <input name="login" autocomplete="off" required></label>
+<label>Password <input name="password" type="password" autocomplete="off" required></label>
+<button type="submit">Install key</button>
+</form>
 {{if .Report}}
 <h2>Report</h2>
 {{if .Report.Pin}}<p>Host key pin <code>{{.Report.Pin}}</code></p>{{end}}

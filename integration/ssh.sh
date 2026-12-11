@@ -60,8 +60,22 @@ if grep -q 'PRIVATE KEY' "$gen"; then
   exit 1
 fi
 
-line="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["authorizedKeys"], end="")' "$gen")"
-printf '%s\n' "$line" | compose exec -T sshd sh -c 'cat > /home/barnacle/.ssh/authorized_keys && chown barnacle:barnacle /home/barnacle/.ssh/authorized_keys && chmod 600 /home/barnacle/.ssh/authorized_keys'
+# Install the key with a one-time password instead of copying it into
+# the container. The request is made on the container's loopback so the
+# plain-HTTP guard accepts it. A second call must leave the account usable.
+install_key() {
+  # sh on the container talks to 127.0.0.1 so the plain-HTTP guard sees
+  # a loopback client. The image has no curl; busybox nc sends the POST.
+  compose exec -T barnacle sh <<'EOF'
+body='{"name":"pc","address":"sshd","port":22,"user":"barnacle","login":"admin","password":"ci-install-secret","keyId":"ci","profile":"linux","smart":true,"save":false}'
+printf 'POST /api/preflight/install HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-Barnacle-Request: 1\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" | nc -w 10 127.0.0.1 8080
+EOF
+}
+install_out="$(install_key)"
+printf '%s\n' "$install_out"
+printf '%s\n' "$install_out" | grep -q '"checks"'
+again="$(install_key)"
+printf '%s\n' "$again" | grep -q '"checks"'
 
 pre="$(mktemp)"
 code="$(curl -sS -o "$pre" -w '%{http_code}' -X POST \

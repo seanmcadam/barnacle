@@ -150,6 +150,15 @@ preflight failure is not saved.
 is written. Checked suggestions are merged into the config. A second
 probe of the same host inside ten seconds is refused.
 
+On the preflight page, Install key asks for a login user and a password.
+Those fields start empty. The password is used for one SSH session and
+is not written to the config, the metric store, or the log. Over plain
+HTTP the request is accepted only from a loopback address. Use HTTPS
+before sending a password to a Barnacle that listens beyond localhost.
+The password can install the monitoring key for a different account
+with `sudo -S`, and the smartctl sudoers drop-in when SMART is selected.
+Windows targets are not supported yet.
+
 ## Stop
 
 ```bash
