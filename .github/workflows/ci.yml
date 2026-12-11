@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            script_args: all
+            script_args: all dev
           - os: ubuntu-24.04-arm
             script_args: lint fmt vet unit
     steps:
@@ -29,10 +29,11 @@ jobs:
         uses: actions/checkout@v5
 
       # scripts/test.sh is the check set a workstation runs with only Docker.
-      # ubuntu-24.04 runs every stage. The arm runner runs the Go stages;
-      # image smoke and Compose integration stay on amd64, matching the
-      # previous Docker workflow. Go is the image for the go line in go.mod.
-      # golangci-lint is scripts/tools.json.
+      # ubuntu-24.04 runs every default stage, then the dev-stack smoke.
+      # `dev` is not part of `all`, so a local `scripts/test.sh` stays the
+      # same length. The arm runner runs the Go stages; image smoke,
+      # Compose integration, and the dev smoke stay on amd64. Go is the
+      # image for the go line in go.mod. golangci-lint is scripts/tools.json.
       - name: scripts/test.sh
         run: scripts/test.sh ${{ matrix.script_args }}
 

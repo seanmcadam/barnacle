@@ -1,0 +1,98 @@
+{
+  "storagePath": "/data",
+  "timezone": "",
+  "clock": "24",
+  "keyStore": {
+    "mode": "keystore",
+    "inlineAck": false,
+    "keys": []
+  },
+  "notifier": "null",
+  "auth": {
+    "mode": "none",
+    "users": []
+  },
+  "listen": ":8080",
+  "interval": "30s",
+  "ping": {
+    "count": 5,
+    "period": "200ms",
+    "timeout": "500ms"
+  },
+  "graphRenderer": "native",
+  "grafana": {
+    "url": "",
+    "orgId": 1,
+    "dashboardUid": "barnacle",
+    "allowEmbedding": false
+  },
+  "host": {
+    "enabled": false,
+    "proc": "/proc",
+    "sys": "/sys",
+    "disks": [
+      "/"
+    ],
+    "skipNet": false
+  },
+  "checks": [
+    {
+      "name": "resolver",
+      "kind": "dns",
+      "display": "status",
+      "liveness": false,
+      "downAfter": 3,
+      "upAfter": 2,
+      "timeout": "5s",
+      "server": "192.0.2.1",
+      "query": "example.com",
+      "type": "A"
+    },
+    {
+      "name": "router",
+      "kind": "http",
+      "display": "status",
+      "liveness": false,
+      "downAfter": 3,
+      "upAfter": 2,
+      "timeout": "5s",
+      "url": "https://203.0.113.5",
+      "method": "GET",
+      "status": [
+        200
+      ],
+      "skipVerify": true
+    }
+  ],
+  "targets": [
+    {
+      "name": "gateway",
+      "address": "192.0.2.1",
+      "display": "status",
+      "downAfter": 3,
+      "upAfter": 2,
+      "uplinkMetrics": [],
+      "snmp": {
+        "port": 161,
+        "version": "2c",
+        "community": "public",
+        "timeout": "2s",
+        "retries": 1,
+        "interfaces": [
+          {
+            "name": "eth0",
+            "metrics": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "nas",
+      "address": "198.51.100.20",
+      "display": "status",
+      "downAfter": 3,
+      "upAfter": 2,
+      "uplinkMetrics": []
+    }
+  ]
+}

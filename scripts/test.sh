@@ -6,7 +6,7 @@
 # the Docker volumes barnacle-go-mod and barnacle-go-build. Containers that
 # mount this tree run as the invoking uid and gid.
 #
-# Usage: scripts/test.sh [--arch amd64|arm64] [lint|fmt|vet|unit|docker|integration|all]
+# Usage: scripts/test.sh [--arch amd64|arm64] [lint|fmt|vet|unit|docker|integration|dev|all]
 
 set -eu
 
@@ -41,6 +41,7 @@ Stages, in this order when more than one is named (default: all):
   unit          CGO_ENABLED=1 go test -race -coverprofile=coverage.out ./...
   docker        buildx build for --arch (default: host), version and SIGTERM checks
   integration   integration/ping.sh, integration/snmp.sh, integration/service.sh
+  dev           scripts/dev-smoke.sh against the barnacle:ci image (not part of all)
   all           lint, fmt, vet, unit, docker, integration
 
 Go stages always use the host CPU. --arch selects the image built and
@@ -412,6 +413,30 @@ stage_integration() {
   done
 }
 
+stage_dev() {
+  if ! docker compose version >/dev/null 2>&1; then
+    echo "test.sh: docker compose v2 is required for dev" >&2
+    exit 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "test.sh: dev smoke needs curl" >&2
+    exit 1
+  fi
+  if ! docker image inspect "$IMAGE_TAG" >/dev/null 2>&1; then
+    echo "test.sh: dev needs image ${IMAGE_TAG}; run scripts/test.sh docker first" >&2
+    exit 1
+  fi
+  img_arch=$(docker image inspect -f '{{.Architecture}}' "$IMAGE_TAG")
+  if [ "$img_arch" != "$arch" ]; then
+    echo "test.sh: ${IMAGE_TAG} architecture is ${img_arch}, want ${arch}" >&2
+    echo "test.sh: run: scripts/test.sh --arch ${arch} docker" >&2
+    exit 1
+  fi
+  BARNACLE_DEV_IMAGE=$IMAGE_TAG
+  export BARNACLE_DEV_IMAGE
+  sh "${ROOT}/scripts/dev-smoke.sh"
+}
+
 run_stage() {
   current_stage=$1
   stage_start=$(date +%s)
@@ -441,7 +466,7 @@ parse_args() {
       --arch=*)
         arch=${1#--arch=}
         ;;
-      lint|fmt|vet|unit|docker|integration|all)
+      lint|fmt|vet|unit|docker|integration|dev|all)
         stages="${stages} $1"
         ;;
       *)

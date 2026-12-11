@@ -15,7 +15,9 @@
 // creating the directory when it is missing. The first boot writes a
 // blank config; the next boot reuses the file. "barnacle version" prints
 // the version and exits. "barnacle dump" prints devices, outages, alerts,
-// and the latest samples, then exits.
+// and the latest samples, then exits. "barnacle check" validates a config
+// file and exits. It does not create a missing file, open the store, or
+// start the scheduler.
 package main
 
 import (
@@ -57,7 +59,10 @@ func run(stdout, stderr io.Writer, args []string) int {
 	if len(args) == 1 && args[0] == "dump" {
 		return dump(stdout, stderr, options{})
 	}
-	if _, err := fmt.Fprintf(stderr, "barnacle: usage: barnacle [version|dump]\n"); err != nil {
+	if len(args) >= 1 && args[0] == "check" {
+		return checkConfig(stdout, stderr, args[1:])
+	}
+	if _, err := fmt.Fprintf(stderr, "barnacle: usage: barnacle [version|dump|check]\n"); err != nil {
 		return 1
 	}
 	return 2
