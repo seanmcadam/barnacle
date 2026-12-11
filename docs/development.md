@@ -269,8 +269,17 @@ mode. The file is `docs/soak/<date>-<digest-short>.md`.
 
 ```bash
 scripts/soak.sh --duration 30m
+scripts/soak.sh --modes disk --duration 30m
 scripts/soak.sh --dry
 ```
+
+`--modes` is a comma-separated list, `ephemeral`, `disk`, or both
+(the default), so one store mode can be repeated on its own. The
+container runs as root and replaces `config.json` by rename. Before
+each phase the script stops the stack and resets ownership of the
+temporary work directory, or the next write fails with permission
+denied. A failed phase still writes the report and the script exits
+non-zero. Later modes are not started.
 
 `--dry` samples for 20 seconds per mode and writes the report under
 `$TMPDIR`. `scripts/test.sh integration` runs that dry mode. For
