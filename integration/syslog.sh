@@ -54,9 +54,26 @@ tcp="<13>1 ${stamp} ci-sender barnacle - - - barnacle-integration tcp"
 compose exec -T answer sh -c "printf '%s\n' '$udp' | nc -u -w 1 barnacle 514"
 compose exec -T answer sh -c "printf '%s\n' '$tcp' | nc -w 1 barnacle 514"
 
+# The agent package is net-snmp. snmptrap is in net-snmp-tools. Retry while
+# snmpd.sh still holds the apk database.
+tools=0
+i=0
+while [ "$i" -lt 30 ]; do
+  if compose exec -T snmp apk add --no-cache net-snmp-tools; then
+    tools=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$tools" != 1 ]; then
+  echo "net-snmp-tools did not install" >&2
+  exit 1
+fi
+
 trap_ready=0
 i=0
-while [ "$i" -lt 60 ]; do
+while [ "$i" -lt 15 ]; do
   if compose exec -T snmp snmptrap -v 2c -c public barnacle:162 0 1.3.6.1.6.3.1.1.5.3 1.3.6.1.2.1.2.2.1.1.1 i 1; then
     trap_ready=1
     break
