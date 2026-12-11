@@ -94,5 +94,15 @@
       "upAfter": 2,
       "uplinkMetrics": []
     }
-  ]
+  ],
+  "syslog": {
+    "enabled": true,
+    "udp": ":514",
+    "tcp": ":514"
+  },
+  "traps": {
+    "enabled": true,
+    "listen": ":162"
+  },
+  "rules": []
 }
