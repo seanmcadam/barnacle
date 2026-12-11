@@ -266,6 +266,99 @@ func TestBundleWithoutEnvelopeMatchesConfig(t *testing.T) {
 	}
 }
 
+func TestIntegrationConfig(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "integration", "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Notifier != NotifierNull || cfg.Interval != "1s" || len(cfg.Targets) != 2 {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if cfg.Targets[0].Name != "up" || cfg.Targets[0].Address != "answer" || cfg.Targets[0].DownAfter != 5 {
+		t.Fatalf("up = %+v", cfg.Targets[0])
+	}
+	if cfg.Targets[1].Name != "blackhole" || cfg.Targets[1].Address != "192.0.2.1" || cfg.Targets[1].DownAfter != 2 {
+		t.Fatalf("blackhole = %+v", cfg.Targets[1])
+	}
+	if cfg.StoragePath != "/data" || cfg.Ping.Count != 1 || cfg.Ping.Timeout != "200ms" {
+		t.Fatalf("ping = %+v storage %s", cfg.Ping, cfg.StoragePath)
+	}
+}
+
+func TestTargets(t *testing.T) {
+	cfg := Default()
+	cfg.Targets = []Target{{
+		Name:        "router",
+		Address:     "192.0.2.10",
+		Latency:     &Threshold{Warn: 50, Critical: 200},
+		Loss:        &Threshold{Warn: 20, Critical: 50},
+		Unreachable: &Threshold{Warn: 1, Critical: 1},
+	}, {
+		Name:      "blackhole",
+		Address:   "2001:db8::1",
+		DownAfter: 2,
+		UpAfter:   2,
+	}}
+	data, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPretty(t, data)
+	loaded, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, again) {
+		t.Fatalf("resave changed bytes\n%s\n%s", data, again)
+	}
+	if loaded.Notifier != NotifierNull || loaded.Targets[0].DownAfter != DefaultDownAfter {
+		t.Fatalf("loaded = %+v", loaded)
+	}
+	if loaded.Targets[0].Latency == nil || loaded.Targets[0].Latency.Critical != 200 {
+		t.Fatalf("latency = %+v", loaded.Targets[0].Latency)
+	}
+	if loaded.Targets[1].Unreachable != nil {
+		t.Fatal("omitted threshold came back")
+	}
+
+	omitted, err := Unmarshal([]byte("{}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if omitted.Notifier != NotifierNull || omitted.Interval != DefaultInterval || omitted.Ping.Count != DefaultPingCount {
+		t.Fatalf("defaults = %+v", omitted)
+	}
+}
+
+func TestTargetRejects(t *testing.T) {
+	cases := []string{
+		`{"notifier":"email"}`,
+		`{"interval":"nope"}`,
+		`{"interval":"0s"}`,
+		`{"ping":{"count":101,"period":"200ms","timeout":"500ms"}}`,
+		`{"ping":{"count":-1,"period":"200ms","timeout":"500ms"}}`,
+		`{"targets":[{"name":"a","address":"192.0.2.1","downAfter":1,"upAfter":1},{"name":"a","address":"192.0.2.2","downAfter":1,"upAfter":1}]}`,
+		`{"targets":[{"name":"","address":"192.0.2.1"}]}`,
+		`{"targets":[{"name":"a","address":"-bad"}]}`,
+		`{"targets":[{"name":"a","address":"192.0.2.1","latency":{"warn":10,"critical":1}}]}`,
+	}
+	for _, body := range cases {
+		t.Run(body, func(t *testing.T) {
+			if _, err := Unmarshal([]byte(body + "\n")); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
 func assertPretty(t *testing.T, data []byte) {
 	t.Helper()
 	if len(data) == 0 || data[len(data)-1] != '\n' {

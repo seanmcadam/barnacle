@@ -6,5 +6,13 @@
     "mode": "keystore",
     "inlineAck": false,
     "keys": []
-  }
+  },
+  "notifier": "null",
+  "interval": "30s",
+  "ping": {
+    "count": 5,
+    "period": "200ms",
+    "timeout": "500ms"
+  },
+  "targets": []
 }

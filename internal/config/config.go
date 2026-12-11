@@ -11,8 +11,9 @@
 // json.MarshalIndent, field order from these struct definitions, and one
 // trailing newline. Open writes the blank default when the file is missing
 // and leaves an existing file untouched (requirement 4.3). An empty
-// storagePath means metric storage is ephemeral (requirement 3.2). This
-// package does not open a store.
+// storagePath means metric storage is ephemeral (requirement 3.2). Targets
+// and their warn and critical thresholds are the ping slice. An empty
+// notifier is null. This package does not open a store and does not ping.
 package config
 
 import (
@@ -21,9 +22,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
@@ -46,6 +49,21 @@ const (
 	ModeKeystore = "keystore"
 	// ModeInline stores private keys in this JSON file. It requires InlineAck.
 	ModeInline = "inline"
+
+	// NotifierNull drops alerts. It is the only backend, and the default.
+	NotifierNull = "null"
+	// DefaultInterval is the scheduler period when interval is empty.
+	DefaultInterval = "30s"
+	// DefaultPingCount is the fping -C probe count.
+	DefaultPingCount = 5
+	// DefaultPingPeriod is the gap between probes in one burst.
+	DefaultPingPeriod = "200ms"
+	// DefaultPingTimeout is the per-probe fping timeout.
+	DefaultPingTimeout = "500ms"
+	// DefaultDownAfter is N, consecutive failures before a target is down.
+	DefaultDownAfter = 3
+	// DefaultUpAfter is M, consecutive successes before a target is up.
+	DefaultUpAfter = 2
 )
 
 // Config is the on-disk configuration.
@@ -60,6 +78,14 @@ type Config struct {
 	Clock string `json:"clock"`
 	// KeyStore is how SSH private keys are stored (requirement 5.5.3).
 	KeyStore KeyStoreConfig `json:"keyStore"`
+	// Notifier selects the notification backend. Empty means null.
+	Notifier string `json:"notifier"`
+	// Interval is how often the scheduler polls. Empty means DefaultInterval.
+	Interval string `json:"interval"`
+	// Ping is the fping burst used for every target.
+	Ping Ping `json:"ping"`
+	// Targets are the devices to ping. Thresholds are per target.
+	Targets []Target `json:"targets"`
 }
 
 // KeyStoreConfig is the key-storage section of the config.
@@ -70,6 +96,36 @@ type KeyStoreConfig struct {
 	InlineAck bool `json:"inlineAck"`
 	// Keys are addressed by id. PrivateKey is set only in inline mode.
 	Keys []KeyRef `json:"keys"`
+}
+
+// Ping is the fping burst used for every target.
+type Ping struct {
+	// Count is the number of probes in one burst.
+	Count int `json:"count"`
+	// Period is the gap between probes, as a Go duration.
+	Period string `json:"period"`
+	// Timeout is the per-probe timeout, as a Go duration.
+	Timeout string `json:"timeout"`
+}
+
+// Target is one device to ping. N and M are DownAfter and UpAfter.
+// A nil threshold means that metric is not alerted.
+type Target struct {
+	Name        string     `json:"name"`
+	Address     string     `json:"address"`
+	DownAfter   int        `json:"downAfter"`
+	UpAfter     int        `json:"upAfter"`
+	Latency     *Threshold `json:"latency,omitempty"`
+	Loss        *Threshold `json:"loss,omitempty"`
+	Unreachable *Threshold `json:"unreachable,omitempty"`
+}
+
+// Threshold is a higher-is-worse warn and critical pair.
+// Warn is less than or equal to Critical. A value at or above Critical is
+// critical. A value at or above Warn and below Critical is a warning.
+type Threshold struct {
+	Warn     float64 `json:"warn"`
+	Critical float64 `json:"critical"`
 }
 
 // KeyRef is one SSH key address. The private key bytes live in the keystore
@@ -116,7 +172,37 @@ func Default() Config {
 			Mode: ModeKeystore,
 			Keys: []KeyRef{},
 		},
+		Notifier: NotifierNull,
+		Interval: DefaultInterval,
+		Ping: Ping{
+			Count:   DefaultPingCount,
+			Period:  DefaultPingPeriod,
+			Timeout: DefaultPingTimeout,
+		},
+		Targets: []Target{},
 	}
+}
+
+// PollInterval parses Interval. Call it on a config that has been validated.
+func (c Config) PollInterval() (time.Duration, error) {
+	d, err := time.ParseDuration(c.Interval)
+	if err != nil {
+		return 0, fmt.Errorf("config: interval %q", c.Interval)
+	}
+	return d, nil
+}
+
+// Burst parses the fping period and timeout.
+func (p Ping) Burst() (count int, period, timeout time.Duration, err error) {
+	period, err = time.ParseDuration(p.Period)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("config: ping.period %q", p.Period)
+	}
+	timeout, err = time.ParseDuration(p.Timeout)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("config: ping.timeout %q", p.Timeout)
+	}
+	return p.Count, period, timeout, nil
 }
 
 // Ephemeral reports whether metric storage has no location.
@@ -295,6 +381,32 @@ func (c *Config) prepare() {
 	if c.KeyStore.Keys == nil {
 		c.KeyStore.Keys = []KeyRef{}
 	}
+	if c.Notifier == "" {
+		c.Notifier = NotifierNull
+	}
+	if c.Interval == "" {
+		c.Interval = DefaultInterval
+	}
+	if c.Ping.Count == 0 {
+		c.Ping.Count = DefaultPingCount
+	}
+	if c.Ping.Period == "" {
+		c.Ping.Period = DefaultPingPeriod
+	}
+	if c.Ping.Timeout == "" {
+		c.Ping.Timeout = DefaultPingTimeout
+	}
+	if c.Targets == nil {
+		c.Targets = []Target{}
+	}
+	for i := range c.Targets {
+		if c.Targets[i].DownAfter == 0 {
+			c.Targets[i].DownAfter = DefaultDownAfter
+		}
+		if c.Targets[i].UpAfter == 0 {
+			c.Targets[i].UpAfter = DefaultUpAfter
+		}
+	}
 }
 
 func (c Config) validate() error {
@@ -331,6 +443,100 @@ func (c Config) validate() error {
 		if key.PrivateKey != "" && c.KeyStore.Mode != ModeInline {
 			return fmt.Errorf("config: private key %q is not stored in the config in keystore mode", key.ID)
 		}
+	}
+	if c.Notifier != NotifierNull {
+		return fmt.Errorf("config: notifier %q", c.Notifier)
+	}
+	if err := positiveDuration("interval", c.Interval, time.Millisecond, 24*time.Hour); err != nil {
+		return err
+	}
+	if c.Ping.Count < 1 || c.Ping.Count > 100 {
+		return fmt.Errorf("config: ping count %d", c.Ping.Count)
+	}
+	if err := positiveDuration("ping.period", c.Ping.Period, time.Millisecond, time.Minute); err != nil {
+		return err
+	}
+	if err := positiveDuration("ping.timeout", c.Ping.Timeout, time.Millisecond, time.Minute); err != nil {
+		return err
+	}
+	seenTarget := make(map[string]struct{}, len(c.Targets))
+	for _, target := range c.Targets {
+		if err := validTargetName(target.Name); err != nil {
+			return err
+		}
+		if _, ok := seenTarget[target.Name]; ok {
+			return fmt.Errorf("config: duplicate target %q", target.Name)
+		}
+		seenTarget[target.Name] = struct{}{}
+		if err := validAddress(target.Address); err != nil {
+			return err
+		}
+		if target.DownAfter < 1 || target.UpAfter < 1 {
+			return fmt.Errorf("config: target %s downAfter %d upAfter %d", target.Name, target.DownAfter, target.UpAfter)
+		}
+		if err := validThreshold("latency", target.Latency); err != nil {
+			return err
+		}
+		if err := validThreshold("loss", target.Loss); err != nil {
+			return err
+		}
+		if err := validThreshold("unreachable", target.Unreachable); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func positiveDuration(name, value string, min, max time.Duration) error {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return fmt.Errorf("config: %s %q", name, value)
+	}
+	if d < min || d > max {
+		return fmt.Errorf("config: %s %s", name, value)
+	}
+	return nil
+}
+
+func validTargetName(name string) error {
+	if name == "" || len(name) > 128 {
+		return fmt.Errorf("config: target name %q", name)
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.':
+		default:
+			return fmt.Errorf("config: target name %q", name)
+		}
+	}
+	return nil
+}
+
+func validAddress(address string) error {
+	if address == "" || len(address) > 253 || strings.HasPrefix(address, "-") {
+		return fmt.Errorf("config: address %q", address)
+	}
+	for _, r := range address {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.' || r == '-' || r == '_' || r == ':' || r == '%':
+		default:
+			return fmt.Errorf("config: address %q", address)
+		}
+	}
+	return nil
+}
+
+func validThreshold(name string, th *Threshold) error {
+	if th == nil {
+		return nil
+	}
+	if math.IsNaN(th.Warn) || math.IsNaN(th.Critical) || math.IsInf(th.Warn, 0) || math.IsInf(th.Critical, 0) {
+		return fmt.Errorf("config: %s threshold is not finite", name)
+	}
+	if th.Warn < 0 || th.Critical < 0 || th.Warn > th.Critical {
+		return fmt.Errorf("config: %s warn %v critical %v", name, th.Warn, th.Critical)
 	}
 	return nil
 }

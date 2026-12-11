@@ -16,14 +16,17 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M2 is in the tree: model types, a clock, date and time
-formatting, JSON config, SSH key storage, and a Pebble metric store.
-With no arguments the process logs its version and stays running, so
-Compose leaves the container up. The first boot writes a blank
+Milestone M3 is in the tree: model types, a clock, date and time
+formatting, JSON config, SSH key storage, a Pebble metric store, an
+fping collector, the up/down state machine, warn and critical alerts,
+and the null notifier. With no arguments the process loads the config,
+opens the store, runs the scheduler, and stays running, so Compose
+leaves the container up. The first boot writes a blank
 `/config/config.json`. The next boot reuses that file. Metric storage
 is ephemeral until the config sets `storagePath`. A set path is created
 on boot and kept across restarts. `barnacle version` prints the version
-and exits. Collectors and the web UI come later
+and exits. `barnacle dump` prints devices, outages, alerts, and the
+latest samples. The web UI comes later
 ([development plan](docs/development-plan.md)).
 
 ## Docs
@@ -53,8 +56,14 @@ The process logs its version, whether it created or loaded the config,
 `storage ephemeral` unless `storagePath` is set, and the clock as
 `yyyy mm dd (Day)` in 24-hour form unless `clock` is `12`. A set
 `storagePath` is a Pebble directory, created when it does not exist.
-It then waits.
-`docker stop` sends SIGTERM; the process logs `stopping` and exits.
+It then polls the ping targets in the config. `notifier` defaults to
+`null`, which keeps the alerts in the store and does not send them
+anywhere. `docker stop` sends SIGTERM; the scheduler stops, the store
+closes, the process logs `stopping`, and exits.
+
+`compose.yaml` adds `NET_RAW` so fping can send ICMP. The image installs
+`fping`. Inspect a running store after a clean stop with `barnacle dump`
+against the same config and `storagePath`.
 
 `compose.yaml` mounts a volume at `/config`. That directory holds
 `config.json` and `keys/`. `BARNACLE_CONFIG` overrides the config file

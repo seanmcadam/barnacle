@@ -11,6 +11,10 @@ services:
     # Uncomment to build from this directory instead of pulling.
     # build: .
     #
+    # fping sends ICMP. Without this capability the ping collector cannot
+    # open a raw socket.
+    cap_add:
+      - NET_RAW
     # Bound json-file logs so a long-running container cannot fill a Pi disk.
     logging:
       driver: json-file

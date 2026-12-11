@@ -1,0 +1,326 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package collect is the scheduler and the Collector interface.
+//
+// Collectors return samples. The scheduler is the writer: it stores those
+// samples, calls the pure alert and up/down functions, stores their
+// results, and then notifies. A notifier error is logged and the stored
+// alert stays. Up/down streak counters live in the scheduler. An open
+// outage is loaded from the store on the first poll, so a restart keeps
+// Down, and the failure streak starts again. With ephemeral storage the
+// outage is gone after the process exits, which is requirement 10.6.
+package collect
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/alert"
+	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/notify"
+	"github.com/seanmcadam/barnacle/internal/notify/null"
+	"github.com/seanmcadam/barnacle/internal/storage"
+	"github.com/seanmcadam/barnacle/internal/updown"
+)
+
+// Result is one poll of a collector.
+// Success is the liveness result passed to up/down. Problem is a probe
+// error that is already reflected in the samples, such as a lost burst.
+// The scheduler stores Samples either way. A non-nil error from Collect,
+// distinct from Problem, means the result must not be stored. That is
+// reserved for a cancelled context.
+type Result struct {
+	Samples []model.Sample
+	Success bool
+	Problem error
+}
+
+// Collector polls one target.
+type Collector interface {
+	Name() string
+	Collect(ctx context.Context) (Result, error)
+}
+
+// Metric is one threshold evaluated against a stored sample series.
+type Metric struct {
+	Series    string
+	Name      string
+	Threshold alert.Threshold
+}
+
+// Policy is the up/down and threshold configuration for one target.
+// DownAfter is N and UpAfter is M. A zero value is treated as 1 by the
+// state machine.
+type Policy struct {
+	DownAfter int
+	UpAfter   int
+	Metrics   []Metric
+}
+
+// Options configures a Scheduler. A nil Notifier is the null notifier.
+// A nil Clock is the host clock. Interval is how long Run waits between
+// polls. Poll itself does not wait.
+type Options struct {
+	Store      storage.Store
+	Notifier   notify.Notifier
+	Clock      clock.Clock
+	Interval   time.Duration
+	Collectors []Collector
+	Policies   map[string]Policy
+	Log        *log.Logger
+}
+
+// Scheduler writes collector results, alerts, and outages.
+// Run and Poll must not be called concurrently.
+type Scheduler struct {
+	store      storage.Store
+	notifier   notify.Notifier
+	clock      clock.Clock
+	interval   time.Duration
+	collectors []Collector
+	policies   map[string]Policy
+	log        *log.Logger
+
+	loaded bool
+	states map[string]updown.State
+	levels map[levelKey]alert.Level
+}
+
+type levelKey struct {
+	target string
+	name   string
+}
+
+// New returns a scheduler. Store is required. Interval must be positive.
+// Duplicate or empty collector names are rejected.
+func New(opt Options) (*Scheduler, error) {
+	if opt.Store == nil {
+		return nil, errStore
+	}
+	if opt.Interval <= 0 {
+		return nil, errInterval
+	}
+	clk := opt.Clock
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	n := opt.Notifier
+	if n == nil {
+		n = null.Notifier{}
+	}
+	seen := make(map[string]struct{}, len(opt.Collectors))
+	cols := make([]Collector, 0, len(opt.Collectors))
+	for _, c := range opt.Collectors {
+		if c == nil || c.Name() == "" {
+			return nil, errName
+		}
+		if _, ok := seen[c.Name()]; ok {
+			return nil, errName
+		}
+		seen[c.Name()] = struct{}{}
+		cols = append(cols, c)
+	}
+	policies := make(map[string]Policy, len(opt.Policies))
+	for name, policy := range opt.Policies {
+		policy.Metrics = append([]Metric(nil), policy.Metrics...)
+		policies[name] = policy
+	}
+	return &Scheduler{
+		store:      opt.Store,
+		notifier:   n,
+		clock:      clk,
+		interval:   opt.Interval,
+		collectors: cols,
+		policies:   policies,
+		log:        opt.Log,
+		states:     make(map[string]updown.State, len(cols)),
+		levels:     make(map[levelKey]alert.Level),
+	}, nil
+}
+
+// Run polls immediately and then once per interval until ctx is cancelled.
+// A poll error is logged. The alert from that poll, if it was stored
+// before the error, stays stored.
+func (s *Scheduler) Run(ctx context.Context) error {
+	ticker := time.NewTicker(s.interval)
+	defer ticker.Stop()
+	for {
+		if err := s.Poll(ctx); err != nil && ctx.Err() == nil {
+			s.logf("poll: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// Poll runs every collector once.
+// Samples are written first. Thresholds are then evaluated against those
+// samples. Up/down runs on the liveness result. Each alert is stored and
+// then passed to Notify. Notify's error is logged and is not returned.
+func (s *Scheduler) Poll(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.load(ctx); err != nil {
+		return err
+	}
+	var first error
+	for _, c := range s.collectors {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.pollOne(ctx, c); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
+	res, err := c.Collect(ctx)
+	if err != nil {
+		return err
+	}
+	if res.Problem != nil {
+		s.logf("collect %s: %v", c.Name(), res.Problem)
+	}
+	if len(res.Samples) > 0 {
+		if err := s.store.AppendSamples(ctx, res.Samples); err != nil {
+			return err
+		}
+	}
+	now := s.clock.Now()
+	if len(res.Samples) > 0 {
+		now = res.Samples[0].Time
+	}
+	if err := s.evaluate(ctx, c.Name(), res.Samples); err != nil {
+		return err
+	}
+	policy := s.policies[c.Name()]
+	step := updown.Step(s.states[c.Name()], res.Success, now, policy.DownAfter, policy.UpAfter, c.Name())
+	if step.Outage != nil {
+		if err := s.store.PutOutage(ctx, *step.Outage); err != nil {
+			return err
+		}
+		if step.Outage.End.IsZero() {
+			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
+		} else {
+			s.logf("outage close target=%s start=%s end=%s duration=%s",
+				step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano),
+				step.Outage.End.UTC().Format(time.RFC3339Nano), step.Outage.Duration())
+		}
+	}
+	s.states[c.Name()] = step.State
+	if step.Alert != nil {
+		if err := s.emit(ctx, *step.Alert); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Scheduler) evaluate(ctx context.Context, target string, samples []model.Sample) error {
+	for _, metric := range s.policies[target].Metrics {
+		sample, ok := latest(samples, metric.Series)
+		if !ok {
+			continue
+		}
+		key := levelKey{target: target, name: metric.Name}
+		next, al := alert.Evaluate(s.levels[key], sample.Value, metric.Threshold, sample.Time, target, metric.Name)
+		if al == nil {
+			s.levels[key] = next
+			continue
+		}
+		if err := s.emit(ctx, *al); err != nil {
+			return err
+		}
+		s.levels[key] = next
+	}
+	return nil
+}
+
+func latest(samples []model.Sample, series string) (model.Sample, bool) {
+	var found model.Sample
+	ok := false
+	for _, sample := range samples {
+		if sample.Series.Name != series {
+			continue
+		}
+		found = sample
+		ok = true
+	}
+	return found, ok
+}
+
+func (s *Scheduler) emit(ctx context.Context, al model.Alert) error {
+	if err := s.store.AppendAlerts(ctx, []model.Alert{al}); err != nil {
+		return err
+	}
+	if err := s.notifier.Notify(ctx, al); err != nil {
+		s.logf("notify %s %s: %v", al.Target, al.Name, err)
+	}
+	return nil
+}
+
+func (s *Scheduler) load(ctx context.Context) error {
+	if s.loaded {
+		return nil
+	}
+	for _, c := range s.collectors {
+		outages, err := s.store.ListOutages(ctx, c.Name())
+		if err != nil {
+			return err
+		}
+		state := updown.State{Status: updown.StatusUp}
+		var open *model.Outage
+		for i := range outages {
+			if !outages[i].End.IsZero() {
+				continue
+			}
+			if open == nil || outages[i].Start.After(open.Start) {
+				open = &outages[i]
+			}
+		}
+		if open != nil {
+			state = updown.State{
+				Status:      updown.StatusDown,
+				Since:       open.Start,
+				OutageStart: open.Start,
+			}
+		}
+		s.states[c.Name()] = state
+	}
+	alerts, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return err
+	}
+	for _, al := range alerts {
+		key := levelKey{target: al.Target, name: al.Name}
+		switch al.State {
+		case model.StateWarn:
+			s.levels[key] = alert.LevelWarn
+		case model.StateCritical:
+			s.levels[key] = alert.LevelCritical
+		case model.StateRecovered:
+			s.levels[key] = alert.LevelOK
+		}
+	}
+	s.loaded = true
+	return nil
+}
+
+func (s *Scheduler) logf(format string, args ...any) {
+	if s.log != nil {
+		s.log.Printf(format, args...)
+	}
+}
