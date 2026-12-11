@@ -20,6 +20,10 @@ Pull requests build and do not push.
 unattended-upgrades, Docker, and the Compose plugin. A cron job runs
 `docker compose pull && docker compose up -d`.
 
+The v0.1.0 soak runs on the owner's amd64 workstation. Confirming this
+requirement on a Raspberry Pi is a post-0.1.0 follow-up. The requirement
+text above is unchanged.
+
 **1.4** The license is GPL-2.0-only. The repository is public.
 
 **1.5** Where Barnacle has a choice of file format, configuration is JSON.

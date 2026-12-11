@@ -422,10 +422,12 @@ type CertDays struct {
 }
 
 // Monitor is one bingo-board row: a ping target, a service check, or the host.
+// Address is the configured host or IP. Empty for the local host tile.
 type Monitor struct {
 	Name    string
 	Display string
 	Kind    string
+	Address string
 }
 
 // Threshold is a higher-is-worse warn and critical pair.
@@ -556,19 +558,34 @@ func (c Config) Monitors() []Monitor {
 		if display == "" {
 			display = DisplayStatus
 		}
-		out = append(out, Monitor{Name: target.Name, Display: display, Kind: KindPing})
+		out = append(out, Monitor{Name: target.Name, Display: display, Kind: KindPing, Address: target.Address})
 	}
 	for _, check := range c.Checks {
 		display := check.Display
 		if display == "" {
 			display = DisplayStatus
 		}
-		out = append(out, Monitor{Name: check.Name, Display: display, Kind: check.Kind})
+		out = append(out, Monitor{Name: check.Name, Display: display, Kind: check.Kind, Address: checkHost(check)})
 	}
 	if c.Host.Enabled {
 		out = append(out, Monitor{Name: HostName, Display: DisplayStatus, Kind: KindHost})
 	}
 	return out
+}
+
+func checkHost(check Check) string {
+	switch check.Kind {
+	case KindDNS:
+		return check.Server
+	case KindHTTP:
+		u, err := url.Parse(check.URL)
+		if err != nil {
+			return ""
+		}
+		return u.Hostname()
+	default:
+		return ""
+	}
 }
 
 // HasInlinePrivateKey reports whether the config holds a working inline

@@ -204,6 +204,70 @@ variables override it. Flags on `up` win and are saved.
 Port changes need `scripts/dev.sh up`. `restart` keeps the previous
 container settings and reloads the process.
 
+## Golden captures
+
+Real-device parser inputs are written with `barnacle capture` from the
+repository root. The command redacts hostnames, IP addresses, serial
+numbers, MAC addresses, and usernames, then writes a file under
+`internal/parse/testdata/` whose first line is `# source: ...`. It
+refuses to write if a secret-looking string is still present (a private
+key, a password, a token, or an access key). Pass `--hostname` for each
+single-label hostname and `--username` for each account name besides
+the SSH user. `--source` is one public line naming the device and OS.
+Dotted names other than `localhost` and `*.example` are rewritten.
+Existing files are kept unless `--force` is set.
+
+```bash
+barnacle capture profile \
+  --address 127.0.0.1 --user "$USER" --key "$HOME/.ssh/barnacle" \
+  --profile linux --hostname "$(hostname)" --name workstation \
+  --source "Linux Mint workstation" --dir internal/parse/testdata
+
+barnacle capture smart \
+  --address 127.0.0.1 --user "$USER" --key "$HOME/.ssh/barnacle" \
+  --profile linux --device /dev/sda --hostname "$(hostname)" \
+  --name workstation --source "Linux Mint workstation disk" \
+  --dir internal/parse/testdata
+
+logger -n 127.0.0.1 -P 514 "barnacle-capture"
+barnacle capture syslog \
+  --from http://127.0.0.1:8080 --hostname "$(hostname)" \
+  --name workstation --source "Linux Mint workstation, logger" \
+  --dir internal/parse/testdata
+```
+
+Profile and SMART open SSH to this workstation (localhost or its LAN
+address). `logger` sends one line to the Barnacle that is already
+publishing port 514, and `--from` reads that received row back from
+`/logs`. Profile output is split into one input per section
+(`loadavg-workstation.input`, `proc-stat-workstation.input`, and the
+rest of that poll). SMART lands in `smart-ata-workstation.input` or
+`smart-nvme-workstation.input`. Syslog lands in
+`syslog-workstation.input`. Those names match the fuzz seed globs, so
+`go test` runs them. `--file` and `--listen` still accept a raw
+datagram when Barnacle is not the receiver. The exact image commands
+are in [the release checklist](release-checklist.md).
+
+## Soak
+
+`scripts/soak.sh` samples RSS, CPU, and bytes written to the storage
+volume for an ephemeral store and an on-disk store. It uses
+`compose.yaml` as project `barnacle-soak`, so it does not replace a
+live container named `barnacle`. The report records the host arch, OS,
+kernel, CPU model, and image digest. The default is 30 minutes per
+mode. The file is `docs/soak/<date>-<digest-short>.md`.
+
+```bash
+scripts/soak.sh --duration 30m
+scripts/soak.sh --dry
+```
+
+`--dry` samples for 20 seconds per mode and writes the report under
+`$TMPDIR`. `scripts/test.sh integration` runs that dry mode. For
+v0.1.0 the long run is the owner's amd64 workstation. The Raspberry Pi
+soak is a post-0.1.0 follow-up. The tag steps are in
+[the release checklist](release-checklist.md).
+
 ## CI
 
 `scripts/dev-smoke.sh` brings the stack up with a generated config whose

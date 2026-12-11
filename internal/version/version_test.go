@@ -15,6 +15,27 @@ import (
 	"github.com/seanmcadam/barnacle/internal/version"
 )
 
+func TestLabel(t *testing.T) {
+	oldV, oldC := version.Version, version.Commit
+	t.Cleanup(func() {
+		version.Version = oldV
+		version.Commit = oldC
+	})
+	version.Version = "v0.1.0"
+	version.Commit = "995e0d0dcd3229cfa904baae391687325ed3f4b5"
+	if got := version.Label(); got != "v0.1.0" {
+		t.Fatalf("release label %q", got)
+	}
+	version.Version = "0.1.0"
+	if got := version.Label(); got != "v0.1.0" {
+		t.Fatalf("bare semver label %q", got)
+	}
+	version.Version = "dev"
+	if got := version.Label(); got != "dev (995e0d0)" {
+		t.Fatalf("dev label %q", got)
+	}
+}
+
 func TestSummary(t *testing.T) {
 	got := version.Summary()
 	for _, part := range []string{

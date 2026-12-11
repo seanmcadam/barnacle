@@ -449,11 +449,14 @@ already pushes semver tags (1.2).
 
 **Deliverables.**
 
-- Soak notes: RSS, CPU, and bytes written to the storage volume on a
-  Raspberry Pi OS Lite 64-bit host running the compose file, with the
-  cron line from 1.3. Record ephemeral and on-disk. No numeric budget
-  is set here; the numbers are part of the release notes so the owner
-  can judge them.
+- Soak notes: RSS, CPU, and bytes written to the storage volume, for
+  ephemeral and on-disk, on the host that actually runs the compose
+  file. Record that host's arch, OS, kernel, CPU model, and the image
+  digest. The default duration is 30 minutes per store mode. No numeric
+  budget is set here; the numbers are part of the release notes so the
+  owner can judge them. For v0.1.0 that host is the owner's amd64 Linux
+  workstation. The Raspberry Pi soak in requirement 1.3 is a post-0.1.0
+  follow-up, deferred by the owner for this tag.
 - Upgrade test: replace the image, `docker compose up -d`, config,
   on-disk store, and `/config/keys` still present. An ephemeral store
   is empty after the new process starts, which is the 3.2 behavior.
@@ -466,12 +469,18 @@ already pushes semver tags (1.2).
 **Unit tests.** No new package. The fuzz seed corpus from
 [Testing](#testing) is checked in and `go test` runs it.
 
-**Integration tests.** The upgrade test on Compose. The Pi soak is on
-hardware, once, before the tag. It is not a GitHub-hosted runner.
+**Integration tests.** The upgrade test is `integration/upgrade.sh` on
+Compose. The v0.1.0 soak is `scripts/soak.sh` on the owner's amd64
+workstation, once, before the tag. It is not a GitHub-hosted runner.
+`--dry` is the short run wired into `scripts/test.sh integration`.
+The Raspberry Pi soak is a post-0.1.0 follow-up.
 
 **Exit.**
 
-- [ ] Soak numbers are written down with the image digest they came from
+- [ ] Soak numbers are written down with the host arch, OS, kernel, CPU
+      model, and image digest they came from
+- [ ] The Raspberry Pi soak (requirement 1.3) is recorded as a post-0.1.0
+      follow-up, deferred by the owner for this tag
 - [ ] Upgrade keeps config, on-disk samples, and keys
 - [ ] `v0.1.0` is the tag the owner pushes, and GHCR receives the semver
       tags from the existing workflow
@@ -542,11 +551,13 @@ used. The Go image tag is the `go` line in `go.mod`. `golangci-lint` is
 ### Nightly, and once before the tag
 
 - `go test -fuzz` time box per parser
+  (`.github/workflows/nightly.yml`, `scripts/nightly.sh fuzz`)
 - `BenchmarkAppendSamples` on the arm64 runner
+  (`scripts/nightly.sh bench` in that same workflow)
 - Grafana dashboard load in a browser, or a headless check that each
   panel queries `query_range`
-- Pi soak is hardware, once, before `v0.1.0` (M10), not a nightly
-  GitHub job
+- The v0.1.0 soak is one workstation run before the tag (M10), not a
+  nightly GitHub job. The Raspberry Pi soak is a post-0.1.0 follow-up
 
 ## Open decisions and milestones
 

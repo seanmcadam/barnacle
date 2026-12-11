@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/clock"
@@ -127,21 +128,21 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
-		return c.failed(now, err), nil
+		return c.failed(ctx, now, err), nil
 	}
 	bursts, err := parse.ParseFping(out)
 	if err != nil {
-		return c.failed(now, err), nil
+		return c.failed(ctx, now, err), nil
 	}
 	for _, burst := range bursts {
 		if burst.Target == c.address {
-			return c.fromBurst(now, burst), nil
+			return c.fromBurst(ctx, now, burst), nil
 		}
 	}
-	return c.failed(now, fmt.Errorf("ping: no summary for %s", c.address)), nil
+	return c.failed(ctx, now, fmt.Errorf("ping: no summary for %s", c.address)), nil
 }
 
-func (c *Collector) fromBurst(now time.Time, burst parse.Burst) collect.Result {
+func (c *Collector) fromBurst(ctx context.Context, now time.Time, burst parse.Burst) collect.Result {
 	unreachable := 0.0
 	if !burst.Reachable {
 		unreachable = 1
@@ -150,6 +151,7 @@ func (c *Collector) fromBurst(now time.Time, burst parse.Burst) collect.Result {
 		{Series: Series(SeriesLoss, c.name), Time: now, Value: burst.Loss},
 		{Series: Series(SeriesUnreachable, c.name), Time: now, Value: unreachable},
 	}
+	samples = append(samples, c.resolvedSample(ctx, now)...)
 	if burst.Received > 0 {
 		samples = append(samples,
 			model.Sample{Series: Series(SeriesRTTMin, c.name), Time: now, Value: burst.Min},
@@ -160,13 +162,43 @@ func (c *Collector) fromBurst(now time.Time, burst parse.Burst) collect.Result {
 	return collect.Result{Samples: samples, Success: burst.Reachable}
 }
 
-func (c *Collector) failed(now time.Time, err error) collect.Result {
+func (c *Collector) failed(ctx context.Context, now time.Time, err error) collect.Result {
 	return collect.Result{
-		Samples: []model.Sample{
+		Samples: append([]model.Sample{
 			{Series: Series(SeriesLoss, c.name), Time: now, Value: 100},
 			{Series: Series(SeriesUnreachable, c.name), Time: now, Value: 1},
-		},
+		}, c.resolvedSample(ctx, now)...),
 		Success: false,
 		Problem: err,
 	}
+}
+
+// resolvedSample stores the IP a DNS-name target resolved to.
+// An address that is already an IP is shown from the config, so it is not stored.
+func (c *Collector) resolvedSample(ctx context.Context, now time.Time) []model.Sample {
+	if net.ParseIP(c.address) != nil {
+		return nil
+	}
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", c.address)
+	if err != nil || len(ips) == 0 {
+		return nil
+	}
+	ip := ips[0]
+	for _, candidate := range ips {
+		if candidate.To4() != nil {
+			ip = candidate
+			break
+		}
+	}
+	return []model.Sample{{
+		Series: model.Series{
+			Name: model.MetricTargetIP,
+			Labels: []model.Label{
+				{Name: model.LabelTarget, Value: c.name},
+				{Name: model.LabelIP, Value: ip.String()},
+			},
+		},
+		Time:  now,
+		Value: 1,
+	}}
 }
