@@ -8,9 +8,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"github.com/seanmcadam/barnacle/internal/alert"
 	"github.com/seanmcadam/barnacle/internal/auth"
@@ -19,7 +21,9 @@ import (
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/ping"
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/notify"
 	"github.com/seanmcadam/barnacle/internal/notify/null"
 	"github.com/seanmcadam/barnacle/internal/storage"
@@ -28,6 +32,10 @@ import (
 )
 
 func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger) (*collect.Scheduler, error) {
+	return buildSchedulerWith(cfg, store, clk, logger, ping.Exec{}, snmp.GoSNMP{})
+}
+
+func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger, pinger ping.Pinger, dialer snmp.Dialer) (*collect.Scheduler, error) {
 	n, err := notifierFrom(cfg, logger)
 	if err != nil {
 		return nil, err
@@ -42,9 +50,8 @@ func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, log
 	}
 	cols := make([]collect.Collector, 0, len(cfg.Targets))
 	policies := make(map[string]collect.Policy, len(cfg.Targets))
-	pinger := ping.Exec{}
 	for _, target := range cfg.Targets {
-		col, err := ping.New(ping.Options{
+		pingCol, err := ping.New(ping.Options{
 			Name:    target.Name,
 			Address: target.Address,
 			Count:   count,
@@ -55,6 +62,14 @@ func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, log
 		})
 		if err != nil {
 			return nil, err
+		}
+		col := collect.Collector(pingCol)
+		if target.SNMP != nil {
+			snmpCol, err := snmpCollector(target, dialer, clk)
+			if err != nil {
+				return nil, err
+			}
+			col = joined{name: target.Name, live: pingCol, extra: snmpCol}
 		}
 		cols = append(cols, col)
 		policies[target.Name] = policyFor(target)
@@ -67,6 +82,63 @@ func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, log
 		Collectors: cols,
 		Policies:   policies,
 		Log:        logger,
+	})
+}
+
+// joined runs ping for liveness and SNMP for interface rates.
+// The scheduler name stays the device name, so a failed SNMP poll does
+// not open an outage. Bandwidth alerts use that same name.
+type joined struct {
+	name  string
+	live  collect.Collector
+	extra collect.Collector
+}
+
+func (j joined) Name() string { return j.name }
+
+func (j joined) Collect(ctx context.Context) (collect.Result, error) {
+	res, err := j.live.Collect(ctx)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	more, err := j.extra.Collect(ctx)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	res.Samples = append(res.Samples, more.Samples...)
+	if res.Problem == nil {
+		res.Problem = more.Problem
+	}
+	return res, nil
+}
+
+func snmpCollector(target config.Target, dialer snmp.Dialer, clk clock.Clock) (*snmp.Collector, error) {
+	timeout, err := time.ParseDuration(target.SNMP.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	ifaces := make([]snmp.Iface, len(target.SNMP.Interfaces))
+	for i, iface := range target.SNMP.Interfaces {
+		ifaces[i] = snmp.Iface{Name: iface.Name, Index: iface.Index}
+	}
+	return snmp.New(snmp.Options{
+		Name: target.Name,
+		Target: snmp.Target{
+			Address:      target.Address,
+			Port:         uint16(target.SNMP.Port),
+			Version:      target.SNMP.Version,
+			Community:    target.SNMP.Community,
+			User:         target.SNMP.User,
+			AuthProtocol: target.SNMP.AuthProtocol,
+			AuthPass:     target.SNMP.AuthPass,
+			PrivProtocol: target.SNMP.PrivProtocol,
+			PrivPass:     target.SNMP.PrivPass,
+			Timeout:      timeout,
+			Retries:      target.SNMP.Retries,
+		},
+		Interfaces: ifaces,
+		Dialer:     dialer,
+		Clock:      clk,
 	})
 }
 
@@ -93,10 +165,32 @@ func policyFor(target config.Target) collect.Policy {
 			Threshold: alert.Threshold{Warn: target.Unreachable.Warn, Critical: target.Unreachable.Critical},
 		})
 	}
+	if target.SNMP != nil {
+		for _, iface := range target.SNMP.Interfaces {
+			labels := []model.Label{
+				{Name: model.LabelTarget, Value: target.Name},
+				{Name: model.LabelInterface, Value: iface.Name},
+			}
+			if iface.Bandwidth != nil {
+				th := alert.Threshold{Warn: iface.Bandwidth.Warn, Critical: iface.Bandwidth.Critical}
+				policy.Metrics = append(policy.Metrics,
+					collect.Metric{Series: model.MetricIfInOctets, Labels: labels, Name: "bandwidth-in/" + iface.Name, Threshold: th},
+					collect.Metric{Series: model.MetricIfOutOctets, Labels: append([]model.Label(nil), labels...), Name: "bandwidth-out/" + iface.Name, Threshold: th},
+				)
+			}
+			if iface.Errors != nil {
+				th := alert.Threshold{Warn: iface.Errors.Warn, Critical: iface.Errors.Critical}
+				policy.Metrics = append(policy.Metrics,
+					collect.Metric{Series: model.MetricIfInErrors, Labels: append([]model.Label(nil), labels...), Name: "errors-in/" + iface.Name, Threshold: th},
+					collect.Metric{Series: model.MetricIfOutErrors, Labels: append([]model.Label(nil), labels...), Name: "errors-out/" + iface.Name, Threshold: th},
+				)
+			}
+		}
+	}
 	return policy
 }
 
-func buildWeb(cfg config.Config, store storage.Store, clk clock.Clock, persistent bool, logger *log.Logger) (*web.Server, error) {
+func buildWeb(cfg config.Config, path string, store storage.Store, clk clock.Clock, persistent bool, logger *log.Logger) (*web.Server, error) {
 	loc, err := timefmt.LoadZone(cfg.Timezone)
 	if err != nil {
 		return nil, err
@@ -114,6 +208,7 @@ func buildWeb(cfg config.Config, store storage.Store, clk clock.Clock, persisten
 		Auth:       authenticator,
 		Login:      login,
 		Log:        logger,
+		ConfigPath: path,
 	})
 }
 

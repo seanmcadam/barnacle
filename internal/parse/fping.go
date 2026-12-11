@@ -6,8 +6,9 @@
 // published by the Free Software Foundation.
 
 // Package parse holds pure parsers. Collectors hand them bytes and store
-// the values they return. fping is the M3 parser; later milestones add
-// SNMP, syslog, traps, smartctl, and the host-stat texts here.
+// the values they return. fping is the M3 parser. SNMP counters are
+// integers from the agent, not text, so they are not parsed here. Later
+// milestones add syslog, traps, smartctl, and the host-stat texts.
 package parse
 
 import (

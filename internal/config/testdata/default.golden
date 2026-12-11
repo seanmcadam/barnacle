@@ -19,5 +19,12 @@
     "period": "200ms",
     "timeout": "500ms"
   },
+  "graphRenderer": "native",
+  "grafana": {
+    "url": "",
+    "orgId": 1,
+    "dashboardUid": "barnacle",
+    "allowEmbedding": false
+  },
   "targets": []
 }

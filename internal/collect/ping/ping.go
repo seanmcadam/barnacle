@@ -29,19 +29,19 @@ import (
 
 const (
 	// LabelTarget is the series label that holds the config target name.
-	LabelTarget = "target"
+	LabelTarget = model.LabelTarget
 
 	// SeriesRTTMin is the minimum RTT of one burst, in milliseconds.
-	SeriesRTTMin = "ping_rtt_min_ms"
+	SeriesRTTMin = model.MetricPingRTTMin
 	// SeriesRTTAvg is the average RTT of one burst, in milliseconds.
 	// Latency alerts use this series.
-	SeriesRTTAvg = "ping_rtt_avg_ms"
+	SeriesRTTAvg = model.MetricPingRTTAvg
 	// SeriesRTTMax is the maximum RTT of one burst, in milliseconds.
-	SeriesRTTMax = "ping_rtt_max_ms"
+	SeriesRTTMax = model.MetricPingRTTMax
 	// SeriesLoss is the percent of the burst that did not answer, in [0, 100].
-	SeriesLoss = "ping_loss_percent"
+	SeriesLoss = model.MetricPingLoss
 	// SeriesUnreachable is 0 when at least one reply arrived and 1 otherwise.
-	SeriesUnreachable = "ping_unreachable"
+	SeriesUnreachable = model.MetricPingUnreachable
 )
 
 // Series is the stored series for one ping metric on one target.

@@ -226,6 +226,45 @@ func TestSchedulerRestoresOpenOutage(t *testing.T) {
 	}
 }
 
+func TestSchedulerLabelMatch(t *testing.T) {
+	t.Run("bandwidth thresholds on two interfaces alert separately", func(t *testing.T) {
+		ctx := context.Background()
+		store := openMem(t)
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		labels := func(iface string) []model.Label {
+			return []model.Label{{Name: model.LabelInterface, Value: iface}}
+		}
+		series := func(iface string, value float64) model.Sample {
+			return model.Sample{
+				Series: model.Series{Name: model.MetricIfInOctets, Labels: labels(iface)},
+				Time:   when,
+				Value:  value,
+			}
+		}
+		col := &fakeCollector{name: "router", result: Result{
+			Samples: []model.Sample{series("eth0", 10), series("eth1", 500)},
+			Success: true,
+		}}
+		th := alert.Threshold{Warn: 100, Critical: 400}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"router": {DownAfter: 3, UpAfter: 2, Metrics: []Metric{
+				{Series: model.MetricIfInOctets, Labels: labels("eth0"), Name: "bandwidth-in/eth0", Threshold: th},
+				{Series: model.MetricIfInOctets, Labels: labels("eth1"), Name: "bandwidth-in/eth1", Threshold: th},
+			}},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 1 || alerts[0].Name != "bandwidth-in/eth1" || alerts[0].State != model.StateCritical {
+			t.Fatalf("alerts = %+v", alerts)
+		}
+	})
+}
+
 func TestSchedulerRunStops(t *testing.T) {
 	store := openMem(t)
 	col := &fakeCollector{name: "pi", result: Result{Success: true}}

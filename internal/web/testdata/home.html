@@ -17,20 +17,64 @@
 <li class="status-config"><a href="/status">config not persistent</a></li>
 <li class="status-reserve"><a href="/status">..</a></li>
 </ol>
-<section class="graph" id="uplink">
-<a class="region" href="/graph/uplink">
-<h2>Uplink latency</h2>
+
+<section class="graph" id="uplink" data-renderer="native" data-range="1d">
+<div class="region">
+<a class="title" href="/graph/uplink"><h2>Uplink latency</h2></a>
 <p class="range">1d</p>
+<nav class="ranges">
+<a href="/?range=1d">1d</a>
+<a href="/?range=7d">7d</a>
+<a href="/?range=30d">30d</a>
+<a href="/?range=1y">1y</a>
+</nav>
+
+<form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="next" value="/?range=1d">
+<input type="hidden" name="renderer" value="grafana">
+<button type="submit">Grafana</button>
+</form>
+<form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="next" value="/?range=1d">
+<input type="hidden" name="save" value="1">
+<button type="submit">Save as default</button>
+</form>
+
+
 <p class="empty">No series yet.</p>
-</a>
+
+</div>
 </section>
-<section class="graph" id="bandwidth">
-<a class="region" href="/graph/bandwidth">
-<h2>Interface bandwidth</h2>
+
+
+<section class="graph" id="bandwidth" data-renderer="native" data-range="1d">
+<div class="region">
+<a class="title" href="/graph/bandwidth"><h2>Interface bandwidth</h2></a>
 <p class="range">1d</p>
+<nav class="ranges">
+<a href="/?range=1d">1d</a>
+<a href="/?range=7d">7d</a>
+<a href="/?range=30d">30d</a>
+<a href="/?range=1y">1y</a>
+</nav>
+
+<form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="next" value="/?range=1d">
+<input type="hidden" name="renderer" value="grafana">
+<button type="submit">Grafana</button>
+</form>
+<form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="next" value="/?range=1d">
+<input type="hidden" name="save" value="1">
+<button type="submit">Save as default</button>
+</form>
+
+
 <p class="empty">No series yet.</p>
-</a>
+
+</div>
 </section>
+
 <section class="board" id="devices">
 <h2>Devices</h2>
 <ul class="tiles">
@@ -39,6 +83,7 @@
 <li><a class="tile tile-red" href="/device/nas" data-mode="status" data-reason="down"><span class="name">nas</span><span class="tone">red</span><span class="mode">Status</span><span class="since">down for 3m</span></a></li>
 </ul>
 </section>
+
 
 </main>
 </body>

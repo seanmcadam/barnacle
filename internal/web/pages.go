@@ -73,9 +73,11 @@ type alertRow struct {
 }
 
 type graphPage struct {
-	Title string
-	Range string
-	Empty string
+	Title   string
+	Band    graphView
+	Choices []choiceView
+	Charts  bool
+	Note    string
 }
 
 type loginView struct {
@@ -154,8 +156,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
 	var title string
-	switch r.PathValue("kind") {
+	switch kind {
 	case "uplink":
 		title = "Uplink latency"
 	case "bandwidth":
@@ -164,7 +167,22 @@ func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, "graph", graphPage{Title: title, Range: "1d", Empty: "No series yet."})
+	cfg := s.config()
+	var series []seriesView
+	if kind == "uplink" {
+		series = uplinkSeries(cfg)
+	} else {
+		series = bandwidthSeries(cfg)
+	}
+	_, note := s.effective(r, cfg)
+	band := s.bandForRequest(r, cfg, kind, title, series)
+	s.render(w, "graph", graphPage{
+		Title:   title,
+		Band:    band,
+		Choices: s.choices(kind, cfg),
+		Charts:  band.Renderer == "native" && len(series) > 0,
+		Note:    note,
+	})
 }
 
 func (s *Server) loginGet(w http.ResponseWriter, r *http.Request) {
@@ -253,9 +271,10 @@ func (s *Server) loadReport(r *http.Request) (reportView, error) {
 	if err != nil {
 		return reportView{}, err
 	}
-	rows := make([]reportRow, 0, len(s.cfg.Targets))
+	cfg := s.config()
+	rows := make([]reportRow, 0, len(cfg.Targets))
 	var listed []namedOutage
-	for _, target := range s.cfg.Targets {
+	for _, target := range cfg.Targets {
 		outages, err := s.store.ListOutages(r.Context(), target.Name)
 		if err != nil {
 			return reportView{}, err

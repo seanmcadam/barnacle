@@ -1,0 +1,42 @@
+{{define "band"}}
+<section class="graph" id="{{.Kind}}" data-renderer="{{.Renderer}}" data-range="{{.Range}}">
+<div class="region">
+<a class="title" href="{{.Href}}"><h2>{{.Title}}</h2></a>
+<p class="range">{{.Range}}</p>
+<nav class="ranges">
+<a href="{{.Self}}?range=1d">1d</a>
+<a href="{{.Self}}?range=7d">7d</a>
+<a href="{{.Self}}?range=30d">30d</a>
+<a href="{{.Self}}?range=1y">1y</a>
+</nav>
+{{template "toggle" .}}
+{{if .Series}}
+<ul class="series">
+{{range .Series}}<li data-target="{{.Target}}" data-metric="{{.Metric}}"{{if .Interface}} data-interface="{{.Interface}}"{{end}}>{{.Legend}}</li>
+{{end}}</ul>
+{{.Drawing}}
+{{else}}
+<p class="empty">No series yet.</p>
+{{end}}
+</div>
+</section>
+{{end}}
+
+{{define "toggle"}}
+<form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="next" value="{{.Next}}">
+<input type="hidden" name="renderer" value="{{.Other}}">
+<button type="submit">{{.OtherLabel}}</button>
+</form>
+<form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="next" value="{{.Next}}">
+<input type="hidden" name="save" value="1">
+<button type="submit">Save as default</button>
+</form>
+{{end}}
+
+{{define "charts"}}
+<link rel="stylesheet" href="/static/uplot/uPlot.min.css">
+<script src="/static/uplot/uPlot.iife.min.js"></script>
+<script src="/static/graph.js"></script>
+{{end}}

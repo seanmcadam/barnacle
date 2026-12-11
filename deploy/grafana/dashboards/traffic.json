@@ -1,0 +1,778 @@
+{
+  "uid": "barnacle",
+  "title": "Barnacle",
+  "description": "MRTG-style traffic for 1 day, 7 days, 30 days, and 1 year. Inbound is an area, outbound is a line, and the legend shows max, avg, and current.",
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "utc",
+  "editable": false,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "liveNow": false,
+  "refresh": "30s",
+  "tags": [
+    "barnacle"
+  ],
+  "time": {
+    "from": "now-1d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "links": [],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Interface bandwidth 1d",
+      "description": "Inbound is an area, outbound is a line, and the legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "timeFrom": "1d",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " in$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 35
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " out$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "if_in_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} in",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "if_out_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} out",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Interface bandwidth 7d",
+      "description": "Inbound is an area, outbound is a line, and the legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "timeFrom": "7d",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " in$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 35
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " out$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "if_in_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} in",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "if_out_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} out",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Interface bandwidth 30d",
+      "description": "Inbound is an area, outbound is a line, and the legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "timeFrom": "30d",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " in$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 35
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " out$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "if_in_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} in",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "if_out_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} out",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Interface bandwidth 1y",
+      "description": "Inbound is an area, outbound is a line, and the legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "timeFrom": "1y",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " in$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 35
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": " out$"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "if_in_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} in",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "if_out_octets_per_second",
+          "legendFormat": "{{target}} {{interface}} out",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Uplink latency 1d",
+      "description": "min/avg/max and loss. Legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 32
+      },
+      "timeFrom": "1d",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ping_rtt_min_ms",
+          "legendFormat": "{{target}} min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "ping_rtt_avg_ms",
+          "legendFormat": "{{target}} avg",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "ping_rtt_max_ms",
+          "legendFormat": "{{target}} max",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "ping_loss_percent",
+          "legendFormat": "{{target}} loss",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Uplink latency 7d",
+      "description": "min/avg/max and loss. Legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      },
+      "timeFrom": "7d",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ping_rtt_min_ms",
+          "legendFormat": "{{target}} min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "ping_rtt_avg_ms",
+          "legendFormat": "{{target}} avg",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "ping_rtt_max_ms",
+          "legendFormat": "{{target}} max",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "ping_loss_percent",
+          "legendFormat": "{{target}} loss",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Uplink latency 30d",
+      "description": "min/avg/max and loss. Legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "timeFrom": "30d",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ping_rtt_min_ms",
+          "legendFormat": "{{target}} min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "ping_rtt_avg_ms",
+          "legendFormat": "{{target}} avg",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "ping_rtt_max_ms",
+          "legendFormat": "{{target}} max",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "ping_loss_percent",
+          "legendFormat": "{{target}} loss",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Uplink latency 1y",
+      "description": "min/avg/max and loss. Legend shows max, avg, and current.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 56
+      },
+      "timeFrom": "1y",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barnacle"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ping_rtt_min_ms",
+          "legendFormat": "{{target}} min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "ping_rtt_avg_ms",
+          "legendFormat": "{{target}} avg",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "ping_rtt_max_ms",
+          "legendFormat": "{{target}} max",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "ping_loss_percent",
+          "legendFormat": "{{target}} loss",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barnacle"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -17,6 +17,35 @@ import (
 	"time"
 )
 
+// Metric names and label names shared by collectors and the web UI.
+// The web package reads these series. It does not import a collector.
+const (
+	// LabelTarget is the config target name.
+	LabelTarget = "target"
+	// LabelInterface is the SNMP interface name.
+	LabelInterface = "interface"
+
+	// MetricPingRTTMin is the minimum RTT of one fping burst, in milliseconds.
+	MetricPingRTTMin = "ping_rtt_min_ms"
+	// MetricPingRTTAvg is the average RTT of one fping burst, in milliseconds.
+	MetricPingRTTAvg = "ping_rtt_avg_ms"
+	// MetricPingRTTMax is the maximum RTT of one fping burst, in milliseconds.
+	MetricPingRTTMax = "ping_rtt_max_ms"
+	// MetricPingLoss is the percent of the burst that did not answer.
+	MetricPingLoss = "ping_loss_percent"
+	// MetricPingUnreachable is 0 when a reply arrived and 1 otherwise.
+	MetricPingUnreachable = "ping_unreachable"
+
+	// MetricIfInOctets is inbound interface bandwidth, in octets per second.
+	MetricIfInOctets = "if_in_octets_per_second"
+	// MetricIfOutOctets is outbound interface bandwidth, in octets per second.
+	MetricIfOutOctets = "if_out_octets_per_second"
+	// MetricIfInErrors is inbound interface errors per second.
+	MetricIfInErrors = "if_in_errors_per_second"
+	// MetricIfOutErrors is outbound interface errors per second.
+	MetricIfOutErrors = "if_out_errors_per_second"
+)
+
 // Label is one name/value pair on a series.
 type Label struct {
 	Name  string

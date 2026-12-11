@@ -11,6 +11,7 @@ go 1.27.5
 
 require (
 	github.com/cockroachdb/pebble/v2 v2.1.7
+	github.com/gosnmp/gosnmp v1.41.0
 	golang.org/x/crypto v0.61.0
 )
 
