@@ -13,19 +13,31 @@ import (
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/auth"
+	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 )
 
 var errBadRange = errors.New("web: bad range")
 
 type detailView struct {
-	Title   string
-	Name    string
-	Since   string
-	Day     string
-	Week    string
-	Month   string
-	Outages []outageRow
+	Title    string
+	Name     string
+	Since    string
+	Day      string
+	Week     string
+	Month    string
+	Outages  []outageRow
+	Sections []sectionView
+}
+
+type sectionView struct {
+	Title string
+	Rows  []metricRow
+}
+
+type metricRow struct {
+	Name  string
+	Value string
 }
 
 type outageRow struct {
@@ -236,11 +248,19 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		return detailView{}, err
 	}
 	window := s.interval() * freshIntervals
-	sample, fresh, err := s.latestUnreachable(ctx, name, now.Add(-window), now.Add(time.Second))
+	monitor, ok := findMonitor(s.config(), name)
+	if !ok {
+		monitor = config.Monitor{Name: name, Kind: config.KindPing, Display: config.DisplayStatus}
+	}
+	sample, fresh, err := s.latestSample(ctx, name, failSeries(monitor.Kind), now.Add(-window), now.Add(time.Second))
 	if err != nil {
 		return detailView{}, err
 	}
 	tile := classify(name, now, outages, latestAlerts(alerts), sample, fresh)
+	section, err := s.metricSection(ctx, name, monitor.Kind, now.Add(-24*time.Hour), now.Add(time.Second))
+	if err != nil {
+		return detailView{}, err
+	}
 	day, week, month := s.periods(now, outages)
 	rows := make([]outageRow, 0, len(outages))
 	for _, outage := range outages {
@@ -251,13 +271,14 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		rows = append(rows, row)
 	}
 	return detailView{
-		Title:   name,
-		Name:    name,
-		Since:   tile.Since,
-		Day:     day,
-		Week:    week,
-		Month:   month,
-		Outages: rows,
+		Title:    name,
+		Name:     name,
+		Since:    tile.Since,
+		Day:      day,
+		Week:     week,
+		Month:    month,
+		Outages:  rows,
+		Sections: []sectionView{section},
 	}, nil
 }
 
@@ -272,16 +293,17 @@ func (s *Server) loadReport(r *http.Request) (reportView, error) {
 		return reportView{}, err
 	}
 	cfg := s.config()
-	rows := make([]reportRow, 0, len(cfg.Targets))
+	monitors := cfg.Monitors()
+	rows := make([]reportRow, 0, len(monitors))
 	var listed []namedOutage
-	for _, target := range cfg.Targets {
-		outages, err := s.store.ListOutages(r.Context(), target.Name)
+	for _, monitor := range monitors {
+		outages, err := s.store.ListOutages(r.Context(), monitor.Name)
 		if err != nil {
 			return reportView{}, err
 		}
 		rows = append(rows, reportRow{
-			Name:   target.Name,
-			Href:   "/device/" + target.Name,
+			Name:   monitor.Name,
+			Href:   "/device/" + monitor.Name,
 			Day:    uptimeText(dayEnd.Sub(dayStart), downtime(outages, dayStart, dayEnd, now)),
 			Week:   uptimeText(weekEnd.Sub(weekStart), downtime(outages, weekStart, weekEnd, now)),
 			Month:  uptimeText(monthEnd.Sub(monthStart), downtime(outages, monthStart, monthEnd, now)),
@@ -292,7 +314,7 @@ func (s *Server) loadReport(r *http.Request) (reportView, error) {
 			if err != nil {
 				return reportView{}, err
 			}
-			listed = append(listed, namedOutage{Name: target.Name, Start: row.Start, End: row.End, Duration: row.Duration})
+			listed = append(listed, namedOutage{Name: monitor.Name, Start: row.Start, End: row.End, Duration: row.Duration})
 		}
 	}
 	return reportView{

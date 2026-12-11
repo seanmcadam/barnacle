@@ -15,8 +15,9 @@
 // and their warn and critical thresholds are the ping slice. An empty
 // notifier is null. An empty auth mode is none. An empty listen address
 // is :8080. An empty graphRenderer is native. An empty target display is
-// status, a bingo tile and not a home graph. This package does not open
-// a store, ping, or poll SNMP.
+// status, a bingo tile and not a home graph. Checks are DNS and HTTP
+// probes, each its own scheduler target. Host reads this machine when
+// it is enabled. This package does not open a store or run a collector.
 package config
 
 import (
@@ -117,6 +118,33 @@ const (
 	DefaultSNMPTimeout = "2s"
 	// DefaultSNMPRetries is the retry count when retries is empty.
 	DefaultSNMPRetries = 1
+
+	// KindDNS is a DNS check.
+	KindDNS = "dns"
+	// KindHTTP is an HTTP or HTTPS check.
+	KindHTTP = "http"
+	// KindPing is a ping target on the bingo board.
+	KindPing = "ping"
+	// KindHost is the local host tile.
+	KindHost = "host"
+	// HostName is the scheduler name of the host collector.
+	HostName = "host"
+
+	// DefaultProcPath is the /proc root when host.proc is empty.
+	DefaultProcPath = "/proc"
+	// DefaultSysPath is the /sys root when host.sys is empty.
+	DefaultSysPath = "/sys"
+	// DefaultCheckTimeout is the DNS and HTTP timeout when timeout is empty.
+	DefaultCheckTimeout = "5s"
+	// DefaultDNSType is the record type when type is empty.
+	DefaultDNSType = "A"
+	// DefaultHTTPMethod is the method when method is empty.
+	DefaultHTTPMethod = "GET"
+
+	// MatchSubstring passes when the body contains the expression.
+	MatchSubstring = "substring"
+	// MatchRegex passes when the body matches a RE2 expression.
+	MatchRegex = "regex"
 )
 
 // Config is the on-disk configuration.
@@ -145,6 +173,12 @@ type Config struct {
 	GraphRenderer string `json:"graphRenderer"`
 	// Grafana is the d-solo embed target. It is not part of the Barnacle image.
 	Grafana Grafana `json:"grafana"`
+	// Host is the machine Barnacle is running on. Disabled until the
+	// operator turns it on. Inside a container, proc and sys point at the
+	// host bind mounts when those mounts are enabled.
+	Host Host `json:"host"`
+	// Checks are DNS and HTTP probes. Each one is its own scheduler target.
+	Checks []Check `json:"checks"`
 	// Targets are the devices to ping. Thresholds are per target.
 	Targets []Target `json:"targets"`
 }
@@ -237,6 +271,67 @@ type Interface struct {
 	Errors    *Threshold `json:"errors,omitempty"`
 }
 
+// Host is local CPU, load, memory, disk, network, and temperature.
+// Proc and Sys are filesystem roots. Disks are statfs paths. SkipNet
+// leaves /proc/net/dev unread. Enabled is false until the operator asks.
+type Host struct {
+	Enabled bool     `json:"enabled"`
+	Proc    string   `json:"proc"`
+	Sys     string   `json:"sys"`
+	Disks   []string `json:"disks"`
+	SkipNet bool     `json:"skipNet"`
+}
+
+// Check is one DNS or HTTP probe.
+// Liveness feeds a failure into up/down. Without it, a failure still
+// stores probe_fail and alerts, and the tile stays up.
+// Slow is total response time in milliseconds. CertDays is days of
+// certificate life remaining, and a smaller number is worse.
+type Check struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Display   string `json:"display"`
+	Liveness  bool   `json:"liveness"`
+	DownAfter int    `json:"downAfter"`
+	UpAfter   int    `json:"upAfter"`
+	Timeout   string `json:"timeout"`
+
+	Server   string `json:"server,omitempty"`
+	Query    string `json:"query,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Expected string `json:"expected,omitempty"`
+
+	URL             string     `json:"url,omitempty"`
+	Method          string     `json:"method,omitempty"`
+	Status          []int      `json:"status,omitempty"`
+	FollowRedirects bool       `json:"followRedirects,omitempty"`
+	Match           *Match     `json:"match,omitempty"`
+	SkipVerify      bool       `json:"skipVerify,omitempty"`
+	Slow            *Threshold `json:"slow,omitempty"`
+	CertDays        *CertDays  `json:"certDays,omitempty"`
+}
+
+// Match is an HTTP body check. Kind is substring or regex.
+type Match struct {
+	Kind string `json:"kind"`
+	Expr string `json:"expr"`
+}
+
+// CertDays is a lower-is-worse pair, in days of certificate life remaining.
+// Warn is greater than or equal to Critical. A remaining life at or below
+// Critical is critical. At or below Warn, and above Critical, is a warning.
+type CertDays struct {
+	Warn     float64 `json:"warn"`
+	Critical float64 `json:"critical"`
+}
+
+// Monitor is one bingo-board row: a ping target, a service check, or the host.
+type Monitor struct {
+	Name    string
+	Display string
+	Kind    string
+}
+
 // Threshold is a higher-is-worse warn and critical pair.
 // Warn is less than or equal to Critical. A value at or above Critical is
 // critical. A value at or above Warn and below Critical is a warning.
@@ -306,6 +401,12 @@ func Default() Config {
 			OrgID:        DefaultGrafanaOrg,
 			DashboardUID: DefaultDashboardUID,
 		},
+		Host: Host{
+			Proc:  DefaultProcPath,
+			Sys:   DefaultSysPath,
+			Disks: []string{"/"},
+		},
+		Checks:  []Check{},
 		Targets: []Target{},
 	}
 }
@@ -336,6 +437,30 @@ func (p Ping) Burst() (count int, period, timeout time.Duration, err error) {
 // Only an empty storagePath means ephemeral.
 func (c Config) Ephemeral() bool {
 	return c.StoragePath == ""
+}
+
+// Monitors is the bingo-board order: ping targets, then service checks,
+// then the host when host collection is enabled.
+func (c Config) Monitors() []Monitor {
+	out := make([]Monitor, 0, len(c.Targets)+len(c.Checks)+1)
+	for _, target := range c.Targets {
+		display := target.Display
+		if display == "" {
+			display = DisplayStatus
+		}
+		out = append(out, Monitor{Name: target.Name, Display: display, Kind: KindPing})
+	}
+	for _, check := range c.Checks {
+		display := check.Display
+		if display == "" {
+			display = DisplayStatus
+		}
+		out = append(out, Monitor{Name: check.Name, Display: display, Kind: check.Kind})
+	}
+	if c.Host.Enabled {
+		out = append(out, Monitor{Name: HostName, Display: DisplayStatus, Kind: KindHost})
+	}
+	return out
 }
 
 // HasInlinePrivateKey reports whether the config holds a working inline
@@ -544,6 +669,13 @@ func (c *Config) prepare() {
 	if c.Targets == nil {
 		c.Targets = []Target{}
 	}
+	c.Host.prepare()
+	if c.Checks == nil {
+		c.Checks = []Check{}
+	}
+	for i := range c.Checks {
+		c.Checks[i].prepare()
+	}
 	for i := range c.Targets {
 		t := &c.Targets[i]
 		if t.DownAfter == 0 {
@@ -702,6 +834,26 @@ func (c Config) validate() error {
 			if err := target.SNMP.validate(target.Name); err != nil {
 				return err
 			}
+		}
+	}
+	if err := c.Host.validate(); err != nil {
+		return err
+	}
+	for _, check := range c.Checks {
+		if err := validTargetName(check.Name); err != nil {
+			return err
+		}
+		if _, ok := seenTarget[check.Name]; ok {
+			return fmt.Errorf("config: duplicate target %q", check.Name)
+		}
+		seenTarget[check.Name] = struct{}{}
+		if err := check.validate(); err != nil {
+			return err
+		}
+	}
+	if c.Host.Enabled {
+		if _, ok := seenTarget[HostName]; ok {
+			return fmt.Errorf("config: duplicate target %q", HostName)
 		}
 	}
 	if err := validRenderer(c.GraphRenderer); err != nil {

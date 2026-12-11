@@ -30,10 +30,15 @@ services:
     volumes:
       - barnacle-config:/config
     #
-    # Optional monitoring mounts. Leave these commented until a collector
-    # needs them. docker.sock is sensitive even when mounted read-only,
-    # because the Docker API can still inspect and, on many engines, control
-    # the host's containers.
+    # Optional host-stat mounts. Leave them commented to measure the
+    # container. Uncomment both, then set host.proc to /host/proc and
+    # host.sys to /host/sys, so CPU, load, memory, network, and temperature
+    # are the Pi's and not the container's. host.disks are statfs paths in
+    # this container's mount namespace; bind a host filesystem over one of
+    # those paths when the disk to measure is not already visible here.
+    # docker.sock is sensitive even when mounted read-only, because the
+    # Docker API can still inspect and, on many engines, control the host's
+    # containers. Container metrics are out of scope.
     # - type: bind
     #   source: /proc
     #   target: /host/proc

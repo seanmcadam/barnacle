@@ -8,6 +8,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/testutil"
 )
@@ -70,6 +72,51 @@ func TestDetailAndReport(t *testing.T) {
 			t.Fatalf("custom range\n%s", body)
 		}
 	})
+}
+
+func TestCheckDetailSections(t *testing.T) {
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.cfg.Checks = []config.Check{
+		{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.test", Type: "A", Timeout: "5s"},
+		{Name: "wiki", Kind: config.KindHTTP, URL: "https://wiki.example/", Timeout: "5s", Status: []int{200}},
+	}
+	f.cfg.Host.Enabled = true
+	err := f.store.AppendSamples(context.Background(), []model.Sample{
+		{Series: model.Series{Name: model.MetricDNSLookup, Labels: []model.Label{{Name: model.LabelTarget, Value: "resolver"}}}, Time: now, Value: 4.5},
+		{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "resolver"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricProbeFail, Labels: []model.Label{{Name: model.LabelTarget, Value: "resolver"}}}, Time: now, Value: 0},
+		{Series: model.Series{Name: model.MetricHTTPTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 12.5},
+		{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 200},
+		{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricHTTPCertDays, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 30},
+		{Series: model.Series{Name: model.MetricHTTPCertValid, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricHostCPU, Labels: []model.Label{{Name: model.LabelTarget, Value: "host"}}}, Time: now, Value: 4},
+		{Series: model.Series{Name: model.MetricHostTemp, Labels: []model.Label{{Name: model.LabelTarget, Value: "host"}, {Name: model.LabelZone, Value: "cpu-thermal"}}}, Time: now, Value: 47.5},
+		{Series: model.Series{Name: model.MetricHostMemTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "host"}}}, Time: now, Value: 16777216},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := f.handler(t)
+	dnsPage := mustOK(t, h, "/device/resolver")
+	for _, part := range []string{`id="metrics-DNS"`, "lookup ms", "4.5", ">pass<"} {
+		if !strings.Contains(dnsPage, part) {
+			t.Fatalf("dns detail missing %q\n%s", part, dnsPage)
+		}
+	}
+	httpPage := mustOK(t, h, "/device/wiki")
+	for _, part := range []string{`id="metrics-HTTP"`, "total ms", "12.5", "status", "200", "certificate days", "30", ">valid<"} {
+		if !strings.Contains(httpPage, part) {
+			t.Fatalf("http detail missing %q\n%s", part, httpPage)
+		}
+	}
+	hostPage := mustOK(t, h, "/device/host")
+	for _, part := range []string{`id="metrics-Host"`, "cpu percent", ">4<", "temperature celsius cpu-thermal", "47.5", "memory total bytes"} {
+		if !strings.Contains(hostPage, part) {
+			t.Fatalf("host detail missing %q\n%s", part, hostPage)
+		}
+	}
 }
 
 func TestOpenOutage(t *testing.T) {

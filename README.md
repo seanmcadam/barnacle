@@ -16,11 +16,12 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M5 is in the tree: model types, a clock, date and time
+Milestone M6 is in the tree: model types, a clock, date and time
 formatting, JSON config, SSH key storage, a Pebble metric store, an
-fping collector, SNMP interface rates, the up/down state machine, warn
-and critical alerts, the null notifier, the web home page, both graph
-renderers, and a Prometheus query API for Grafana. With no arguments
+fping collector, SNMP interface rates, DNS and HTTP/HTTPS checks, local
+host stats, the up/down state machine, warn and critical alerts, the
+null notifier, the web home page, both graph renderers, and a Prometheus
+query API for Grafana. With no arguments
 the process loads the config, opens the store, runs the scheduler and
 the HTTP server, and stays running, so Compose leaves the container up.
 The first boot writes a blank `/config/config.json`. The next boot
@@ -60,7 +61,11 @@ The process logs its version, whether it created or loaded the config,
 `yyyy mm dd (Day)` in 24-hour form unless `clock` is `12`. A set
 `storagePath` is a Pebble directory, created when it does not exist.
 It then polls the ping targets in the config, polls SNMP agents when a
-target has an `snmp` block, and serves the home page. Interface rates
+target has an `snmp` block, runs each DNS and HTTP check, and, when
+`host.enabled` is true, reads local CPU, load, memory, disk, network,
+and temperature. Each check is its own bingo tile. `liveness` on a
+check feeds a failure into up/down. The detail page has a section for
+the check. It serves the home page. Interface rates
 are octets per second from `ifHCInOctets` and `ifHCOutOctets`, plus
 `ifInErrors` and `ifOutErrors`. Discard counters are not collected.
 `notifier` defaults to `null`, which keeps the alerts in the store and
@@ -98,8 +103,11 @@ docker compose up -d
 ```
 
 `compose.yaml` includes commented, optional mounts for `/proc`, `/sys`, and
-`/var/run/docker.sock` (read-only). Enable a mount when a collector needs it.
-The Docker socket is sensitive even read-only.
+`/var/run/docker.sock` (read-only). Host stats use the container's own
+`/proc` and `/sys` until those mounts are uncommented and `host.proc` /
+`host.sys` point at `/host/proc` and `/host/sys`. Disk paths in
+`host.disks` are measured with statfs inside the container. The Docker
+socket is sensitive even read-only, and container metrics are out of scope.
 
 ## Raspberry Pi
 

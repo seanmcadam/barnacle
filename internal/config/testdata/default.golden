@@ -26,5 +26,15 @@
     "dashboardUid": "barnacle",
     "allowEmbedding": false
   },
+  "host": {
+    "enabled": false,
+    "proc": "/proc",
+    "sys": "/sys",
+    "disks": [
+      "/"
+    ],
+    "skipNet": false
+  },
+  "checks": [],
   "targets": []
 }

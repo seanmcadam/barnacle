@@ -13,9 +13,9 @@ import (
 	"io"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
-	"github.com/seanmcadam/barnacle/internal/collect/ping"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
@@ -42,8 +42,8 @@ func dump(stdout, stderr io.Writer, opt options) int {
 
 func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	ctx := context.Background()
-	for _, target := range cfg.Targets {
-		outages, err := store.ListOutages(ctx, target.Name)
+	for _, monitor := range cfg.Monitors() {
+		outages, err := store.ListOutages(ctx, monitor.Name)
 		if err != nil {
 			return err
 		}
@@ -54,7 +54,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 				break
 			}
 		}
-		if _, err := fmt.Fprintf(w, "device target=%s state=%s\n", target.Name, state); err != nil {
+		if _, err := fmt.Fprintf(w, "device target=%s state=%s\n", monitor.Name, state); err != nil {
 			return err
 		}
 		for _, outage := range outages {
@@ -89,30 +89,41 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 			return err
 		}
 	}
-	names := []string{
-		ping.SeriesRTTMin,
-		ping.SeriesRTTAvg,
-		ping.SeriesRTTMax,
-		ping.SeriesLoss,
-		ping.SeriesUnreachable,
+	series, err := store.ListSeries(ctx)
+	if err != nil {
+		return err
 	}
-	for _, target := range cfg.Targets {
-		for _, name := range names {
-			samples, err := store.QuerySamples(ctx, ping.Series(name, target.Name), time.Time{}, time.Time{})
-			if err != nil {
-				return err
-			}
-			if len(samples) == 0 {
-				continue
-			}
-			sample := samples[len(samples)-1]
-			if _, err := fmt.Fprintf(w, "sample series=%s target=%s time=%s value=%s\n",
-				name, target.Name, stamp(sample.Time), strconv.FormatFloat(sample.Value, 'f', -1, 64)); err != nil {
-				return err
-			}
+	for _, item := range series {
+		samples, err := store.QuerySamples(ctx, item, time.Time{}, time.Time{})
+		if err != nil {
+			return err
+		}
+		if len(samples) == 0 {
+			continue
+		}
+		sample := samples[len(samples)-1]
+		if _, err := fmt.Fprintf(w, "sample series=%s%s time=%s value=%s\n",
+			item.Name, labelText(item), stamp(sample.Time), strconv.FormatFloat(sample.Value, 'f', -1, 64)); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func labelText(series model.Series) string {
+	var b strings.Builder
+	var rest []model.Label
+	for _, label := range series.CanonicalLabels() {
+		if label.Name == model.LabelTarget {
+			_, _ = fmt.Fprintf(&b, " target=%s", label.Value)
+			continue
+		}
+		rest = append(rest, label)
+	}
+	for _, label := range rest {
+		_, _ = fmt.Fprintf(&b, " %s=%s", label.Name, label.Value)
+	}
+	return b.String()
 }
 
 func stamp(t time.Time) string {

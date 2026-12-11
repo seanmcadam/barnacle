@@ -88,22 +88,23 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 	sampleEnd := now.Add(time.Second)
 
 	cfg := s.config()
-	tiles := make([]tileView, 0, len(cfg.Targets))
+	monitors := cfg.Monitors()
+	tiles := make([]tileView, 0, len(monitors))
 	collectorsOK := true
-	for _, target := range cfg.Targets {
-		outages, err := s.store.ListOutages(ctx, target.Name)
+	for _, monitor := range monitors {
+		outages, err := s.store.ListOutages(ctx, monitor.Name)
 		if err != nil {
 			return homeView{}, err
 		}
-		sample, fresh, err := s.latestUnreachable(ctx, target.Name, sampleStart, sampleEnd)
+		sample, fresh, err := s.latestSample(ctx, monitor.Name, failSeries(monitor.Kind), sampleStart, sampleEnd)
 		if err != nil {
 			return homeView{}, err
 		}
 		if !fresh {
 			collectorsOK = false
 		}
-		tile := classify(target.Name, now, outages, latest, sample, fresh)
-		tile.Mode = target.Display
+		tile := classify(monitor.Name, now, outages, latest, sample, fresh)
+		tile.Mode = monitor.Display
 		if tile.Mode == "" {
 			tile.Mode = "status"
 		}
@@ -164,15 +165,22 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 	}, nil
 }
 
-func (s *Server) latestUnreachable(ctx context.Context, target string, start, end time.Time) (model.Sample, bool, error) {
+func (s *Server) latestSample(ctx context.Context, target, series string, start, end time.Time) (model.Sample, bool, error) {
 	samples, err := s.store.QuerySamples(ctx, model.Series{
-		Name:   seriesUnreachable,
+		Name:   series,
 		Labels: []model.Label{{Name: labelTarget, Value: target}},
 	}, start, end)
 	if err != nil || len(samples) == 0 {
 		return model.Sample{}, false, err
 	}
 	return samples[len(samples)-1], true, nil
+}
+
+func failSeries(kind string) string {
+	if kind == "ping" {
+		return seriesUnreachable
+	}
+	return model.MetricProbeFail
 }
 
 func latestAlerts(alerts []model.Alert) map[alertKey]model.Alert {

@@ -295,6 +295,12 @@ func TestIntegrationConfig(t *testing.T) {
 	if cfg.StoragePath != "/data" || cfg.Ping.Count != 1 || cfg.Ping.Timeout != "200ms" {
 		t.Fatalf("ping = %+v storage %s", cfg.Ping, cfg.StoragePath)
 	}
+	if !cfg.Host.Enabled || cfg.Host.Proc != "/proc" || len(cfg.Checks) != 2 {
+		t.Fatalf("host = %+v checks = %+v", cfg.Host, cfg.Checks)
+	}
+	if cfg.Checks[0].Kind != KindDNS || cfg.Checks[0].Server != "127.0.0.11" || cfg.Checks[0].Query != "web" || cfg.Checks[1].Kind != KindHTTP || !cfg.Checks[1].Liveness {
+		t.Fatalf("checks = %+v", cfg.Checks)
+	}
 }
 
 func TestTargets(t *testing.T) {

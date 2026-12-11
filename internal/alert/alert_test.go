@@ -116,3 +116,23 @@ func TestNonFiniteIsIgnored(t *testing.T) {
 		t.Fatalf("level = %s alert = %+v", level, al)
 	}
 }
+
+func TestBelowWarn(t *testing.T) {
+	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	th := Threshold{Warn: 30, Critical: 7, Below: true}
+	level, al := Evaluate(LevelOK, 7, th, now, "web", NameCertExpiry)
+	if level != LevelCritical || al == nil || al.State != model.StateCritical {
+		t.Fatalf("at critical = %s %+v", level, al)
+	}
+	if al.Message != "certificate 7.0 days remaining" {
+		t.Fatalf("message = %q", al.Message)
+	}
+	level, al = Evaluate(LevelOK, 14, th, now, "web", NameCertExpiry)
+	if level != LevelWarn || al == nil || al.State != model.StateWarn {
+		t.Fatalf("warn = %s %+v", level, al)
+	}
+	level, quiet := Evaluate(level, 31, th, now, "web", NameCertExpiry)
+	if level != LevelOK || quiet == nil || quiet.State != model.StateRecovered || quiet.Message != "certificate recovered" {
+		t.Fatalf("recovered = %s %+v", level, quiet)
+	}
+}
