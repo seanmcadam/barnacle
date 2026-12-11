@@ -1,0 +1,82 @@
+/* Barnacle home page. One file, no images, system fonts. */
+:root {
+  color-scheme: light;
+  --ink: #1c1917;
+  --paper: #f4f1ea;
+  --bar: #1f2933;
+  --bar-ink: #f8fafc;
+  --line: #d6d3d1;
+  --green: #b7ebc6;
+  --yellow: #ffe08a;
+  --red: #ffb4a8;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 15px/1.4 ui-sans-serif, system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+ol.status {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.55rem 1rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  list-style: none;
+  background: var(--bar);
+  color: var(--bar-ink);
+}
+ol.status li { display: inline; }
+ol.status a { text-decoration: none; }
+ol.status a:hover { text-decoration: underline; }
+section.graph, section.board, main.page, main.login { padding: 0.75rem 1rem 0; }
+main.login, main.page { padding-bottom: 2rem; }
+a.region {
+  display: block;
+  min-height: 5.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px dashed #94a3b8;
+  border-radius: 0.4rem;
+  background: #fff;
+  text-decoration: none;
+}
+a.region h2 { margin: 0 0 0.25rem; font-size: 1rem; }
+a.region .range { float: right; margin: 0; color: #57534e; }
+a.region .empty, p.empty { margin: 1.25rem 0 0; color: #78716c; }
+h1 { font-size: 1.25rem; }
+ul.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+a.tile {
+  display: block;
+  min-width: 9rem;
+  padding: 0.7rem 0.85rem 0.8rem;
+  border-radius: 0.4rem;
+  text-decoration: none;
+}
+a.tile .name { display: block; font-weight: 600; }
+a.tile .tone {
+  display: block;
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+a.tile .mode, a.tile .since { display: block; }
+a.tile-green { background: var(--green); }
+a.tile-yellow { background: var(--yellow); }
+a.tile-red { background: var(--red); }
+table { border-collapse: collapse; background: #fff; }
+th, td { padding: 0.35rem 0.7rem; border: 1px solid var(--line); text-align: left; }
+form.signout { padding: 1rem; }
+form label { display: block; margin: 0.5rem 0; }
+p.error { color: #9f1239; }

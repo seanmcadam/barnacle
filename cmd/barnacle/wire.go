@@ -13,6 +13,9 @@ import (
 	"os"
 
 	"github.com/seanmcadam/barnacle/internal/alert"
+	"github.com/seanmcadam/barnacle/internal/auth"
+	"github.com/seanmcadam/barnacle/internal/auth/local"
+	"github.com/seanmcadam/barnacle/internal/auth/none"
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/ping"
@@ -20,6 +23,8 @@ import (
 	"github.com/seanmcadam/barnacle/internal/notify"
 	"github.com/seanmcadam/barnacle/internal/notify/null"
 	"github.com/seanmcadam/barnacle/internal/storage"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
+	"github.com/seanmcadam/barnacle/internal/web"
 )
 
 func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger) (*collect.Scheduler, error) {
@@ -89,6 +94,46 @@ func policyFor(target config.Target) collect.Policy {
 		})
 	}
 	return policy
+}
+
+func buildWeb(cfg config.Config, store storage.Store, clk clock.Clock, persistent bool, logger *log.Logger) (*web.Server, error) {
+	loc, err := timefmt.LoadZone(cfg.Timezone)
+	if err != nil {
+		return nil, err
+	}
+	authenticator, login, err := buildAuth(cfg, clk)
+	if err != nil {
+		return nil, err
+	}
+	return web.New(web.Options{
+		Store:      store,
+		Config:     cfg,
+		Clock:      clk,
+		Location:   loc,
+		Persistent: persistent,
+		Auth:       authenticator,
+		Login:      login,
+		Log:        logger,
+	})
+}
+
+func buildAuth(cfg config.Config, clk clock.Clock) (auth.Authenticator, auth.Login, error) {
+	switch cfg.Auth.Mode {
+	case "", config.AuthNone:
+		return none.Authenticator{}, nil, nil
+	case config.AuthLocal:
+		users := make([]local.User, len(cfg.Auth.Users))
+		for i, user := range cfg.Auth.Users {
+			users[i] = local.User{Name: user.Name, Hash: user.PasswordHash}
+		}
+		a, err := local.New(local.Options{Users: users, Clock: clk})
+		if err != nil {
+			return nil, nil, err
+		}
+		return a, a, nil
+	default:
+		return nil, nil, fmt.Errorf("barnacle: auth %q", cfg.Auth.Mode)
+	}
 }
 
 func notifierFrom(cfg config.Config, logger *log.Logger) (notify.Notifier, error) {

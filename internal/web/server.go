@@ -1,0 +1,260 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package web is the home page, device detail, downtime report, and login.
+//
+// Handlers read Store. They do not import collectors and they do not call
+// them. Warn and critical colors come from alerts already stored by the
+// scheduler. Auth is the Authenticator passed in, so this package does not
+// import a concrete backend. Graph bands are on the page and empty of
+// series; drawing them is a later milestone.
+package web
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/auth"
+	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/storage"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
+)
+
+//go:embed templates static
+var assets embed.FS
+
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 15 * time.Second
+	writeTimeout      = 15 * time.Second
+	idleTimeout       = 60 * time.Second
+	shutdownTimeout   = 5 * time.Second
+	maxFormBytes      = 1 << 16
+	maxCustomWindow   = 366 * 24 * time.Hour
+)
+
+// Options configures a Server. Store and Auth are required.
+// A nil Clock is the host clock. A nil Location is the host zone.
+// Persistent is whether the config directory is a mount (requirement 4.6).
+// Extra status items are appended to the status line.
+type Options struct {
+	Store      storage.Store
+	Config     config.Config
+	Clock      clock.Clock
+	Location   *time.Location
+	Persistent bool
+	Auth       auth.Authenticator
+	Login      auth.Login
+	Log        *log.Logger
+	Extra      []StatusItem
+}
+
+// Server serves the web UI. It reads the store and does not poll.
+type Server struct {
+	store      storage.Store
+	cfg        config.Config
+	clock      clock.Clock
+	loc        *time.Location
+	persistent bool
+	authn      auth.Authenticator
+	login      auth.Login
+	log        *log.Logger
+	extra      []StatusItem
+	tmpl       *template.Template
+	static     http.Handler
+	handler    http.Handler
+}
+
+// New parses the embedded templates and routes.
+func New(opt Options) (*Server, error) {
+	if opt.Store == nil {
+		return nil, errors.New("web: nil store")
+	}
+	if opt.Auth == nil {
+		return nil, errors.New("web: nil auth")
+	}
+	tmpl, err := template.ParseFS(assets, "templates/*.html")
+	if err != nil {
+		return nil, fmt.Errorf("web: templates: %w", err)
+	}
+	sub, err := fs.Sub(assets, "static")
+	if err != nil {
+		return nil, fmt.Errorf("web: static: %w", err)
+	}
+	clk := opt.Clock
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	s := &Server{
+		store:      opt.Store,
+		cfg:        opt.Config,
+		clock:      clk,
+		loc:        opt.Location,
+		persistent: opt.Persistent,
+		authn:      opt.Auth,
+		login:      opt.Login,
+		log:        opt.Log,
+		extra:      append([]StatusItem(nil), opt.Extra...),
+		tmpl:       tmpl,
+		static:     http.FileServer(http.FS(sub)),
+	}
+	s.handler = s.routes()
+	return s, nil
+}
+
+// Handler is the HTTP handler. It is safe for concurrent use.
+func (s *Server) Handler() http.Handler { return s.handler }
+
+// Serve listens on addr until ctx is cancelled, then shuts down.
+// The bound address is logged, which is the address to open when addr
+// used port 0.
+func (s *Server) Serve(ctx context.Context, addr string) error {
+	if addr == "" {
+		return errors.New("web: empty listen address")
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("web: listen %s: %w", addr, err)
+	}
+	s.logf("listen %s", ln.Addr().String())
+	httpSrv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ErrorLog:          s.log,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		serveErr := httpSrv.Serve(ln)
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+		errCh <- serveErr
+	}()
+	select {
+	case <-ctx.Done():
+		shut, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := httpSrv.Shutdown(shut); err != nil {
+			s.logf("http shutdown: %v", err)
+		}
+		return <-errCh
+	case err := <-errCh:
+		return err
+	}
+}
+
+func (s *Server) routes() http.Handler {
+	protected := http.NewServeMux()
+	protected.HandleFunc("GET /{$}", s.home)
+	protected.HandleFunc("GET /device/{name}", s.device)
+	protected.HandleFunc("GET /report", s.report)
+	protected.HandleFunc("GET /status", s.status)
+	protected.HandleFunc("GET /graph/{kind}", s.graph)
+
+	root := http.NewServeMux()
+	root.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		s.static.ServeHTTP(w, r)
+	})))
+	root.HandleFunc("GET /favicon.ico", s.favicon)
+	if s.login != nil {
+		root.HandleFunc("GET /login", s.loginGet)
+		root.HandleFunc("POST /login", s.loginPost)
+		root.HandleFunc("POST /logout", s.logout)
+	}
+	root.Handle("/", s.authn.Wrap(protected))
+	return secure(root)
+}
+
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) render(w http.ResponseWriter, name string, data any) {
+	s.renderStatus(w, http.StatusOK, name, data)
+}
+
+func (s *Server) renderStatus(w http.ResponseWriter, status int, name string, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
+		s.logf("render %s: %v", name, err)
+	}
+}
+
+func (s *Server) favicon(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) logf(format string, args ...any) {
+	if s.log != nil {
+		s.log.Printf(format, args...)
+	}
+}
+
+func (s *Server) now() time.Time { return s.clock.Now() }
+
+func (s *Server) location() *time.Location {
+	if s.loc != nil {
+		return s.loc
+	}
+	return time.Local
+}
+
+func (s *Server) interval() time.Duration {
+	d, err := s.cfg.PollInterval()
+	if err != nil || d <= 0 {
+		return 30 * time.Second
+	}
+	return d
+}
+
+func (s *Server) user(r *http.Request) string {
+	if s.login == nil || r == nil {
+		return ""
+	}
+	name, ok := s.login.User(r)
+	if !ok {
+		return ""
+	}
+	return name
+}
+
+func (s *Server) known(name string) bool {
+	for _, target := range s.cfg.Targets {
+		if target.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) stamp(t time.Time) (string, error) {
+	if t.IsZero() {
+		return "open", nil
+	}
+	return timefmt.Format(t, s.location(), s.cfg.Clock)
+}

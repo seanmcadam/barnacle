@@ -10,10 +10,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -383,4 +386,97 @@ func TestOpenStoreEphemeralAndDisk(t *testing.T) {
 	if len(got) != 1 || got[0].Value != 1 {
 		t.Fatalf("disk samples = %+v", got)
 	}
+}
+
+type safeBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safeBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *safeBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestServeListensAndStops(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := config.Save(path, config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr safeBuf
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- start(ctx, &stderr, options{ConfigPath: path, Listen: "127.0.0.1:0"})
+	}()
+
+	var addr string
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		addr = loggedListen(stderr.String())
+		if addr != "" && strings.Contains(stderr.String(), "auth none") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if addr == "" || !strings.Contains(stderr.String(), "auth none") {
+		t.Fatalf("log %q", stderr.String())
+	}
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	var body string
+	var code int
+	for time.Now().Before(deadline) {
+		res, err := client.Get("http://" + addr + "/")
+		if err != nil {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		buf, readErr := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		code = res.StatusCode
+		body = string(buf)
+		break
+	}
+	if code != http.StatusOK || !strings.Contains(body, `id="status"`) || !strings.Contains(body, "config not persistent") {
+		t.Fatalf("status %d body %q log %q", code, body, stderr.String())
+	}
+
+	cancel()
+	select {
+	case got := <-codeCh:
+		if got != 0 {
+			t.Fatalf("code %d log %q", got, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for shutdown")
+	}
+	if !strings.Contains(stderr.String(), "stopping") {
+		t.Fatalf("log %q", stderr.String())
+	}
+}
+
+func loggedListen(log string) string {
+	const mark = "listen "
+	i := strings.LastIndex(log, mark)
+	if i < 0 {
+		return ""
+	}
+	rest := log[i+len(mark):]
+	if n := strings.IndexAny(rest, "\r\n"); n >= 0 {
+		rest = rest[:n]
+	}
+	return strings.TrimSpace(rest)
 }

@@ -16,17 +16,19 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M3 is in the tree: model types, a clock, date and time
+Milestone M4 is in the tree: model types, a clock, date and time
 formatting, JSON config, SSH key storage, a Pebble metric store, an
 fping collector, the up/down state machine, warn and critical alerts,
-and the null notifier. With no arguments the process loads the config,
-opens the store, runs the scheduler, and stays running, so Compose
-leaves the container up. The first boot writes a blank
-`/config/config.json`. The next boot reuses that file. Metric storage
-is ephemeral until the config sets `storagePath`. A set path is created
-on boot and kept across restarts. `barnacle version` prints the version
-and exits. `barnacle dump` prints devices, outages, alerts, and the
-latest samples. The web UI comes later
+the null notifier, and the web home page. With no arguments the process
+loads the config, opens the store, runs the scheduler and the HTTP
+server, and stays running, so Compose leaves the container up. The
+first boot writes a blank `/config/config.json`. The next boot reuses
+that file. Metric storage is ephemeral until the config sets
+`storagePath`. A set path is created on boot and kept across restarts.
+The home page is one status line, two empty graph bands, and a device
+bingo board. `barnacle version` prints the version and exits.
+`barnacle dump` prints devices, outages, alerts, and the latest
+samples. Graphs are drawn in a later milestone
 ([development plan](docs/development-plan.md)).
 
 ## Docs
@@ -56,10 +58,15 @@ The process logs its version, whether it created or loaded the config,
 `storage ephemeral` unless `storagePath` is set, and the clock as
 `yyyy mm dd (Day)` in 24-hour form unless `clock` is `12`. A set
 `storagePath` is a Pebble directory, created when it does not exist.
-It then polls the ping targets in the config. `notifier` defaults to
-`null`, which keeps the alerts in the store and does not send them
-anywhere. `docker stop` sends SIGTERM; the scheduler stops, the store
-closes, the process logs `stopping`, and exits.
+It then polls the ping targets in the config and serves the home page.
+`notifier` defaults to `null`, which keeps the alerts in the store and
+does not send them anywhere. `auth` defaults to `none`. `listen`
+defaults to `:8080`. `BARNACLE_LISTEN` overrides that address. Open
+`http://127.0.0.1:8080/` for the status bar and the device board. Set
+`auth.mode` to `local` and add bcrypt `passwordHash` values before
+exposing the port beyond localhost. `docker stop` sends SIGTERM; the
+HTTP server shuts down, the scheduler stops, the store closes, the
+process logs `stopping`, and exits.
 
 `compose.yaml` adds `NET_RAW` so fping can send ICMP. The image installs
 `fping`. Inspect a running store after a clean stop with `barnacle dump`

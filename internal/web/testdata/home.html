@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home - Barnacle</title>
+<link rel="stylesheet" href="/static/barnacle.css">
+</head>
+<body>
+
+<main>
+<ol class="status" id="status" aria-label="System status">
+<li class="status-clock"><a href="/status">2026 12 10 (Thu) 17:16:05</a></li>
+<li class="status-alerts"><a href="/status">alerts 2</a></li>
+<li class="status-storage"><a href="/status">storage persistent</a></li>
+<li class="status-collectors"><a href="/status">collectors ok</a></li>
+<li class="status-config"><a href="/status">config not persistent</a></li>
+<li class="status-reserve"><a href="/status">..</a></li>
+</ol>
+<section class="graph" id="uplink">
+<a class="region" href="/graph/uplink">
+<h2>Uplink latency</h2>
+<p class="range">1d</p>
+<p class="empty">No series yet.</p>
+</a>
+</section>
+<section class="graph" id="bandwidth">
+<a class="region" href="/graph/bandwidth">
+<h2>Interface bandwidth</h2>
+<p class="range">1d</p>
+<p class="empty">No series yet.</p>
+</a>
+</section>
+<section class="board" id="devices">
+<h2>Devices</h2>
+<ul class="tiles">
+<li><a class="tile tile-green" href="/device/router" data-mode="status" data-reason="up"><span class="name">router</span><span class="tone">green</span><span class="mode">Status</span><span class="since">up for 2h</span></a></li>
+<li><a class="tile tile-yellow" href="/device/pi" data-mode="status" data-reason="warn"><span class="name">pi</span><span class="tone">yellow</span><span class="mode">Status</span><span class="since">warn for 14m</span></a></li>
+<li><a class="tile tile-red" href="/device/nas" data-mode="status" data-reason="down"><span class="name">nas</span><span class="tone">red</span><span class="mode">Status</span><span class="since">down for 3m</span></a></li>
+</ul>
+</section>
+
+</main>
+</body>
+</html>

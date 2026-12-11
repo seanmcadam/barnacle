@@ -8,6 +8,11 @@
     "keys": []
   },
   "notifier": "null",
+  "auth": {
+    "mode": "none",
+    "users": []
+  },
+  "listen": ":8080",
   "interval": "1s",
   "ping": {
     "count": 1,

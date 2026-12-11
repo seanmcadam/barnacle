@@ -1,0 +1,24 @@
+{{define "report"}}{{template "head" .}}
+<main class="page">
+<p class="back"><a href="/">Home</a></p>
+<h1>Uptime</h1>
+<form method="get" action="/report">
+<label>From <input name="from" value="{{.From}}"></label>
+<label>To <input name="to" value="{{.To}}"></label>
+<button type="submit">Custom range</button>
+</form>
+<table>
+<thead><tr><th>device</th><th>day</th><th>week</th><th>month</th><th>custom</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td>{{.Day}} uptime</td><td>{{.Week}}</td><td>{{.Month}}</td><td>{{.Custom}}</td></tr>
+{{end}}</tbody>
+</table>
+<h2>Outages</h2>
+<table>
+<thead><tr><th>device</th><th>start</th><th>end</th><th>duration</th></tr></thead>
+<tbody>
+{{range .Outages}}<tr><td>{{.Name}}</td><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Duration}}</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+{{template "foot" .}}{{end}}

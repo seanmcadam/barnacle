@@ -1,0 +1,182 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/testutil"
+)
+
+func TestDetailAndReport(t *testing.T) {
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 12, 10, 16, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.target("router", "192.0.2.10")
+	f.sample(t, "router", now, 0)
+	f.outage(t, model.Outage{Target: "router", Start: start, End: end})
+	h := f.handler(t)
+
+	t.Run("detail: the outage list shows start, end, and duration", func(t *testing.T) {
+		body := mustOK(t, h, "/device/router")
+		for _, part := range []string{
+			"start",
+			"end",
+			"duration",
+			"2026 12 10 (Thu) 16:00:00",
+			"2026 12 10 (Thu) 17:00:00",
+			"1h0m0s",
+			"Downtime",
+			"day 23/24",
+		} {
+			if !strings.Contains(body, part) {
+				t.Fatalf("missing %q\n%s", part, body)
+			}
+		}
+		testutil.Golden(t, filepath.Join("testdata", "detail.html"), []byte(body))
+		if code, page := get(t, h, "/device/missing"); code != http.StatusNotFound {
+			t.Fatalf("missing device %d %s", code, page)
+		}
+	})
+
+	t.Run("report: a day with a one-hour outage reports 23/24 uptime", func(t *testing.T) {
+		body := mustOK(t, h, "/report")
+		if !strings.Contains(body, "23/24 uptime") || !strings.Contains(body, "Uptime") {
+			t.Fatalf("report\n%s", body)
+		}
+		if !strings.Contains(body, "2026 12 10 (Thu) 16:00:00") || !strings.Contains(body, "1h0m0s") {
+			t.Fatal("report outage list")
+		}
+		testutil.Golden(t, filepath.Join("testdata", "report.html"), []byte(body))
+
+		code, page := get(t, h, "/report?from=not-a-time&to=also")
+		if code != http.StatusBadRequest {
+			t.Fatalf("bad range %d %s", code, page)
+		}
+		body = mustOK(t, h, "/report?from=2026-12-10T16:00:00Z&to=2026-12-10T18:00:00Z")
+		if !strings.Contains(body, "1/2") {
+			t.Fatalf("custom range\n%s", body)
+		}
+	})
+}
+
+func TestOpenOutage(t *testing.T) {
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.target("cam", "192.0.2.12")
+	f.sample(t, "cam", now, 1)
+	f.outage(t, model.Outage{Target: "cam", Start: now.Add(-time.Hour)})
+	body := mustOK(t, f.handler(t), "/device/cam")
+	row := between(body, "<tbody>", "</tbody>")
+	if !strings.Contains(row, ">open<") || !strings.Contains(row, ">1h<") {
+		t.Fatalf("open outage %s", row)
+	}
+}
+
+func TestStoreError(t *testing.T) {
+	f := newFixture(t, wireNow())
+	f.target("router", "192.0.2.10")
+	h := f.handler(t)
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/device/router", "/report", "/status"} {
+		code, body := get(t, h, path)
+		if code != http.StatusInternalServerError {
+			t.Fatalf("%s: %d\n%s", path, code, body)
+		}
+	}
+}
+
+func TestFormatFor(t *testing.T) {
+	cases := []struct {
+		d    time.Duration
+		want string
+	}{
+		{d: -time.Second, want: "0s"},
+		{d: 45 * time.Second, want: "45s"},
+		{d: time.Minute + 30*time.Second, want: "1m30s"},
+		{d: time.Hour + 30*time.Minute, want: "1h30m"},
+	}
+	for _, tc := range cases {
+		if got := formatFor(tc.d); got != tc.want {
+			t.Fatalf("formatFor(%s) = %s, want %s", tc.d, got, tc.want)
+		}
+	}
+}
+
+func TestFavicon(t *testing.T) {
+	f := newFixture(t, wireNow())
+	code, body := get(t, f.handler(t), "/favicon.ico")
+	if code != http.StatusNoContent || body != "" {
+		t.Fatalf("favicon %d %q", code, body)
+	}
+}
+
+func TestUptimeMath(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, loc)
+	start := time.Date(2026, 12, 10, 16, 0, 0, 0, loc)
+	end := time.Date(2026, 12, 10, 17, 0, 0, 0, loc)
+	outages := []model.Outage{{Target: "router", Start: start, End: end}}
+	dayStart, dayEnd := dayWindow(now, loc)
+	if got := uptimeText(dayEnd.Sub(dayStart), downtime(outages, dayStart, dayEnd, now)); got != "23/24" {
+		t.Fatalf("day %s", got)
+	}
+	// An outage that crosses midnight counts only the part inside the day.
+	cross := []model.Outage{{
+		Target: "router",
+		Start:  time.Date(2026, 12, 9, 23, 0, 0, 0, loc),
+		End:    time.Date(2026, 12, 10, 1, 0, 0, 0, loc),
+	}}
+	if got := downtime(cross, dayStart, dayEnd, now); got != time.Hour {
+		t.Fatalf("clipped %s", got)
+	}
+	// Overlapping outages merge.
+	overlap := []model.Outage{
+		{Target: "router", Start: start, End: start.Add(40 * time.Minute)},
+		{Target: "router", Start: start.Add(20 * time.Minute), End: start.Add(50 * time.Minute)},
+	}
+	if got := downtime(overlap, dayStart, dayEnd, now); got != 50*time.Minute {
+		t.Fatalf("merged %s", got)
+	}
+	weekStart, weekEnd := weekWindow(now, loc)
+	if weekStart.Weekday() != time.Monday || !weekEnd.Equal(weekStart.AddDate(0, 0, 7)) {
+		t.Fatalf("week %s %s", weekStart, weekEnd)
+	}
+	monthStart, monthEnd := monthWindow(now, loc)
+	if monthStart.Day() != 1 || monthEnd.Month() != time.January {
+		t.Fatalf("month %s %s", monthStart, monthEnd)
+	}
+}
+
+func TestNewRejects(t *testing.T) {
+	if _, err := New(Options{}); err == nil {
+		t.Fatal("nil store accepted")
+	}
+	store := newFixture(t, wireNow()).store
+	if _, err := New(Options{Store: store}); err == nil {
+		t.Fatal("nil auth accepted")
+	}
+}
+
+func TestMethodNotAllowed(t *testing.T) {
+	f := newFixture(t, wireNow())
+	res := do(t, f.handler(t), httptest.NewRequest(http.MethodPost, "/", nil))
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+}

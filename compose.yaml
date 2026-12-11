@@ -15,6 +15,10 @@ services:
     # open a raw socket.
     cap_add:
       - NET_RAW
+    # Home page. auth defaults to none, so this port is open until the
+    # config selects local users.
+    ports:
+      - "8080:8080"
     # Bound json-file logs so a long-running container cannot fill a Pi disk.
     logging:
       driver: json-file

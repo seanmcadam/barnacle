@@ -1,8 +1,9 @@
-# Integration stack for the ping slice. This is not the production compose file.
-# The Barnacle image is the one the CI job loaded as barnacle:ci.
-# `up` answers ICMP. 192.0.2.1 is the blackhole and does not.
+# Integration stack for the ping slice and the home page. This is not the
+# production compose file. The Barnacle image is the one the CI job loaded
+# as barnacle:ci. `up` answers ICMP. 192.0.2.1 is the blackhole and does not.
+# The home page listens on 8080 inside the container. The host port is ephemeral.
 
-name: barnacle-m3
+name: barnacle-ci
 
 services:
   barnacle:
@@ -13,6 +14,8 @@ services:
     volumes:
       - integ-data:/data
       - ./config.json:/config/config.json:ro
+    ports:
+      - "127.0.0.1::8080"
     depends_on:
       - answer
   answer:

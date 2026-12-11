@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/seanmcadam/barnacle/internal/testutil"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
@@ -275,7 +277,7 @@ func TestIntegrationConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Notifier != NotifierNull || cfg.Interval != "1s" || len(cfg.Targets) != 2 {
+	if cfg.Notifier != NotifierNull || cfg.Auth.Mode != AuthNone || cfg.Listen != DefaultListen || cfg.Interval != "1s" || len(cfg.Targets) != 2 {
 		t.Fatalf("config = %+v", cfg)
 	}
 	if cfg.Targets[0].Name != "up" || cfg.Targets[0].Address != "answer" || cfg.Targets[0].DownAfter != 5 {
@@ -349,6 +351,61 @@ func TestTargetRejects(t *testing.T) {
 		`{"targets":[{"name":"","address":"192.0.2.1"}]}`,
 		`{"targets":[{"name":"a","address":"-bad"}]}`,
 		`{"targets":[{"name":"a","address":"192.0.2.1","latency":{"warn":10,"critical":1}}]}`,
+	}
+	for _, body := range cases {
+		t.Run(body, func(t *testing.T) {
+			if _, err := Unmarshal([]byte(body + "\n")); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestAuthAndListen(t *testing.T) {
+	blank, err := Unmarshal([]byte("{}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blank.Auth.Mode != AuthNone || len(blank.Auth.Users) != 0 || blank.Listen != DefaultListen {
+		t.Fatalf("defaults %+v", blank.Auth)
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	cfg.Auth = AuthConfig{Mode: AuthLocal, Users: []User{{Name: "ada", PasswordHash: string(hash)}}}
+	cfg.Listen = "127.0.0.1:8080"
+	data, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPretty(t, data)
+	loaded, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, again) {
+		t.Fatalf("resave changed bytes\n%s\n%s", data, again)
+	}
+	if loaded.Auth.Users[0].PasswordHash != string(hash) {
+		t.Fatal("hash changed")
+	}
+
+	high := string(hash)
+	high = high[:4] + "15" + high[6:]
+	cases := []string{
+		`{"auth":{"mode":"oidc","users":[]}}`,
+		`{"auth":{"mode":"local","users":[]}}`,
+		`{"auth":{"mode":"none","users":[{"name":"ada","passwordHash":"plaintext"}]}}`,
+		`{"auth":{"mode":"local","users":[{"name":"ada","passwordHash":"` + high + `"},{"name":"ada","passwordHash":"` + high + `"}]}}`,
+		`{"listen":"8080"}`,
+		`{"listen":"http://127.0.0.1:8080"}`,
 	}
 	for _, body := range cases {
 		t.Run(body, func(t *testing.T) {
