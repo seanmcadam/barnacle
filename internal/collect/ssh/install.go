@@ -150,10 +150,10 @@ func installCommandSpecs(login, monitor string, smart bool, line string) ([]inst
 		return nil, err
 	}
 	var cmds []installCommand
-	switch {
-	case login == monitor:
+	switch login {
+	case monitor:
 		cmds = append(cmds, installCommand{Text: shellWrap(key)})
-	case login == "root":
+	case "root":
 		cmds = append(cmds, installCommand{Text: suWrap(monitor, key)})
 	default:
 		cmds = append(cmds, installCommand{Text: sudoUserWrap(monitor, key), Sudo: true})
