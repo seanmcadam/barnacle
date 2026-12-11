@@ -14,21 +14,24 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 ## Status
 
-The implementation language is **TBD**. This repository builds a placeholder
+Go is the implementation language
+([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
+The process is not written yet. This repository still builds a placeholder
 image that prints a heartbeat, so the Dockerfile, Compose file, and publish
-workflow can be exercised before that choice is made. The comparison is in
-[ADR 0001](docs/adr/0001-choose-implementation-language.md). The decision is
-**proposed / open**.
+workflow can be exercised before that process lands.
+
+## Docs
+
+- [Requirements](docs/requirements.md)
+- [Development plan](docs/development-plan.md)
+- [ADR 0001: implementation language](docs/adr/0001-choose-implementation-language.md)
+- [ADR 0002: architecture](docs/adr/0002-architecture.md)
 
 ## What it monitors
 
-TBD. Candidate areas:
-
-- Host stats (CPU, memory, disk, temperature)
-- Containers
-- Network and uplink (for example Starlink)
-- Services
-- Logs
+Host stats, network and uplink, services, logs, and agentless PCs over SSH.
+The numbered list is the [requirements](docs/requirements.md). Docker
+container metrics are out of scope for now (requirement 5.6).
 
 ## Quickstart
 
@@ -83,9 +86,10 @@ registry login.
 docker buildx build --platform linux/amd64,linux/arm64 .
 ```
 
-The Dockerfile is language-neutral. Comments in it show where a later build
-stage should cross-compile with `FROM --platform=$BUILDPLATFORM` and
-`ARG TARGETARCH`.
+The Dockerfile is still the placeholder. Comments in it show where the Go
+build stage will cross-compile with `FROM --platform=$BUILDPLATFORM` and
+`ARG TARGETARCH`. That stage is milestone M0 in the
+[development plan](docs/development-plan.md).
 
 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) builds
 `linux/amd64` and `linux/arm64` on pull requests (no push). On a push to

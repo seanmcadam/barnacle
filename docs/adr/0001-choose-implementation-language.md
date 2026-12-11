@@ -1,6 +1,6 @@
 # ADR 0001: Choose the implementation language
 
-- Status: Proposed / open
+- Status: Accepted (2026-12-11)
 - Date: 2026-12-10
 
 ## Context
@@ -11,10 +11,13 @@ OS Lite 64-bit (`linux/arm64`) and on x86_64 Linux (`linux/amd64`). Hosts pull
 it with Docker Compose. A cron job on the Pi runs
 `docker compose pull && docker compose up -d`.
 
-No implementation language has been selected. The repository stays
-language-neutral until this record is accepted: the Dockerfile is a placeholder
-Alpine image, and the workflow already publishes `linux/amd64` and
-`linux/arm64`.
+Go is the implementation language. The comparison of Rust, Go, Python,
+and C++ below is kept as context for that choice. The Dockerfile is still
+a placeholder Alpine image, and the workflow already publishes
+`linux/amd64` and `linux/arm64`. The Go build stage replaces the
+placeholder when implementation starts
+([ADR 0002](0002-architecture.md),
+[development plan](../development-plan.md)).
 
 ## Decision drivers
 
@@ -121,15 +124,30 @@ daemon whose work is polling and I/O.
 
 ## Decision
 
-Proposed / open. No language is selected.
+Accepted. Go is the implementation language.
+
+Reasons:
+
+- Pure-Go cross-compilation to `linux/arm64` and `linux/amd64` with
+  `CGO_ENABLED=0` and no cgo. The image build uses no QEMU and no C
+  toolchain. `GOARCH` takes the Docker `TARGETARCH` values `amd64` and
+  `arm64` directly.
+- The deploy artifact is one static binary.
+- `gosnmp` and `golang.org/x/crypto/ssh` cover SNMP and agentless SSH.
+- Pebble (`github.com/cockroachdb/pebble`) is pure Go. The schema is
+  [ADR 0002](0002-architecture.md).
+
+Rust, Python, and C++ stay documented above. They were not selected.
 
 ## Consequences
 
-- The Dockerfile stays a placeholder Alpine image with a heartbeat entrypoint,
-  and the commented build stage shows where the chosen toolchain will go.
-- CI can publish `linux/amd64` and `linux/arm64` before this record is accepted.
-- Compose, GHCR, and the workflow do not need to change when a language is
-  chosen. The build stage and entrypoint do.
-- Revisit this record before adding collectors. The drivers that should settle
-  it are Pi footprint, cross-compilation without QEMU, and how much of the
-  existing metrics stack can be reused.
+- Collectors, storage, the web UI, and `cmd/barnacle` are Go, built with
+  `CGO_ENABLED=0`.
+- The Dockerfile in the tree is still the placeholder Alpine image and
+  the commented build stage. The Go stage lands with the first
+  implementation milestone, not with this decision.
+- Compose, GHCR, and the publish workflow already match the image names
+  this language will publish. The build stage and the entrypoint change
+  when the binary exists.
+- Dependencies that need cgo are out of bounds for the image.
+  `gosnmp`, `golang.org/x/crypto/ssh`, and Pebble fit.
