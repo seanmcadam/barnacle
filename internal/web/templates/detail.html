@@ -1,0 +1,21 @@
+{{define "detail"}}{{template "head" .}}
+<main class="page">
+<p class="back"><a href="/">Home</a> <a href="/report">Uptime</a></p>
+<h1>{{.Name}}</h1>
+<p class="since">{{.Since}}</p>
+<p class="mode">Status</p>
+<h2>Downtime</h2>
+<ul>
+<li>day {{.Day}}</li>
+<li>week {{.Week}}</li>
+<li>month {{.Month}}</li>
+</ul>
+<h2>Outages</h2>
+<table>
+<thead><tr><th>start</th><th>end</th><th>duration</th></tr></thead>
+<tbody>
+{{range .Outages}}<tr><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Duration}}</td></tr>
+{{end}}</tbody>
+</table>
+</main>
+{{template "foot" .}}{{end}}

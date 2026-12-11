@@ -13,7 +13,8 @@
 // and leaves an existing file untouched (requirement 4.3). An empty
 // storagePath means metric storage is ephemeral (requirement 3.2). Targets
 // and their warn and critical thresholds are the ping slice. An empty
-// notifier is null. This package does not open a store and does not ping.
+// notifier is null. An empty auth mode is none. An empty listen address
+// is :8080. This package does not open a store and does not ping.
 package config
 
 import (
@@ -23,10 +24,14 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
@@ -52,6 +57,12 @@ const (
 
 	// NotifierNull drops alerts. It is the only backend, and the default.
 	NotifierNull = "null"
+	// AuthNone accepts every request. It is the default.
+	AuthNone = "none"
+	// AuthLocal is bcrypt passwords and a session cookie.
+	AuthLocal = "local"
+	// DefaultListen is the HTTP address when listen is empty.
+	DefaultListen = ":8080"
 	// DefaultInterval is the scheduler period when interval is empty.
 	DefaultInterval = "30s"
 	// DefaultPingCount is the fping -C probe count.
@@ -80,12 +91,29 @@ type Config struct {
 	KeyStore KeyStoreConfig `json:"keyStore"`
 	// Notifier selects the notification backend. Empty means null.
 	Notifier string `json:"notifier"`
+	// Auth selects the authentication backend. Empty means none.
+	Auth AuthConfig `json:"auth"`
+	// Listen is the HTTP address. Empty means DefaultListen.
+	Listen string `json:"listen"`
 	// Interval is how often the scheduler polls. Empty means DefaultInterval.
 	Interval string `json:"interval"`
 	// Ping is the fping burst used for every target.
 	Ping Ping `json:"ping"`
 	// Targets are the devices to ping. Thresholds are per target.
 	Targets []Target `json:"targets"`
+}
+
+// AuthConfig selects none or local users (requirement 2.5).
+// PasswordHash is a bcrypt hash. Plain passwords are rejected.
+type AuthConfig struct {
+	Mode  string `json:"mode"`
+	Users []User `json:"users"`
+}
+
+// User is one local account.
+type User struct {
+	Name         string `json:"name"`
+	PasswordHash string `json:"passwordHash"`
 }
 
 // KeyStoreConfig is the key-storage section of the config.
@@ -173,6 +201,11 @@ func Default() Config {
 			Keys: []KeyRef{},
 		},
 		Notifier: NotifierNull,
+		Auth: AuthConfig{
+			Mode:  AuthNone,
+			Users: []User{},
+		},
+		Listen:   DefaultListen,
 		Interval: DefaultInterval,
 		Ping: Ping{
 			Count:   DefaultPingCount,
@@ -384,6 +417,15 @@ func (c *Config) prepare() {
 	if c.Notifier == "" {
 		c.Notifier = NotifierNull
 	}
+	if c.Auth.Mode == "" {
+		c.Auth.Mode = AuthNone
+	}
+	if c.Auth.Users == nil {
+		c.Auth.Users = []User{}
+	}
+	if c.Listen == "" {
+		c.Listen = DefaultListen
+	}
 	if c.Interval == "" {
 		c.Interval = DefaultInterval
 	}
@@ -447,6 +489,30 @@ func (c Config) validate() error {
 	if c.Notifier != NotifierNull {
 		return fmt.Errorf("config: notifier %q", c.Notifier)
 	}
+	switch c.Auth.Mode {
+	case AuthNone, AuthLocal:
+	default:
+		return fmt.Errorf("config: auth.mode %q", c.Auth.Mode)
+	}
+	if err := validListen(c.Listen); err != nil {
+		return err
+	}
+	seenUser := make(map[string]struct{}, len(c.Auth.Users))
+	for _, user := range c.Auth.Users {
+		if err := validUserName(user.Name); err != nil {
+			return err
+		}
+		if _, ok := seenUser[user.Name]; ok {
+			return fmt.Errorf("config: duplicate user %q", user.Name)
+		}
+		seenUser[user.Name] = struct{}{}
+		if err := validPasswordHash(user.Name, user.PasswordHash); err != nil {
+			return err
+		}
+	}
+	if c.Auth.Mode == AuthLocal && len(c.Auth.Users) == 0 {
+		return errors.New("config: auth local requires a user")
+	}
 	if err := positiveDuration("interval", c.Interval, time.Millisecond, 24*time.Hour); err != nil {
 		return err
 	}
@@ -494,6 +560,44 @@ func positiveDuration(name, value string, min, max time.Duration) error {
 	}
 	if d < min || d > max {
 		return fmt.Errorf("config: %s %s", name, value)
+	}
+	return nil
+}
+
+func validListen(addr string) error {
+	if addr == "" || len(addr) > 256 {
+		return fmt.Errorf("config: listen %q", addr)
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("config: listen %q", addr)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 0 || n > 65535 {
+		return fmt.Errorf("config: listen %q", addr)
+	}
+	return nil
+}
+
+func validUserName(name string) error {
+	if name == "" || len(name) > 128 {
+		return fmt.Errorf("config: user %q", name)
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.':
+		default:
+			return fmt.Errorf("config: user %q", name)
+		}
+	}
+	return nil
+}
+
+func validPasswordHash(name, hash string) error {
+	cost, err := bcrypt.Cost([]byte(hash))
+	if err != nil || cost < bcrypt.MinCost || cost > 14 {
+		return fmt.Errorf("config: user %s passwordHash", name)
 	}
 	return nil
 }

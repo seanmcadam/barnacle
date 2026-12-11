@@ -1,0 +1,340 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/auth"
+	"github.com/seanmcadam/barnacle/internal/model"
+)
+
+var errBadRange = errors.New("web: bad range")
+
+type detailView struct {
+	Title   string
+	Name    string
+	Since   string
+	Day     string
+	Week    string
+	Month   string
+	Outages []outageRow
+}
+
+type outageRow struct {
+	Start    string
+	End      string
+	Duration string
+}
+
+type reportView struct {
+	Title   string
+	From    string
+	To      string
+	Rows    []reportRow
+	Outages []namedOutage
+}
+
+type reportRow struct {
+	Name   string
+	Href   string
+	Day    string
+	Week   string
+	Month  string
+	Custom string
+}
+
+type namedOutage struct {
+	Name     string
+	Start    string
+	End      string
+	Duration string
+}
+
+type statusView struct {
+	Title  string
+	Status []StatusItem
+	Alerts []alertRow
+}
+
+type alertRow struct {
+	When    string
+	Target  string
+	Name    string
+	State   string
+	Message string
+}
+
+type graphPage struct {
+	Title string
+	Range string
+	Empty string
+}
+
+type loginView struct {
+	Title    string
+	Error    string
+	Username string
+}
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	view, err := s.loadHome(r)
+	if err != nil {
+		s.fail(w, "home", err)
+		return
+	}
+	s.render(w, "home", view)
+}
+
+func (s *Server) device(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !s.known(name) {
+		http.NotFound(w, r)
+		return
+	}
+	view, err := s.loadDevice(r, name)
+	if err != nil {
+		s.fail(w, "device", err)
+		return
+	}
+	s.render(w, "detail", view)
+}
+
+func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	view, err := s.loadReport(r)
+	if err != nil {
+		if errors.Is(err, errBadRange) {
+			http.Error(w, "bad range", http.StatusBadRequest)
+			return
+		}
+		s.fail(w, "report", err)
+		return
+	}
+	s.render(w, "report", view)
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	home, err := s.loadHome(r)
+	if err != nil {
+		s.fail(w, "status", err)
+		return
+	}
+	alerts, err := s.store.QueryAlerts(r.Context(), time.Time{}, time.Time{})
+	if err != nil {
+		s.fail(w, "status", err)
+		return
+	}
+	if len(alerts) > recentAlertRows {
+		alerts = alerts[len(alerts)-recentAlertRows:]
+	}
+	rows := make([]alertRow, 0, len(alerts))
+	for i := len(alerts) - 1; i >= 0; i-- {
+		al := alerts[i]
+		when, err := s.stamp(al.Time)
+		if err != nil {
+			s.fail(w, "status", err)
+			return
+		}
+		rows = append(rows, alertRow{
+			When:    when,
+			Target:  al.Target,
+			Name:    al.Name,
+			State:   string(al.State),
+			Message: al.Message,
+		})
+	}
+	s.render(w, "status", statusView{Title: "Status", Status: home.Status, Alerts: rows})
+}
+
+func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
+	var title string
+	switch r.PathValue("kind") {
+	case "uplink":
+		title = "Uplink latency"
+	case "bandwidth":
+		title = "Interface bandwidth"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, "graph", graphPage{Title: title, Range: "1d", Empty: "No series yet."})
+}
+
+func (s *Server) loginGet(w http.ResponseWriter, r *http.Request) {
+	if name, ok := s.login.User(r); ok && name != "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.render(w, "login", loginView{Title: "Sign in"})
+}
+
+func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	name := r.PostFormValue("username")
+	password := r.PostFormValue("password")
+	if err := s.login.Login(w, r, name, password); err != nil {
+		if errors.Is(err, auth.ErrCredentials) {
+			if len(name) > 128 {
+				name = name[:128]
+			}
+			s.render(w, "login", loginView{
+				Title:    "Sign in",
+				Error:    "Invalid username or password.",
+				Username: name,
+			})
+			return
+		}
+		s.fail(w, "login", err)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	s.login.Logout(w, r)
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
+	now := s.now()
+	ctx := r.Context()
+	outages, err := s.store.ListOutages(ctx, name)
+	if err != nil {
+		return detailView{}, err
+	}
+	alerts, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return detailView{}, err
+	}
+	window := s.interval() * freshIntervals
+	sample, fresh, err := s.latestUnreachable(ctx, name, now.Add(-window), now.Add(time.Second))
+	if err != nil {
+		return detailView{}, err
+	}
+	tile := classify(name, now, outages, latestAlerts(alerts), sample, fresh)
+	day, week, month := s.periods(now, outages)
+	rows := make([]outageRow, 0, len(outages))
+	for _, outage := range outages {
+		row, err := s.outageRow(outage, now)
+		if err != nil {
+			return detailView{}, err
+		}
+		rows = append(rows, row)
+	}
+	return detailView{
+		Title:   name,
+		Name:    name,
+		Since:   tile.Since,
+		Day:     day,
+		Week:    week,
+		Month:   month,
+		Outages: rows,
+	}, nil
+}
+
+func (s *Server) loadReport(r *http.Request) (reportView, error) {
+	now := s.now()
+	loc := s.location()
+	dayStart, dayEnd := dayWindow(now, loc)
+	weekStart, weekEnd := weekWindow(now, loc)
+	monthStart, monthEnd := monthWindow(now, loc)
+	customStart, customEnd, err := s.customWindow(r, dayStart, dayEnd)
+	if err != nil {
+		return reportView{}, err
+	}
+	rows := make([]reportRow, 0, len(s.cfg.Targets))
+	var listed []namedOutage
+	for _, target := range s.cfg.Targets {
+		outages, err := s.store.ListOutages(r.Context(), target.Name)
+		if err != nil {
+			return reportView{}, err
+		}
+		rows = append(rows, reportRow{
+			Name:   target.Name,
+			Href:   "/device/" + target.Name,
+			Day:    uptimeText(dayEnd.Sub(dayStart), downtime(outages, dayStart, dayEnd, now)),
+			Week:   uptimeText(weekEnd.Sub(weekStart), downtime(outages, weekStart, weekEnd, now)),
+			Month:  uptimeText(monthEnd.Sub(monthStart), downtime(outages, monthStart, monthEnd, now)),
+			Custom: uptimeText(customEnd.Sub(customStart), downtime(outages, customStart, customEnd, now)),
+		})
+		for _, outage := range outages {
+			row, err := s.outageRow(outage, now)
+			if err != nil {
+				return reportView{}, err
+			}
+			listed = append(listed, namedOutage{Name: target.Name, Start: row.Start, End: row.End, Duration: row.Duration})
+		}
+	}
+	return reportView{
+		Title:   "Uptime",
+		From:    customStart.UTC().Format(time.RFC3339),
+		To:      customEnd.UTC().Format(time.RFC3339),
+		Rows:    rows,
+		Outages: listed,
+	}, nil
+}
+
+func (s *Server) periods(now time.Time, outages []model.Outage) (day, week, month string) {
+	loc := s.location()
+	dayStart, dayEnd := dayWindow(now, loc)
+	weekStart, weekEnd := weekWindow(now, loc)
+	monthStart, monthEnd := monthWindow(now, loc)
+	return uptimeText(dayEnd.Sub(dayStart), downtime(outages, dayStart, dayEnd, now)),
+		uptimeText(weekEnd.Sub(weekStart), downtime(outages, weekStart, weekEnd, now)),
+		uptimeText(monthEnd.Sub(monthStart), downtime(outages, monthStart, monthEnd, now))
+}
+
+func (s *Server) outageRow(outage model.Outage, now time.Time) (outageRow, error) {
+	start, err := s.stamp(outage.Start)
+	if err != nil {
+		return outageRow{}, err
+	}
+	end, err := s.stamp(outage.End)
+	if err != nil {
+		return outageRow{}, err
+	}
+	dur := outage.Duration().String()
+	if outage.End.IsZero() {
+		dur = formatFor(age(now, outage.Start))
+	}
+	return outageRow{Start: start, End: end, Duration: dur}, nil
+}
+
+func (s *Server) customWindow(r *http.Request, dayStart, dayEnd time.Time) (time.Time, time.Time, error) {
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	if from == "" && to == "" {
+		return dayStart, dayEnd, nil
+	}
+	if from == "" || to == "" {
+		return time.Time{}, time.Time{}, errBadRange
+	}
+	start, err := time.Parse(time.RFC3339, from)
+	if err != nil {
+		return time.Time{}, time.Time{}, errBadRange
+	}
+	end, err := time.Parse(time.RFC3339, to)
+	if err != nil {
+		return time.Time{}, time.Time{}, errBadRange
+	}
+	if !start.Before(end) || end.Sub(start) > maxCustomWindow {
+		return time.Time{}, time.Time{}, errBadRange
+	}
+	return start, end, nil
+}
+
+func (s *Server) fail(w http.ResponseWriter, where string, err error) {
+	s.logf("%s: %v", where, err)
+	http.Error(w, "storage", http.StatusInternalServerError)
+}

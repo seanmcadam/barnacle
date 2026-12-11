@@ -1,0 +1,14 @@
+{{define "status"}}{{template "head" .}}
+<main class="page">
+<p class="back"><a href="/">Home</a></p>
+<h1>Status</h1>
+<ol class="status" id="status">
+{{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
+{{end}}</ol>
+<h2>Alerts</h2>
+<ul>
+{{range .Alerts}}<li>{{.When}} {{.Target}} {{.Name}} {{.State}} {{.Message}}</li>
+{{else}}<li>No alerts.</li>{{end}}
+</ul>
+</main>
+{{template "foot" .}}{{end}}

@@ -1,0 +1,299 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
+)
+
+const (
+	// seriesUnreachable is the ping collector's liveness sample.
+	// 0 means a reply arrived, 1 means the burst got none. The web package
+	// reads the series. It does not import the collector.
+	seriesUnreachable = "ping_unreachable"
+	labelTarget       = "target"
+
+	reasonUp        = "up"
+	reasonWarn      = "warn"
+	reasonDegraded  = "degraded"
+	reasonFlapping  = "flapping"
+	reasonDown      = "down"
+	reasonCritical  = "critical"
+	toneGreen       = "green"
+	toneYellow      = "yellow"
+	toneRed         = "red"
+	freshIntervals  = 3
+	flapMinOutages  = 2
+	recentAlertRows = 20
+
+	// flapWindow is how far back two closed outages still count as flapping.
+	// The up/down streak itself is not stored. The page reads outages only.
+	flapWindow = 15 * time.Minute
+)
+
+// StatusItem is one entry on the home status line.
+// Extra items are rendered in this list, on the same line.
+type StatusItem struct {
+	Class string
+	Text  string
+	Href  string
+}
+
+type homeView struct {
+	Title     string
+	Status    []StatusItem
+	Uplink    graphView
+	Bandwidth graphView
+	Tiles     []tileView
+	User      string
+}
+
+type graphView struct {
+	Title string
+	Href  string
+	Range string
+	Empty string
+}
+
+type tileView struct {
+	Name   string
+	Href   string
+	Tone   string
+	Reason string
+	Since  string
+}
+
+type alertKey struct {
+	target string
+	name   string
+}
+
+func (s *Server) loadHome(r *http.Request) (homeView, error) {
+	now := s.now()
+	ctx := r.Context()
+	alerts, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return homeView{}, err
+	}
+	latest := latestAlerts(alerts)
+	window := s.interval() * freshIntervals
+	sampleStart := now.Add(-window)
+	sampleEnd := now.Add(time.Second)
+
+	tiles := make([]tileView, 0, len(s.cfg.Targets))
+	collectorsOK := true
+	for _, target := range s.cfg.Targets {
+		outages, err := s.store.ListOutages(ctx, target.Name)
+		if err != nil {
+			return homeView{}, err
+		}
+		sample, fresh, err := s.latestUnreachable(ctx, target.Name, sampleStart, sampleEnd)
+		if err != nil {
+			return homeView{}, err
+		}
+		if !fresh {
+			collectorsOK = false
+		}
+		tiles = append(tiles, classify(target.Name, now, outages, latest, sample, fresh))
+	}
+
+	clockText, err := timefmt.Format(now, s.location(), s.cfg.Clock)
+	if err != nil {
+		return homeView{}, err
+	}
+	attention := 0
+	for _, tile := range tiles {
+		if tile.Tone != toneGreen {
+			attention++
+		}
+	}
+	storage := "storage persistent"
+	if s.cfg.Ephemeral() {
+		storage = "storage ephemeral"
+	}
+	collectors := "collectors ok"
+	if !collectorsOK {
+		collectors = "collectors stale"
+	}
+	items := []StatusItem{
+		{Class: "status-clock", Text: clockText, Href: "/status"},
+		{Class: "status-alerts", Text: fmt.Sprintf("alerts %d", attention), Href: "/status"},
+		{Class: "status-storage", Text: storage, Href: "/status"},
+		{Class: "status-collectors", Text: collectors, Href: "/status"},
+	}
+	if !s.persistent {
+		items = append(items, StatusItem{Class: "status-config", Text: "config not persistent", Href: "/status"})
+	}
+	items = append(items, s.extra...)
+	for i := range items {
+		if items[i].Href == "" {
+			items[i].Href = "/status"
+		}
+	}
+	items = append(items, StatusItem{Class: "status-reserve", Text: "..", Href: "/status"})
+
+	return homeView{
+		Title:  "Home",
+		Status: items,
+		Uplink: graphView{
+			Title: "Uplink latency",
+			Href:  "/graph/uplink",
+			Range: "1d",
+			Empty: "No series yet.",
+		},
+		Bandwidth: graphView{
+			Title: "Interface bandwidth",
+			Href:  "/graph/bandwidth",
+			Range: "1d",
+			Empty: "No series yet.",
+		},
+		Tiles: tiles,
+		User:  s.user(r),
+	}, nil
+}
+
+func (s *Server) latestUnreachable(ctx context.Context, target string, start, end time.Time) (model.Sample, bool, error) {
+	samples, err := s.store.QuerySamples(ctx, model.Series{
+		Name:   seriesUnreachable,
+		Labels: []model.Label{{Name: labelTarget, Value: target}},
+	}, start, end)
+	if err != nil || len(samples) == 0 {
+		return model.Sample{}, false, err
+	}
+	return samples[len(samples)-1], true, nil
+}
+
+func latestAlerts(alerts []model.Alert) map[alertKey]model.Alert {
+	out := make(map[alertKey]model.Alert, len(alerts))
+	for _, al := range alerts {
+		out[alertKey{target: al.Target, name: al.Name}] = al
+	}
+	return out
+}
+
+// classify colors one tile from stored outages and alerts.
+// It does not re-evaluate thresholds. Warn and critical are the latest
+// stored alert states from internal/alert. Down is an open outage.
+// Flapping is two or more closed outages that ended inside flapWindow.
+// Degraded is an up target whose latest fresh unreachable sample is at
+// least 1, which is a failing probe that has not reached N yet.
+// A target with no display mode is Status: a tile, and not a graph series.
+func classify(name string, now time.Time, outages []model.Outage, latest map[alertKey]model.Alert, sample model.Sample, fresh bool) tileView {
+	var open *model.Outage
+	var lastClose time.Time
+	var flaps []model.Outage
+	cutoff := now.Add(-flapWindow)
+	for i := range outages {
+		outage := outages[i]
+		if outage.End.IsZero() {
+			if open == nil || outage.Start.After(open.Start) {
+				cp := outage
+				open = &cp
+			}
+			continue
+		}
+		if lastClose.IsZero() || outage.End.After(lastClose) {
+			lastClose = outage.End
+		}
+		if !outage.End.Before(cutoff) {
+			flaps = append(flaps, outage)
+		}
+	}
+
+	reason := reasonUp
+	since := lastClose
+	switch {
+	case open != nil:
+		reason = reasonDown
+		since = open.Start
+	case alertTime(latest, name, model.StateCritical):
+		reason = reasonCritical
+		since, _ = alertWhen(latest, name, model.StateCritical)
+	case alertTime(latest, name, model.StateWarn):
+		reason = reasonWarn
+		since, _ = alertWhen(latest, name, model.StateWarn)
+	case len(flaps) >= flapMinOutages:
+		reason = reasonFlapping
+		since = flaps[0].Start
+		for _, outage := range flaps[1:] {
+			if outage.Start.Before(since) {
+				since = outage.Start
+			}
+		}
+	case fresh && sample.Value >= 1:
+		reason = reasonDegraded
+		since = sample.Time
+	}
+
+	tone := toneGreen
+	switch reason {
+	case reasonDown, reasonCritical:
+		tone = toneRed
+	case reasonWarn, reasonDegraded, reasonFlapping:
+		tone = toneYellow
+	}
+	return tileView{
+		Name:   name,
+		Href:   "/device/" + name,
+		Tone:   tone,
+		Reason: reason,
+		Since:  reason + " for " + formatFor(age(now, since)),
+	}
+}
+
+func alertTime(latest map[alertKey]model.Alert, target string, state model.State) bool {
+	_, ok := alertWhen(latest, target, state)
+	return ok
+}
+
+func alertWhen(latest map[alertKey]model.Alert, target string, state model.State) (time.Time, bool) {
+	var when time.Time
+	found := false
+	for key, al := range latest {
+		if key.target != target || al.State != state {
+			continue
+		}
+		if !found || al.Time.After(when) {
+			when = al.Time
+			found = true
+		}
+	}
+	return when, found
+}
+
+func age(now, since time.Time) time.Duration {
+	if since.IsZero() || now.Before(since) {
+		return 0
+	}
+	return now.Sub(since)
+}
+
+func formatFor(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	d = d.Truncate(time.Second)
+	switch {
+	case d >= time.Hour && d%time.Hour == 0:
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh%dm", int(d/time.Hour), int((d%time.Hour)/time.Minute))
+	case d >= time.Minute && d%time.Minute == 0:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case d >= time.Minute:
+		return fmt.Sprintf("%dm%ds", int(d/time.Minute), int((d%time.Minute)/time.Second))
+	default:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	}
+}

@@ -33,6 +33,24 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
+addr="$(compose port barnacle 8080 | tr -d '[:space:]')"
+home="$(mktemp)"
+code="$(curl -sS -o "$home" -w '%{http_code}' "http://${addr}/")"
+printf 'home %s\n' "$code"
+if [ "$code" != "200" ]; then
+  echo "home page status $code" >&2
+  cat "$home" >&2
+  exit 1
+fi
+for part in 'id="status"' 'id="uplink"' 'id="bandwidth"' 'id="devices"' 'tile-red' 'data-reason="down"' 'blackhole' 'No series yet.'; do
+  if ! grep -q -F "$part" "$home"; then
+    echo "home page missing $part" >&2
+    cat "$home" >&2
+    exit 1
+  fi
+done
+rm -f "$home"
+
 # A couple more polls so a slow DNS start does not leave the answering
 # target's latest sample as a failure.
 sleep 3
