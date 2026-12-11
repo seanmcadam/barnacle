@@ -3,6 +3,7 @@
 # The certificate is created at start and is valid for 30 days, which is
 # what the cert-days assertion allows. dnsmasq answers barnacle.test with
 # 192.0.2.10 so the DNS check can require that expected address.
+# Port 5353, not 53: Docker redirects UDP 53 to its embedded resolver.
 set -eu
 
 apk add --no-cache openssl dnsmasq
@@ -21,7 +22,7 @@ else
 fi
 openssl x509 -in /tmp/cert.pem -noout -enddate
 
-dnsmasq --no-daemon --no-resolv --address=/barnacle.test/192.0.2.10 --listen-address=0.0.0.0 --port=53 &
+dnsmasq --no-daemon --no-resolv --address=/barnacle.test/192.0.2.10 --listen-address=0.0.0.0 --port=5353 --log-queries &
 dns_pid=$!
 sleep 0.3
 if ! kill -0 "$dns_pid"; then

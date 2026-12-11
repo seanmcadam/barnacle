@@ -35,7 +35,7 @@
       "downAfter": 40,
       "upAfter": 1,
       "timeout": "2s",
-      "server": "web",
+      "server": "web:5353",
       "query": "barnacle.test",
       "type": "A",
       "expected": "192.0.2.10"

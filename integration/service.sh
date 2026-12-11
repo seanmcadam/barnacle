@@ -51,17 +51,19 @@ has_series() {
     && printf '%s' "$body" | grep -q "$2"
 }
 
+want_value() {
+  body="$(query "$1")"
+  printf '%s' "$body" | grep -q "$2" && printf '%s' "$body" | grep -q "$3"
+}
+
 found=0
 i=0
 cert=""
 while [ "$i" -lt 90 ]; do
   cert="$(query 'http_cert_days{target="web"}')"
-  if has_series 'http_ok{target="web"}' 'http_ok' \
-    && printf '%s' "$(query 'http_ok{target="web"}')" | grep -q '"1"' \
-    && has_series 'dns_ok{target="resolver"}' 'dns_ok' \
-    && printf '%s' "$(query 'dns_ok{target="resolver"}')" | grep -q '"1"' \
-    && has_series 'http_status_code{target="web"}' 'http_status_code' \
-    && printf '%s' "$(query 'http_status_code{target="web"}')" | grep -q '"200"' \
+  if want_value 'http_ok{target="web"}' 'http_ok' '"1"' \
+    && want_value 'dns_ok{target="resolver"}' 'dns_ok' '"1"' \
+    && want_value 'http_status_code{target="web"}' 'http_status_code' '"200"' \
     && has_series 'http_total_ms{target="web"}' 'http_total_ms' \
     && has_series 'http_dns_ms{target="web"}' 'http_dns_ms' \
     && has_series 'http_connect_ms{target="web"}' 'http_connect_ms' \
@@ -81,7 +83,18 @@ while [ "$i" -lt 90 ]; do
 done
 if [ "$found" != 1 ]; then
   echo "service checks did not record" >&2
-  printf '%s\n' "$cert" >&2
+  for q in \
+    'http_ok{target="web"}' \
+    'dns_ok{target="resolver"}' \
+    'http_status_code{target="web"}' \
+    'http_cert_days{target="web"}' \
+    'host_cpu_percent{target="host"}' \
+    'host_mem_total_bytes{target="host"}' \
+    'host_disk_total_bytes{target="host"}'
+  do
+    echo "---- $q" >&2
+    query "$q" >&2 || true
+  done
   exit 1
 fi
 
