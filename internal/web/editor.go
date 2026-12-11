@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/seanmcadam/barnacle/internal/config"
@@ -34,6 +35,22 @@ type configView struct {
 	History  []config.Revision
 	Named    []string
 	Keys     []string
+	Form     targetForm
+}
+
+// targetForm is the add-or-replace target form. Uplink follows
+// config.UplinkMin, UplinkAvg, UplinkMax, and UplinkLoss.
+type targetForm struct {
+	Name            string
+	Address         string
+	Display         string
+	DownAfter       string
+	UpAfter         string
+	LatencyWarn     string
+	LatencyCritical string
+	LossWarn        string
+	LossCritical    string
+	Uplink          []boxView
 }
 
 type saveBody struct {
@@ -77,7 +94,49 @@ func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText stri
 	for _, key := range cfg.KeyStore.Keys {
 		view.Keys = append(view.Keys, key.ID)
 	}
+	view.Form = targetFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("edit")))
 	return view
+}
+
+func targetFormFrom(cfg config.Config, name string) targetForm {
+	form := targetForm{Uplink: uplinkBoxes(nil)}
+	if name == "" {
+		return form
+	}
+	for _, target := range cfg.Targets {
+		if target.Name != name {
+			continue
+		}
+		form.Name = target.Name
+		form.Address = target.Address
+		form.Display = target.Display
+		form.DownAfter = strconv.Itoa(target.DownAfter)
+		form.UpAfter = strconv.Itoa(target.UpAfter)
+		form.LatencyWarn, form.LatencyCritical = formatThreshold(target.Latency)
+		form.LossWarn, form.LossCritical = formatThreshold(target.Loss)
+		form.Uplink = uplinkBoxes(target.UplinkMetrics)
+		return form
+	}
+	return form
+}
+
+func uplinkBoxes(selected []string) []boxView {
+	on := map[string]bool{}
+	for _, metric := range selected {
+		on[metric] = true
+	}
+	boxes := make([]boxView, 0, len(uplinkOrder))
+	for _, metric := range uplinkOrder {
+		boxes = append(boxes, boxView{Value: metric, Label: metric, On: on[metric]})
+	}
+	return boxes
+}
+
+func formatThreshold(th *config.Threshold) (string, string) {
+	if th == nil {
+		return "", ""
+	}
+	return strconv.FormatFloat(th.Warn, 'f', -1, 64), strconv.FormatFloat(th.Critical, 'f', -1, 64)
 }
 
 func (s *Server) configGeneral(w http.ResponseWriter, r *http.Request) {

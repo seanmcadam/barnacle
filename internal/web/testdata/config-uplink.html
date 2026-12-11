@@ -1,0 +1,90 @@
+<h2>Targets</h2>
+
+<form method="post" action="/config/target/delete">
+<input type="hidden" name="csrf" value="csrf">
+<input type="hidden" name="name" value="gw">
+<p>gw 192.0.2.1 graph avg, loss <a href="/config?edit=gw">Edit</a> <button type="submit">Delete</button></p>
+</form>
+
+<form method="post" action="/config/target/delete">
+<input type="hidden" name="csrf" value="csrf">
+<input type="hidden" name="name" value="dish">
+<p>dish 192.168.100.1 status min, max <a href="/config?edit=dish">Edit</a> <button type="submit">Delete</button></p>
+</form>
+
+<h3>Add or replace a target</h3>
+<p>Replacing gw.</p>
+<form method="post" action="/config/target">
+<input type="hidden" name="csrf" value="csrf">
+<label>Name <input name="name" value="gw" required></label>
+<label>Address <input name="address" value="192.0.2.1" required></label>
+<label>Display
+<select name="display">
+<option value="status">status</option>
+<option value="graph" selected>graph</option>
+</select>
+</label>
+<fieldset>
+<legend>Uplink graph</legend>
+<p>Stored metrics are kept when Display is status. They are drawn on the uplink graph only when Display is graph. If Display is graph and none are checked, avg and loss are saved.</p>
+
+<label><input type="checkbox" name="uplink" value="min"> min</label>
+
+<label><input type="checkbox" name="uplink" value="avg" checked> avg</label>
+
+<label><input type="checkbox" name="uplink" value="max"> max</label>
+
+<label><input type="checkbox" name="uplink" value="loss" checked> loss</label>
+
+</fieldset>
+<label>Down after <input name="downAfter" value="3" inputmode="numeric"></label>
+<label>Up after <input name="upAfter" value="2" inputmode="numeric"></label>
+<label>Latency warn <input name="latencyWarn" value="50"></label>
+<label>Latency critical <input name="latencyCritical" value="200"></label>
+<label>Loss warn <input name="lossWarn" value=""></label>
+<label>Loss critical <input name="lossCritical" value=""></label>
+<fieldset>
+<legend>SNMP</legend>
+<label><input type="checkbox" name="snmp" value="1"> Enable</label>
+<label>Version
+<select name="snmpVersion"><option value=""></option><option value="2c">2c</option><option value="3">3</option></select>
+</label>
+<label>Community <input name="community"></label>
+<label>Port <input name="snmpPort" inputmode="numeric"></label>
+<label>User <input name="snmpUser"></label>
+<label>Auth protocol <input name="authProtocol"></label>
+<label>Auth password <input name="authPass" type="password"></label>
+<label>Priv protocol <input name="privProtocol"></label>
+<label>Priv password <input name="privPass" type="password"></label>
+<label>Interface <input name="iface" value="eth0"></label>
+<label><input type="checkbox" name="ifaceMetric" value="in"> in</label>
+<label><input type="checkbox" name="ifaceMetric" value="out"> out</label>
+</fieldset>
+<fieldset>
+<legend>SSH</legend>
+<p><a href="/preflight">Run preflight</a> before saving a new SSH monitor. A fail is not saved. <a href="/preflight">Install key</a> uses a one-time password and then runs preflight again.</p>
+<label><input type="checkbox" name="ssh" value="1"> Enable</label>
+<label>User <input name="sshUser"></label>
+<label>Port <input name="sshPort" inputmode="numeric"></label>
+<label>Key
+<select name="keyId">
+<option value=""></option>
+
+</select>
+</label>
+<label>Profile
+<select name="profile">
+<option value="linux">linux</option>
+<option value="macos">macos</option>
+<option value="windows">windows</option>
+</select>
+</label>
+<label>Host key pin <input name="hostKey"></label>
+<label>From <input name="from"></label>
+<label><input type="checkbox" name="warnAck" value="1"> Acknowledge warnings</label>
+<label><input type="checkbox" name="smart" value="1"> SMART</label>
+<label>SMART interval <input name="smartInterval" placeholder="1h"></label>
+</fieldset>
+<button type="submit">Save target</button>
+</form>
+</section>

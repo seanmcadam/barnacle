@@ -203,6 +203,8 @@ func applyTarget(cfg *config.Config, v url.Values) error {
 	if err != nil {
 		return err
 	}
+	target.UplinkMetrics = finishUplink(cfg, target)
+	keepMonitorSections(&target, cfg, v)
 	return upsertTarget(cfg, target)
 }
 
@@ -240,17 +242,15 @@ func targetFromForm(v url.Values) (config.Target, error) {
 	if err != nil {
 		return config.Target{}, err
 	}
-	if len(v["uplink"]) > 0 {
-		target.UplinkMetrics = append([]string(nil), v["uplink"]...)
-	}
-	if flagOn(v.Get("snmp")) || strings.TrimSpace(v.Get("snmpVersion")) != "" {
+	target.UplinkMetrics = pickedUplink(v)
+	if formSNMP(v) {
 		snmp, err := snmpFromForm(v)
 		if err != nil {
 			return config.Target{}, err
 		}
 		target.SNMP = snmp
 	}
-	if flagOn(v.Get("ssh")) || strings.TrimSpace(v.Get("sshUser")) != "" {
+	if formSSH(v) {
 		sshCfg := &config.SSH{
 			User:    strings.TrimSpace(v.Get("sshUser")),
 			KeyID:   strings.TrimSpace(v.Get("keyId")),
@@ -336,6 +336,87 @@ func snmpFromForm(v url.Values) (*config.SNMP, error) {
 		snmp.Interfaces = append(snmp.Interfaces, iface)
 	}
 	return snmp, nil
+}
+
+// uplinkOrder is the editor checkbox order. Values are the config constants.
+var uplinkOrder = []string{config.UplinkMin, config.UplinkAvg, config.UplinkMax, config.UplinkLoss}
+
+// pickedUplink keeps the known metrics in uplinkOrder. Anything else is dropped.
+func pickedUplink(v url.Values) []string {
+	on := make(map[string]struct{}, len(v["uplink"]))
+	for _, metric := range v["uplink"] {
+		on[strings.TrimSpace(metric)] = struct{}{}
+	}
+	out := make([]string, 0, len(uplinkOrder))
+	for _, metric := range uplinkOrder {
+		if _, ok := on[metric]; ok {
+			out = append(out, metric)
+		}
+	}
+	return out
+}
+
+// finishUplink applies the form choice.
+// Graph with nothing checked saves avg and loss. Status keeps metrics
+// already stored for that target when nothing is checked. They are drawn
+// on the uplink graph only when Display is graph.
+func finishUplink(cfg *config.Config, target config.Target) []string {
+	if target.Display == config.DisplayGraph {
+		if len(target.UplinkMetrics) == 0 {
+			return []string{config.UplinkAvg, config.UplinkLoss}
+		}
+		return target.UplinkMetrics
+	}
+	if len(target.UplinkMetrics) > 0 {
+		return target.UplinkMetrics
+	}
+	if prev := findTarget(cfg, target.Name); prev != nil {
+		return copyUplink(prev.UplinkMetrics)
+	}
+	return []string{}
+}
+
+func copyUplink(metrics []string) []string {
+	if len(metrics) == 0 {
+		return []string{}
+	}
+	return append([]string(nil), metrics...)
+}
+
+func findTarget(cfg *config.Config, name string) *config.Target {
+	for i := range cfg.Targets {
+		if cfg.Targets[i].Name == name {
+			return &cfg.Targets[i]
+		}
+	}
+	return nil
+}
+
+// keepMonitorSections leaves sections the target form did not edit.
+// Unreachable has no fields. SNMP and SSH are replaced only when that
+// section is enabled, so editing uplink metrics does not drop them.
+func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
+	prev := findTarget(cfg, dst.Name)
+	if prev == nil {
+		return
+	}
+	if dst.Unreachable == nil {
+		dst.Unreachable = prev.Unreachable
+	}
+	if !formSNMP(v) {
+		dst.SNMP = prev.SNMP
+	}
+	if !formSSH(v) {
+		dst.SSH = prev.SSH
+	}
+}
+
+func formSNMP(v url.Values) bool {
+	return flagOn(v.Get("snmp")) || strings.TrimSpace(v.Get("snmpVersion")) != ""
+}
+
+func formSSH(v url.Values) bool {
+	return flagOn(v.Get("ssh")) || strings.TrimSpace(v.Get("sshUser")) != ""
 }
 
 func upsertTarget(cfg *config.Config, target config.Target) error {

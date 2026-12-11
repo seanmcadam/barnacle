@@ -30,6 +30,14 @@
 <p>{{.Detail}}</p>
 {{if .Blocked}}<p class="error">{{.Blocked}}</p>{{end}}
 <label><input type="checkbox" name="suggestion" value="{{.ID}}" {{if .Blocked}}disabled{{end}}> Add</label>
+{{if not .Check}}
+<label>Display
+<select name="display.{{.ID}}">
+<option value="status">status</option>
+<option value="graph">graph</option>
+</select>
+</label>
+{{end}}
 {{if .Threshold}}<label><input type="checkbox" name="threshold" value="{{.Threshold.ID}}"> {{.Threshold.Label}}</label>{{end}}
 {{if .Preflight}}
 <table class="checks">

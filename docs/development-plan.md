@@ -418,6 +418,11 @@ download/upload. Preflight from M7 is called, not rewritten.
 - `editor: upload of that download round-trips`
 - `editor: a normal download contains no private key; an inline-key download sets the warning`
 - `editor: include-keys asks for a passphrase and the restore path prompts`
+- `editor: a graph target round-trips chosen uplink metrics and uplinkSeries yields them`
+- `editor: a graph target with no metrics saves avg and loss`
+- `editor: status keeps stored uplink metrics and uplinkSeries yields nothing`
+- `editor: the targets list shows display and metrics, and edit pre-checks them`
+- `editor: choosing graph on a probe suggestion saves avg and loss`
 - `probe: closed ports do not suggest SSH or SNMP`
 - `probe: an open 161 suggests SNMP and a starting threshold checkbox`
 - `probe: checked suggestions merge into config`
@@ -425,6 +430,7 @@ download/upload. Preflight from M7 is called, not rewritten.
 - `probe: a second probe inside the rate-limit window is refused`
 - `probe: the Starlink step against a stub gRPC server finishes and records that a dish answered`
 - `probe: the Starlink step times out cleanly when nothing listens`
+- `probe: graph on a ping or starlink suggestion saves avg and loss`
 
 Which Starlink series to store is still an open decision. The probe
 step runs either way. The suggestion is "Starlink device present" until

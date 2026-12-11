@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +25,10 @@ import (
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
 	"github.com/seanmcadam/barnacle/internal/keystore/mem"
+	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/probe"
 	"github.com/seanmcadam/barnacle/internal/probe/fake"
+	"github.com/seanmcadam/barnacle/internal/testutil"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
 
@@ -294,12 +297,192 @@ func TestEditorHTTP(t *testing.T) {
 	})
 }
 
+func TestEditorUplink(t *testing.T) {
+	t.Run("editor: a graph target round-trips chosen uplink metrics and uplinkSeries yields them", func(t *testing.T) {
+		h, path := editorHandler(t, config.Default())
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		saveTarget(t, h, token, url.Values{
+			"name": {"gw"}, "address": {"192.0.2.1"}, "display": {config.DisplayGraph},
+			"uplink": {config.UplinkMax, config.UplinkMin},
+		})
+		got := mustConfig(t, readFile(t, path))
+		if len(got.Targets) != 1 || got.Targets[0].Display != config.DisplayGraph {
+			t.Fatalf("%+v", got.Targets)
+		}
+		if strings.Join(got.Targets[0].UplinkMetrics, ",") != "min,max" {
+			t.Fatalf("uplink %v", got.Targets[0].UplinkMetrics)
+		}
+		assertUplink(t, got, "gw min", "gw max")
+	})
+
+	t.Run("editor: a graph target with no metrics saves avg and loss", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Targets = []config.Target{{
+			Name: "gw", Address: "192.0.2.1", Display: config.DisplayGraph,
+			UplinkMetrics: []string{config.UplinkMin},
+		}}
+		h, path := editorHandler(t, cfg)
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		saveTarget(t, h, token, url.Values{
+			"name": {"gw"}, "address": {"8.8.8.8"}, "display": {config.DisplayGraph},
+			"snmpVersion": {""}, "iface": {"eth0"}, "profile": {config.ProfileLinux},
+		})
+		got := mustConfig(t, readFile(t, path))
+		target := got.Targets[0]
+		if target.Address != "8.8.8.8" || target.SNMP != nil {
+			t.Fatalf("%+v", target)
+		}
+		if strings.Join(target.UplinkMetrics, ",") != "avg,loss" {
+			t.Fatalf("uplink %v", target.UplinkMetrics)
+		}
+		assertUplink(t, got, "gw avg", "gw loss")
+	})
+
+	t.Run("editor: status keeps stored uplink metrics and uplinkSeries yields nothing", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Targets = []config.Target{{
+			Name: "gw", Address: "192.0.2.1", Display: config.DisplayStatus,
+			UplinkMetrics: []string{config.UplinkMin, config.UplinkMax},
+			Unreachable:   &config.Threshold{Warn: 1, Critical: 2},
+			SNMP: &config.SNMP{
+				Version: config.SNMPV2c, Community: "public",
+				Interfaces: []config.Interface{{Name: "eth0"}},
+			},
+		}}
+		h, path := editorHandler(t, cfg)
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		saveTarget(t, h, token, url.Values{
+			"name": {"gw"}, "address": {"192.0.2.1"}, "display": {config.DisplayStatus},
+		})
+		got := mustConfig(t, readFile(t, path))
+		target := got.Targets[0]
+		if target.Display != config.DisplayStatus || strings.Join(target.UplinkMetrics, ",") != "min,max" {
+			t.Fatalf("kept %+v", target.UplinkMetrics)
+		}
+		if target.SNMP == nil || target.SNMP.Community != "public" || target.Unreachable == nil || target.Unreachable.Critical != 2 {
+			t.Fatalf("sections dropped %+v", target)
+		}
+		assertUplink(t, got)
+		saveTarget(t, h, token, url.Values{
+			"name": {"gw"}, "address": {"192.0.2.1"}, "display": {config.DisplayStatus},
+			"uplink": {config.UplinkAvg},
+		})
+		got = mustConfig(t, readFile(t, path))
+		if got.Targets[0].Display != config.DisplayStatus || strings.Join(got.Targets[0].UplinkMetrics, ",") != "avg" {
+			t.Fatalf("stored %v", got.Targets[0].UplinkMetrics)
+		}
+		assertUplink(t, got)
+	})
+
+	t.Run("editor: the targets list shows display and metrics, and edit pre-checks them", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Targets = []config.Target{
+			{
+				Name: "gw", Address: "192.0.2.1", Display: config.DisplayGraph,
+				UplinkMetrics: []string{config.UplinkAvg, config.UplinkLoss},
+				Latency:       &config.Threshold{Warn: 50, Critical: 200},
+			},
+			{
+				Name: "dish", Address: "192.168.100.1", Display: config.DisplayStatus,
+				UplinkMetrics: []string{config.UplinkMin, config.UplinkMax},
+			},
+		}
+		h, _ := editorHandler(t, cfg)
+		plain := string(readBody(t, editorGet(t, h, "/config")))
+		blank := between(plain, "<h2>Targets</h2>", "</section>")
+		if !strings.Contains(blank, "gw 192.0.2.1 graph avg, loss") || !strings.Contains(blank, "dish 192.168.100.1 status min, max") {
+			t.Fatalf("list\n%s", blank)
+		}
+		if strings.Count(blank, `name="uplink"`) != 4 || strings.Contains(blank, "checked>") {
+			t.Fatalf("blank form\n%s", blank)
+		}
+		page := string(readBody(t, editorGet(t, h, "/config?edit=gw")))
+		section := between(page, "<h2>Targets</h2>", "</section>")
+		if !strings.Contains(section, "Replacing gw.") || !strings.Contains(section, `value="graph" selected`) {
+			t.Fatalf("edit\n%s", section)
+		}
+		if !strings.Contains(section, `value="avg" checked`) || !strings.Contains(section, `value="loss" checked`) {
+			t.Fatalf("pre-check\n%s", section)
+		}
+		if strings.Contains(section, `value="min" checked`) || strings.Contains(section, `value="max" checked`) {
+			t.Fatalf("extra check\n%s", section)
+		}
+		if !strings.Contains(section, "only when Display is graph") || !strings.Contains(section, `value="50"`) {
+			t.Fatalf("note or latency\n%s", section)
+		}
+		testutil.Golden(t, filepath.Join("testdata", "config-uplink.html"), []byte(stableCSRF(section)))
+	})
+
+	t.Run("editor: choosing graph on a probe suggestion saves avg and loss", func(t *testing.T) {
+		h, path := editorHandlerOpt(t, config.Default(), nil, &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 12},
+			Dish:  true,
+		})
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		probed := postFormCookie(t, h, "/probe", token, url.Values{"csrf": {token}, "host": {"192.0.2.10"}})
+		body := string(readBody(t, probed))
+		if probed.StatusCode != http.StatusOK || !strings.Contains(body, `name="display.ping"`) || !strings.Contains(body, `name="display.starlink"`) {
+			t.Fatalf("probe %d %s", probed.StatusCode, body)
+		}
+		saved := postFormCookie(t, h, "/probe/apply", token, url.Values{
+			"csrf": {token}, "suggestion": {"ping", "starlink"},
+			"display.ping": {config.DisplayGraph}, "display.starlink": {config.DisplayGraph},
+		})
+		if saved.StatusCode != http.StatusOK {
+			t.Fatalf("apply %d %s", saved.StatusCode, readBody(t, saved))
+		}
+		got := mustConfig(t, readFile(t, path))
+		if len(got.Targets) != 2 {
+			t.Fatalf("%+v", got.Targets)
+		}
+		for _, target := range got.Targets {
+			if target.Display != config.DisplayGraph || strings.Join(target.UplinkMetrics, ",") != "avg,loss" {
+				t.Fatalf("%+v", target)
+			}
+		}
+		assertUplink(t, got, "192.0.2.10 avg", "192.0.2.10 loss", "starlink avg", "starlink loss")
+	})
+}
+
+func saveTarget(t *testing.T, h http.Handler, token string, form url.Values) {
+	t.Helper()
+	form.Set("csrf", token)
+	res := postFormCookie(t, h, "/config/target", token, form)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("save %d %s", res.StatusCode, readBody(t, res))
+	}
+}
+
+func assertUplink(t *testing.T, cfg config.Config, legends ...string) {
+	t.Helper()
+	series := uplinkSeries(cfg)
+	if len(series) != len(legends) {
+		t.Fatalf("series %+v", series)
+	}
+	for i, legend := range legends {
+		if series[i].Legend != legend || !strings.Contains(series[i].Query, "target=") {
+			t.Fatalf("series[%d] %+v", i, series[i])
+		}
+	}
+}
+
+var csrfValue = regexp.MustCompile(`value="[0-9a-f]{32}"`)
+
+func stableCSRF(section string) string {
+	return csrfValue.ReplaceAllString(section, `value="csrf"`)
+}
+
 func editorHandler(t *testing.T, cfg config.Config) (http.Handler, string) {
 	t.Helper()
 	return editorHandlerKeys(t, cfg, nil)
 }
 
 func editorHandlerKeys(t *testing.T, cfg config.Config, keys keystore.KeyStore) (http.Handler, string) {
+	t.Helper()
+	return editorHandlerOpt(t, cfg, keys, &fake.Transport{})
+}
+
+func editorHandlerOpt(t *testing.T, cfg config.Config, keys keystore.KeyStore, tr probe.Transport) (http.Handler, string) {
 	t.Helper()
 	if cfg.Timezone == "" {
 		cfg.Timezone = "UTC"
@@ -321,7 +504,7 @@ func editorHandlerKeys(t *testing.T, cfg config.Config, keys keystore.KeyStore) 
 	srv, err := New(Options{
 		Store: f.store, Config: loaded, Clock: f.clk, Location: loc,
 		Auth: f.authn, ConfigPath: path, Configs: filepath.Join(dir, "configs"),
-		Keys: keys, Transport: &fake.Transport{},
+		Keys: keys, Transport: tr,
 	})
 	if err != nil {
 		t.Fatal(err)

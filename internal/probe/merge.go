@@ -107,9 +107,36 @@ func addCheck(cfg *config.Config, check config.Check) error {
 	return nil
 }
 
+// ApplyDisplay copies suggestions. An id mapped to graph sets that
+// target's display and, when it has no uplink metrics, avg and loss.
+// Status leaves the suggestion unchanged. Checks are skipped.
+func ApplyDisplay(suggestions []Suggestion, display map[string]string) []Suggestion {
+	out := make([]Suggestion, len(suggestions))
+	copy(out, suggestions)
+	if len(display) == 0 {
+		return out
+	}
+	for i := range out {
+		if out[i].Check != nil || display[out[i].ID] != config.DisplayGraph {
+			continue
+		}
+		out[i].Target.Display = config.DisplayGraph
+		if len(out[i].Target.UplinkMetrics) == 0 {
+			out[i].Target.UplinkMetrics = []string{config.UplinkAvg, config.UplinkLoss}
+		}
+	}
+	return out
+}
+
 func mergeTarget(dst *config.Target, src config.Target) {
 	if dst.Address == "" {
 		dst.Address = src.Address
+	}
+	if src.Display == config.DisplayGraph {
+		dst.Display = config.DisplayGraph
+	}
+	if len(dst.UplinkMetrics) == 0 && len(src.UplinkMetrics) > 0 {
+		dst.UplinkMetrics = append([]string(nil), src.UplinkMetrics...)
 	}
 	if src.Latency != nil {
 		dst.Latency = src.Latency
