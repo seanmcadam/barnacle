@@ -1,0 +1,66 @@
+# Local development stack. scripts/dev.sh is the entry point.
+# This is not the production deploy. Production stays compose.yaml.
+#
+# Barnacle uses the host network so fping, DNS, HTTP, and SNMP reach LAN
+# addresses from a Linux workstation. The UI listens on
+# BARNACLE_DEV_BIND:BARNACLE_DEV_PORT (default 127.0.0.1:8080). The
+# container runs as root so ICMP can use NET_RAW. Config, keys, and the
+# metric store are bind mounts from BARNACLE_DEV_DIR.
+#
+# The grafana profile is optional. Its datasource file is written by
+# scripts/dev.sh into the dev directory. Dashboards come from deploy/grafana.
+
+name: barnacle-dev
+
+services:
+  barnacle:
+    image: ${BARNACLE_DEV_IMAGE:-barnacle:dev}
+    build:
+      context: .
+      args:
+        VERSION: ${BARNACLE_DEV_VERSION:-dev}
+        COMMIT: ${BARNACLE_DEV_COMMIT:-none}
+        DATE: ${BARNACLE_DEV_DATE:-unknown}
+    pull_policy: never
+    network_mode: host
+    cap_add:
+      - NET_RAW
+    environment:
+      BARNACLE_CONFIG: /config/config.json
+      BARNACLE_LISTEN: ${BARNACLE_DEV_BIND:-127.0.0.1}:${BARNACLE_DEV_PORT:-8080}
+    volumes:
+      - ${BARNACLE_DEV_DIR}/config:/config
+      - ${BARNACLE_DEV_DIR}/data:/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+
+  grafana:
+    profiles: ["grafana"]
+    image: grafana/grafana:11.4.0
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: ${BARNACLE_DEV_GRAFANA_PORT:-3000}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_AUTH_BASIC_ENABLED: "true"
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ${BARNACLE_DEV_DIR}/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - barnacle
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
