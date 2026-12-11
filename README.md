@@ -156,11 +156,11 @@ docker build \
 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) builds
 `linux/amd64` and `linux/arm64` on pull requests (no push). On a push to
 `main` it pushes `:latest`. On a `v*` tag it pushes semver tags (`1.2.3`,
-`1.2`, and `1`). The amd64 image built in that workflow runs `barnacle version`
-and must exit 0 on SIGTERM.
+`1.2`, and `1`). `scripts/test.sh docker` loads the host-arch image, runs
+`barnacle version`, and checks that SIGTERM exits 0.
 
-Build the binary without Docker (defaults are `version=dev`, `commit=none`,
-`built=unknown`):
+Build the binary without Docker when the host Go matches the `go` line in
+`go.mod` (defaults are `version=dev`, `commit=none`, `built=unknown`):
 
 ```bash
 go build -o bin/barnacle ./cmd/barnacle
@@ -169,22 +169,52 @@ go build -o bin/barnacle ./cmd/barnacle
 
 ## Test
 
-CI runs `golangci-lint`, `go vet`, and `go test -race` on `ubuntu-24.04` and
-`ubuntu-24.04-arm`. The amd64 job uploads a coverage profile. There is no
-coverage percentage gate.
+A workstation needs Docker Engine, Compose v2, and buildx. It does not need
+a matching Go toolchain. [`scripts/test.sh`](scripts/test.sh) runs the CI
+checks in containers. The Go image is the `go` line in `go.mod`.
+`golangci-lint` is the release in [`scripts/tools.json`](scripts/tools.json),
+using [`.golangci.json`](.golangci.json). `make test` calls the same script.
 
 ```bash
-golangci-lint run
-go vet ./...
-go test -race -coverprofile=coverage.out ./...
+scripts/test.sh
+scripts/test.sh lint
+scripts/test.sh fmt vet unit
+scripts/test.sh docker
+scripts/test.sh integration
 ```
+
+`all` is the default: `lint`, `fmt`, `vet`, `unit`, `docker`, and
+`integration`. The run stops at the first failure and names that stage.
+`unit` is `CGO_ENABLED=1 go test -race -coverprofile=coverage.out ./...`.
+Go module and build caches are the Docker volumes `barnacle-go-mod` and
+`barnacle-go-build`. Containers that mount the tree run as your uid and gid.
+
+`docker` is a buildx build of the host architecture, loaded as
+`barnacle:ci`, then the version and SIGTERM checks. `integration` runs
+[`integration/ping.sh`](integration/ping.sh),
+[`integration/snmp.sh`](integration/snmp.sh), and
+[`integration/service.sh`](integration/service.sh) against that image.
+`--arch arm64` (or `amd64`) selects the image architecture when buildx and
+binfmt can run it. Unit tests stay on the host architecture because `-race`
+needs a native C toolchain.
+
+GitHub Actions on `ubuntu-24.04` runs `scripts/test.sh all`. The arm runner
+runs `scripts/test.sh lint fmt vet unit`. The amd64 job uploads
+`coverage.out`. There is no coverage percentage gate.
 
 Golden files live in `testdata/` next to the package. The first line of an
 input file is `# source: <where it came from>`. `-update` rewrites the
-expected file. CI does not pass it.
+expected file. CI does not pass it. The image tag below is the `go` line
+in `go.mod`.
 
 ```bash
-go test ./internal/testutil -update
+go_version=$(awk '/^go / { print $2; exit }' go.mod)
+docker run --rm -u "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e GOTOOLCHAIN=local \
+  -e GOPATH=/tmp/gopath -e GOCACHE=/tmp/go-build -e GOMODCACHE=/tmp/go-mod \
+  -v "$PWD":/src -w /src \
+  "golang:${go_version}" \
+  go test ./internal/testutil -update
 ```
 
 Fakes live in the package that owns the interface (`mem`, `recording`).
