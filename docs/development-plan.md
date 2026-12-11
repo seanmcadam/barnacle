@@ -5,8 +5,8 @@ Build order for the [requirements](requirements.md) and
 increment on the previous one. Milestone sizes are the package list,
 not a calendar.
 
-The suggested order is kept. Two placements are called out because they
-are easy to put in the wrong milestone:
+The suggested order is kept. Placements that are easy to put in the
+wrong milestone:
 
 - Host stats (5.1) land in M6, with the other non-ping collectors. M3
   stays a single collector, `fping`, so the first home page does not
@@ -14,8 +14,12 @@ are easy to put in the wrong milestone:
 - SNMP discards stay an [open decision](requirements.md#open-decisions).
   M5 still implements counter rates and wrap handling for the counters
   that are required (6.2, 6.3). The same function can take discard
-  counters once that decision is accepted. M5 does not enable them
-  before then.
+  counters once that decision is accepted. M5 leaves discards off
+  until then.
+- Home graph pixels wait on the renderer decision (8.10). M4 still
+  lays the two graph bands out under the status bar. M5 still ships
+  the Prometheus API and the Grafana dashboards. M3's alert function
+  returns warn and critical so M4 can color the bingo board.
 
 M9 stays late on purpose. M1 already loads and saves pretty JSON, so
 M3 and M4 run from a file the operator edits. Pulling a partial config
@@ -29,8 +33,8 @@ UI into M4 would be replaced by the editor in M9.
 | M1 | Model, clock, time, config, keystore | 1.5, 4.3–4.6, 5.5.3, 8.5 |
 | M2 | Store, Pebble, conformance | 3.1–3.5, 10.4 |
 | M3 | fping, up/down, alerts, null notifier | 2.2, 6.1, 7.2, 10, 11 |
-| M4 | Auth and the status home page | 2.5, 4.6, 8.1–8.3, 8.5, 8.8, 8.9, 10.3, 10.5 |
-| M5 | SNMP, Prometheus API, Grafana, graphs | 6.2, 6.3, 7.1, 8.4, 8.6, 8.7 |
+| M4 | Auth, status bar, bingo board | 2.5, 4.6, 8.1–8.3, 8.5, 8.8–8.11, 10.3, 10.5 |
+| M5 | SNMP, Prometheus API, Grafana, home graphs | 6.2, 6.3, 7.1, 8.4, 8.6, 8.7, 8.10 |
 | M6 | Host stats, DNS, HTTP/HTTPS | 5.1, 5.3, 6.4, 7.3, 7.5 |
 | M7 | SSH, preflight, keys UI, SMART | 5.5–5.5.3, 6.5, 7.4 |
 | M8 | Syslog and SNMP traps | 5.4, 12 |
@@ -167,9 +171,10 @@ are Go code in that same binary.
 - `updown: one success inside a failure streak resets the streak`
 - `updown: M successes after Down -> Up, with end time and duration`
 - `updown: timestamps come from the fake clock`
-- `alert: latency above the target threshold emits a firing Alert`
-- `alert: the next sample under the threshold emits a recovered Alert`
-- `alert: packet loss above the target threshold fires`
+- `alert: latency between warn and critical emits a warning Alert`
+- `alert: latency at or above critical emits a critical Alert`
+- `alert: the next sample inside the warn bound emits a recovered Alert`
+- `alert: packet loss above the critical level fires critical; between warn and critical fires warning`
 - `notify: null returns nil; recording keeps the Alert`
 - `scheduler: collector results are written to the store`
 - `scheduler: the alert is in the store when Notify returns an error`
@@ -188,12 +193,19 @@ target has an outage row. This job starts here and grows through M8.
 
 ## M4 Web MVP
 
-**Goal.** A browser shows status tiles, alerts, the clock, detail
-pages, and the downtime report. Auth is `none` or local users.
-Configuration is still the JSON file from M1.
+**Goal.** A browser shows the home page shape from 8.10: the one-line
+status bar and the device bingo board, plus detail pages and the
+downtime report. Auth is `none` or local users. Configuration is still
+the JSON file from M1. The two graph bands are on the page, in order,
+and link to detail pages. They do not draw series yet. Series rendering
+waits on M5 and on the open choice of iframe versus native charts.
+
+Warn and critical come from the M3 alert function (8.11). M4 maps
+those levels onto tile color and does not keep a second copy of the
+thresholds.
 
 **Packages.** `internal/auth/none`, `internal/auth/local`,
-`internal/web` (home, detail, report, login). Graph mode waits for M5.
+`internal/web` (home, detail, report, login).
 
 **Unit tests.** `httptest` throughout.
 
@@ -201,10 +213,14 @@ Configuration is still the JSON file from M1.
 - `auth local: GET / with no session redirects to login`
 - `auth local: a bcrypt password sets a session cookie and then / returns 200`
 - `auth local: a wrong password stays on the login form`
-- `home: a Down device is listed as an alert while its display mode is Status`
-- `home: the date line is the timefmt string for the configured zone`
-- `home: a non-persistent /config shows the warning`
-- `home: a device with no display mode renders as Status`
+- `home: the first region is one status line with the 8.5 clock, alert count, storage mode, and collector health`
+- `home: the status line is a list, and an extra item stays on that line`
+- `home: regions follow status bar, uplink graph, bandwidth graph, bingo board`
+- `home: an up device inside both thresholds is a green tile with name and time in state`
+- `home: warn, degraded, or flapping is a yellow tile; down or critical is a red tile`
+- `home: the status bar, each graph region, and each tile link to a detail URL`
+- `home: a non-persistent /config shows on the status line`
+- `home: a device with no display mode is a tile only (Status)`
 - `detail: the outage list shows start, end, and duration`
 - `report: a day with a one-hour outage reports 23/24 uptime`
 
@@ -213,16 +229,22 @@ Configuration is still the JSON file from M1.
 
 **Exit.**
 
-- [ ] The ping slice from M3 is visible on the home page and the detail
-      page
+- [ ] The ping slice from M3 is a bingo-board tile and a detail page
+- [ ] A down device is a red tile and counts on the status line
 - [ ] Alerts render with the null notifier configured
 - [ ] Local auth rejects a missing session
 - [ ] Targets in the demo come from the M1 JSON file
+- [ ] Graph bands are present and empty of series
 
 ## M5 SNMP, Prometheus, Grafana
 
-**Goal.** Interface bandwidth and errors, queryable by Grafana, and
-optional graph tiles on the home page.
+**Goal.** Interface bandwidth and errors, queryable by Grafana, and the
+two home graphs filled with the series chosen in config (8.6, 8.7,
+8.10). The uplink graph can use the M3 fping samples. The bandwidth
+graph uses the new SNMP rates. Drawing those graphs waits if the
+renderer is still open: Grafana `d-solo` iframes, or native charts
+against the Prometheus subset. Dashboard JSON for deep-dive Grafana
+(8.4) is in this milestone either way.
 
 **Packages.** `internal/collect/snmp`, `internal/parse` for SNMP
 values if any text needs it, Prometheus handlers in `internal/web`,
@@ -237,7 +259,9 @@ Grafana is not added to the Barnacle image.
 - `snmp: bandwidth uses ifHCInOctets and ifHCOutOctets`
 - `prom: query_range over a day returns the rollup points`
 - `prom: labels returns the label names for a series`
-- `home: Graph mode draws the metrics named in config`
+- `home: the uplink graph lists the uplinks selected in config`
+- `home: the bandwidth graph lists the selected interfaces, in and out`
+- `home: each graph's time range is the range the page was given`
 - `home: a graph selection survives a pretty-JSON round trip`
 - `grafana file: ranges are 1d, 7d, 30d, and 1y; inbound is an area; outbound is a line; legend has max, avg, and current`
 
@@ -256,8 +280,10 @@ run on every PR.
 - [ ] Grafana's Prometheus data source can issue `query_range` and
       `labels` against Barnacle
 - [ ] The dashboard JSON matches 8.4
-- [ ] A target set to Graph on the home page uses the metrics saved in
-      config, and a new target is still Status
+- [ ] A target set to Graph contributes the metrics saved in config to
+      the matching home graph, and a new target is still a Status tile
+- [ ] If the renderer decision is still open, the home graph bands stay
+      as in M4 and this exit item stays open with them
 
 ## M6 DNS, HTTP, host stats
 
@@ -520,6 +546,7 @@ Nothing in this table is scheduled as its own milestone.
 | NTP offset | Not scheduled. It is not accepted. |
 | `smartctl` on the Pi's own disks | Not scheduled. M7 is SSH SMART for other PCs. |
 | `/config` path | M1 uses `/config`. Key files are `<config>/keys`. Moving the root is one config constant plus the mount check. |
+| Home graph renderer (8.10) | M4 builds the page order, the status bar, and the bingo board. M5 builds the Prometheus subset and the Grafana dashboards either way. The pixels inside the two home graphs wait on iframe versus native charts. |
 | Full MIB loading | M8 stores numeric OIDs and the five standard names (12.2). MIB files are a later option with no milestone. |
 | OIDC / LDAP | Allowed by 2.5. `none` and `local` are the v0.1.0 auth. A later backend is another `internal/auth` package. |
 

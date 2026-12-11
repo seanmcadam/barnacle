@@ -97,7 +97,7 @@ internal/collect/trap/
 internal/collect/logs/        later local journald or file reader;
                               not in the first milestones
 internal/parse/               pure parsers and golden files
-internal/alert/               pure threshold and rule evaluation
+internal/alert/               pure warn/critical and rule evaluation
 internal/updown/              pure state machine
 internal/probe/               probe steps and pure suggestion engine
 internal/preflight/           SSH check steps
@@ -107,7 +107,7 @@ internal/notify/recording/    test fake that retains alerts
 internal/auth/                Authenticator interface
 internal/auth/none/
 internal/auth/local/
-internal/web/                 handlers, templates, config editor
+internal/web/                 handlers, templates, home page, config editor
 ```
 
 `internal/collect/logs/` is reserved for a later reader of local
@@ -155,6 +155,25 @@ Barnacle image. Dashboard JSON is provisioned beside it (requirement
 
 Long-range min and max are the rollup min and max: the min and max of
 the samples that fell in the bucket (6.1).
+
+### Web
+
+`internal/web` reads `Store` and renders one home page (8.10). Top to
+bottom: a one-line status bar (clock from `internal/timefmt`, alert
+count, ephemeral or persistent storage, collector health, and spare
+room on that line), the uplink latency graph, the interface bandwidth
+graph, and the device bingo board. Green, yellow, and red come from
+up/down state plus the warn and critical levels `internal/alert`
+returns (8.11). The status bar, each graph, and each tile link to a
+detail page.
+
+Which series the two graphs show is config written by the same handlers
+(8.6, 8.7). The drawing method is an open decision: Grafana `d-solo`
+iframes, or native charts (for example uPlot) against the Prometheus
+subset above. Both leave collectors writing only to `Store`. The iframe
+option sends the browser to Grafana. The native option reads the
+Prometheus handler, which reads `Store`. Grafana's own dashboards
+(8.4) stay either way. The page order does not wait on that choice.
 
 ### Secrets
 

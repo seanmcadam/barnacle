@@ -261,13 +261,13 @@ unit tests use a fake transport.
 
 **8.1** The display is a web interface.
 
-**8.2** A top-level home page summarizes every monitored item. Each item
-links to its detail page.
+**8.2** A top-level home page summarizes every monitored item. The
+sections and their order are 8.10. Each item links to its detail page.
 
 **8.3** The home page alerts when any metric is out of bounds: packet
 loss, high latency, high bandwidth, unreachable links, and the other
 alert conditions in these requirements. Thresholds are per target, in
-the config.
+the config. Each metric has a warn level and a critical level (8.11).
 
 **8.4** Grafana dashboards, including MRTG-style traffic graphs for 1 day,
 7 days, 30 days, and 1 year. Inbound traffic is a filled area, outbound
@@ -279,21 +279,83 @@ drawn in Grafana. MRTG is dropped.
 a three-letter English abbreviation, and the fields are separated by
 spaces. A 24-hour clock is optional; with it off, the time is 12-hour
 with an AM/PM marker (`2026 12 10 (Thu) 5:16:05 PM`). The timezone comes
-from config and defaults to the host timezone. Remaining date-format
-details are an open decision; this shape is the working assumption.
+from config and defaults to the host timezone. The same clock is the
+first item on the home status bar (8.10). Remaining date-format details
+are an open decision; this shape is the working assumption.
 
-**8.6** Each home page item has a display mode. Graph shows chosen
-metrics on the home page. Status is an up/down tile with how long the
-item has been in that state.
+**8.6** Every device has a tile on the bingo board (8.10). Separately,
+an item can feed the home graphs. Graph means that item's chosen
+metrics are drawn on the uplink graph or the interface graph. Status
+means the item is a tile only. New devices default to Status (8.9).
 
-**8.7** The operator chooses home-graph metrics in the web UI. The choice
-is stored in the JSON config.
+**8.7** The operator chooses which items and metrics feed the home
+graphs in the web UI. The choice is stored in the JSON config.
 
 **8.8** Every home item links to a detail page with all metrics, history,
-outages, and alerts.
+outages, and alerts. The status bar and each home graph are links too
+(8.10).
 
-**8.9** Alerts show on the home page in either display mode. A new device
+**8.9** Alerts show on the home page in either display mode, including
+the status-bar count and the tile color (8.10, 8.11). A new device
 defaults to Status.
+
+### Home page layout
+
+**8.10** The home page is one page, top to bottom:
+
+1. System status bar. One line across the top. It shows the date and
+   time (8.5, 12-hour or 24-hour) and the overall Barnacle status:
+   alert count, storage mode (ephemeral or persistent), and collector
+   health. The line is an ordered list of status items, and it keeps
+   room for later items on that same line.
+2. Uplink latency graph. A time-series of latency for the uplinks, with
+   a configurable time range. A min/avg/max band and a loss overlay fit
+   this graph. Which uplinks appear is 8.6 and 8.7.
+3. Interface bandwidth graph. A time-series of bandwidth for the
+   selected interfaces, in and out, with a configurable time range.
+   Which interfaces appear is 8.6 and 8.7.
+4. Device bingo board. A grid of tiles, one per device or target. The
+   tile shows the name and how long it has been in the current color.
+   Green means up and inside both thresholds. Yellow means the warn
+   threshold is crossed, the reading is degraded, or the target is
+   flapping (10.2). Red means down or the critical threshold is
+   crossed (8.11).
+
+How the two graphs are drawn is an open decision (see
+[Open decisions](#open-decisions)). The page order does not depend on
+that choice.
+
+```text
++--------------------------------------------------------------------------------+
+| 2026 12 10 (Thu) 17:16:05 | alerts 2 | storage persistent | collectors ok | .. |
++--------------------------------------------------------------------------------+
+| Uplink latency                                                          [1d v] |
+| min/avg/max band, loss overlay                                                 |
+| ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                         |
++--------------------------------------------------------------------------------+
+| Interface bandwidth                                                     [1d v] |
+| in / out                                                                       |
+| ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                         |
++--------------------------------------------------------------------------------+
+| Devices                                                                        |
+| +------------------+  +------------------+  +------------------+               |
+| | router           |  | pi               |  | nas              |               |
+| | GREEN            |  | YELLOW           |  | RED              |               |
+| | up for 2h        |  | warn for 14m     |  | down for 3m      |               |
+| +------------------+  +------------------+  +------------------+               |
++--------------------------------------------------------------------------------+
+```
+
+The `..` on the status bar is reserved space for a later status item.
+Each band (the status bar, each graph, each tile) is a link to a
+detail page.
+
+**8.11** Every metric threshold is two levels, warn and critical, set
+per target in the config. Evaluation is a pure function of the sample
+and those two levels: inside both bounds, warn crossed, or critical
+crossed. Warn is yellow on the bingo board. Critical is red. A down
+target is red even when no metric sample is critical. Recovery clears
+the level when the sample is back inside the warn bound.
 
 ## 9. Probe tool
 
@@ -419,3 +481,10 @@ they affect.
   (5.5.1).
 - The config directory path. 4.4 assumes `/config`, separate from metric
   storage. Key files are under that directory (5.5.3).
+- How the home graphs are drawn (8.10). Two options, and neither is
+  chosen yet:
+  - Embed Grafana panels with `d-solo` iframes. Grafana needs
+    `allow_embedding`, and auth is anonymous or proxied.
+  - Native charts in the Barnacle UI (for example uPlot) reading
+    Barnacle's Prometheus API subset (3.5). Grafana stays for the
+    deep-dive dashboards (8.4).
