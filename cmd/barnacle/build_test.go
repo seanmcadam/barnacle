@@ -42,6 +42,7 @@ func TestLdflagsAndSIGTERM(t *testing.T) {
 		" -X github.com/seanmcadam/barnacle/internal/version.Commit=" + commit +
 		" -X github.com/seanmcadam/barnacle/internal/version.Date=" + date
 	bin := build(t, runtime.GOARCH, ldflags)
+	t.Setenv("BARNACLE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 
 	out, err := exec.Command(bin, "version").CombinedOutput()
 	if err != nil {

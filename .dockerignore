@@ -1,4 +1,4 @@
-# The image build copies go.mod, cmd, internal, and LICENSE.
+# The image build copies go.mod, go.sum, cmd, internal, and LICENSE.
 # Tests, docs, and git metadata stay out of the context.
 
 .git
