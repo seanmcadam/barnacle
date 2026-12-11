@@ -408,7 +408,11 @@ func (s *safeBuf) String() string {
 func TestServeListensAndStops(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	if err := config.Save(path, config.Default()); err != nil {
+	cfg := config.Default()
+	off := false
+	cfg.Syslog.Enabled = &off
+	cfg.Traps.Enabled = &off
+	if err := config.Save(path, cfg); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

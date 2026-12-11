@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/seanmcadam/barnacle/internal/config"
 )
 
 func TestStaticBuild(t *testing.T) {
@@ -42,7 +44,17 @@ func TestLdflagsAndSIGTERM(t *testing.T) {
 		" -X github.com/seanmcadam/barnacle/internal/version.Commit=" + commit +
 		" -X github.com/seanmcadam/barnacle/internal/version.Date=" + date
 	bin := build(t, runtime.GOARCH, ldflags)
-	t.Setenv("BARNACLE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	// Privileged ports 514 and 162 need root. This process test uses
+	// ephemeral ports so it can still start the receivers and stop them.
+	cfg := config.Default()
+	cfg.Syslog.UDP = "127.0.0.1:0"
+	cfg.Syslog.TCP = "127.0.0.1:0"
+	cfg.Traps.Listen = "127.0.0.1:0"
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BARNACLE_CONFIG", path)
 
 	out, err := exec.Command(bin, "version").CombinedOutput()
 	if err != nil {

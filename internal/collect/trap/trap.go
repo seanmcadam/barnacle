@@ -1,0 +1,284 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package trap receives SNMP traps and writes trap events.
+//
+// linkDown and linkUp for a known interface are handed to a Linker, which
+// is the scheduler: it owns the up/down state and is allowed to read the
+// store. This package only writes traps.
+package trap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/alert"
+	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect/listen"
+	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/parse"
+)
+
+const readWait = 500 * time.Millisecond
+
+// TrapWriter is the storage write the receiver is allowed to call.
+type TrapWriter interface {
+	AppendTraps(ctx context.Context, traps []model.TrapEvent) error
+}
+
+// Alerter stores an alert and notifies. The scheduler implements it.
+type Alerter interface {
+	Alert(ctx context.Context, al model.Alert) error
+}
+
+// Linker applies one linkUp or linkDown to the up/down state machine.
+// up is true for linkUp. target is model.LinkTarget.
+type Linker interface {
+	ApplyLink(ctx context.Context, target string, up bool, at time.Time) error
+}
+
+// Resolver looks up a device address. Tests pass a fake.
+type Resolver interface {
+	Lookup(ctx context.Context, host string) ([]net.IP, error)
+}
+
+// GoResolver uses the host resolver.
+type GoResolver struct{}
+
+var _ Resolver = GoResolver{}
+
+// Lookup returns the host's A and AAAA records.
+func (GoResolver) Lookup(ctx context.Context, host string) ([]net.IP, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return net.DefaultResolver.LookupIP(ctx, "ip", host)
+}
+
+// Receiver listens for SNMP traps on one UDP socket.
+type Receiver struct {
+	Listen   string
+	Store    TrapWriter
+	Clock    clock.Clock
+	Net      listen.Network
+	Rules    []alert.Rule
+	Alerts   Alerter
+	Links    Linker
+	Devices  []Device
+	Security parse.Security
+	Resolver Resolver
+	Log      *log.Logger
+
+	mu   sync.Mutex
+	conn listen.PacketConn
+}
+
+// Bind opens the UDP socket.
+func (r *Receiver) Bind() error {
+	if r.Store == nil {
+		return fmt.Errorf("trap: store is required")
+	}
+	if r.Listen == "" {
+		return fmt.Errorf("trap: no listen address")
+	}
+	netw := r.Net
+	if netw == nil {
+		netw = listen.System{}
+	}
+	pc, err := netw.ListenPacket("udp", r.Listen)
+	if err != nil {
+		return fmt.Errorf("trap: udp %s: %w", r.Listen, err)
+	}
+	r.conn = pc
+	r.logf("trap udp %s", pc.LocalAddr())
+	return nil
+}
+
+// Serve reads until ctx is cancelled.
+func (r *Receiver) Serve(ctx context.Context) error {
+	r.mu.Lock()
+	conn := r.conn
+	r.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- r.serve(ctx, conn)
+	}()
+	<-ctx.Done()
+	_ = r.Close()
+	err := <-errCh
+	if err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+// Close closes the socket.
+func (r *Receiver) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.conn == nil {
+		return nil
+	}
+	err := r.conn.Close()
+	r.conn = nil
+	return err
+}
+
+func (r *Receiver) serve(ctx context.Context, conn listen.PacketConn) error {
+	buf := make([]byte, parse.MaxSyslog)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(readWait))
+		n, addr, err := conn.ReadFrom(buf)
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+				return nil
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		payload := append([]byte(nil), buf[:n]...)
+		if err := r.ingest(ctx, payload, addr); err != nil {
+			r.logf("trap: %v", err)
+		}
+	}
+}
+
+func (r *Receiver) ingest(ctx context.Context, payload []byte, addr net.Addr) error {
+	decoded, err := parse.ParseTrap(payload, r.Security)
+	if err != nil {
+		return err
+	}
+	now := r.now()
+	source := ""
+	if ip := ipOf(addr); ip != nil {
+		source = ip.String()
+	}
+	binds := make([]model.VarBind, len(decoded.VarBinds))
+	for i, vb := range decoded.VarBinds {
+		binds[i] = model.VarBind{OID: vb.OID, Value: vb.Value}
+	}
+	event := model.TrapEvent{
+		Time:     now,
+		Source:   source,
+		OID:      decoded.OID,
+		Name:     decoded.Name,
+		VarBinds: binds,
+	}
+	if err := r.Store.AppendTraps(ctx, []model.TrapEvent{event}); err != nil {
+		return err
+	}
+	if r.Alerts != nil {
+		for _, al := range alert.MatchTrap(r.Rules, event, alert.TrapText(event)) {
+			if err := r.Alerts.Alert(ctx, al); err != nil {
+				return err
+			}
+		}
+	}
+	return r.applyLink(ctx, decoded, addr, now)
+}
+
+func (r *Receiver) applyLink(ctx context.Context, decoded parse.Trap, addr net.Addr, now time.Time) error {
+	if r.Links == nil {
+		return nil
+	}
+	var up bool
+	switch decoded.Name {
+	case "linkDown":
+		up = false
+	case "linkUp":
+		up = true
+	default:
+		return nil
+	}
+	index, ok := decoded.IfIndex()
+	if !ok {
+		return nil
+	}
+	resolved := r.resolve(ctx)
+	target, ok := MatchInterface(r.Devices, candidates(addr, decoded.Agent), resolved, index)
+	if !ok {
+		return nil
+	}
+	return r.Links.ApplyLink(ctx, target, up, now)
+}
+
+func (r *Receiver) resolve(ctx context.Context) map[string][]net.IP {
+	out := map[string][]net.IP{}
+	resolver := r.Resolver
+	if resolver == nil {
+		resolver = GoResolver{}
+	}
+	for _, dev := range r.Devices {
+		if dev.Address == "" || net.ParseIP(dev.Address) != nil {
+			continue
+		}
+		if _, ok := out[dev.Address]; ok {
+			continue
+		}
+		ips, err := resolver.Lookup(ctx, dev.Address)
+		if err != nil {
+			r.logf("trap: resolve %s: %v", dev.Address, err)
+			out[dev.Address] = nil
+			continue
+		}
+		out[dev.Address] = ips
+	}
+	return out
+}
+
+func candidates(addr net.Addr, agent string) []net.IP {
+	var out []net.IP
+	if ip := ipOf(addr); ip != nil {
+		out = append(out, ip)
+	}
+	if ip := net.ParseIP(agent); ip != nil {
+		out = append(out, ip)
+	}
+	return out
+}
+
+func ipOf(addr net.Addr) net.IP {
+	if addr == nil {
+		return nil
+	}
+	if u, ok := addr.(*net.UDPAddr); ok {
+		return u.IP
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return net.ParseIP(addr.String())
+	}
+	return net.ParseIP(host)
+}
+
+func (r *Receiver) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return clock.Real{}.Now()
+}
+
+func (r *Receiver) logf(format string, args ...any) {
+	if r.Log != nil {
+		r.Log.Printf(format, args...)
+	}
+}

@@ -6,6 +6,8 @@
 # outside the checkout so a Dropbox working tree does not sync LAN addresses.
 # Named configs and the active file are the pretty JSON barnacle check
 # prints. A later config editor can read and write those same files.
+# The stack uses the host network, so syslog on 514 and SNMP traps on 162
+# are received on the workstation. Stop host rsyslog if it already owns 514.
 #
 # Usage: scripts/dev.sh <command> [args]
 #   up [--port N] [--bind ADDR] [--grafana] [--grafana-port N] [--host-stats] [--no-build]

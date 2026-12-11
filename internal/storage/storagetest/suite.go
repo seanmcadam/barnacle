@@ -276,6 +276,13 @@ func testLogs(t *testing.T, s storage.Store) {
 	if len(got) != 1 || got[0].Message != "down" || got[0].Facility != 16 || got[0].Host != "pi" || !got[0].Time.Equal(at(17, 1, 0)) {
 		t.Fatalf("logs = %+v", got)
 	}
+	listed, err := s.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 3 || listed[0].Message != "down" || listed[1].Host != "nas" || listed[2].Message != "warn" {
+		t.Fatalf("list = %+v", listed)
+	}
 	ranged, err := s.QueryLogs(ctx, "pi", 4, at(17, 0, 0), at(17, 3, 0))
 	if err != nil {
 		t.Fatal(err)

@@ -93,6 +93,59 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	logs, err := store.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return err
+	}
+	for _, event := range logs {
+		if _, err := fmt.Fprintf(w, "log time=%s host=%s facility=%d severity=%d message=%s\n",
+			stamp(event.Time), event.Host, event.Facility, event.Severity, oneLine(event.Message)); err != nil {
+			return err
+		}
+	}
+	traps, err := store.QueryTraps(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return err
+	}
+	for _, event := range traps {
+		if _, err := fmt.Fprintf(w, "trap time=%s source=%s oid=%s name=%s%s\n",
+			stamp(event.Time), event.Source, event.OID, event.Name, varBindText(event.VarBinds)); err != nil {
+			return err
+		}
+	}
+	for _, target := range cfg.Targets {
+		if target.SNMP == nil {
+			continue
+		}
+		for _, iface := range target.SNMP.Interfaces {
+			name := model.LinkTarget(target.Name, iface.Name)
+			outages, err := store.ListOutages(ctx, name)
+			if err != nil {
+				return err
+			}
+			state := "up"
+			for _, outage := range outages {
+				if outage.End.IsZero() {
+					state = "down"
+					break
+				}
+			}
+			if _, err := fmt.Fprintf(w, "interface device=%s name=%s state=%s\n", target.Name, iface.Name, state); err != nil {
+				return err
+			}
+			for _, outage := range outages {
+				end := "-"
+				dur := "-"
+				if !outage.End.IsZero() {
+					end = stamp(outage.End)
+					dur = outage.Duration().String()
+				}
+				if _, err := fmt.Fprintf(w, "outage target=%s start=%s end=%s duration=%s\n", outage.Target, stamp(outage.Start), end, dur); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	for _, item := range series {
 		samples, err := store.QuerySamples(ctx, item, time.Time{}, time.Time{})
 		if err != nil {
@@ -122,6 +175,18 @@ func labelText(series model.Series) string {
 	}
 	for _, label := range rest {
 		_, _ = fmt.Fprintf(&b, " %s=%s", label.Name, label.Value)
+	}
+	return b.String()
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func varBindText(binds []model.VarBind) string {
+	var b strings.Builder
+	for _, vb := range binds {
+		fmt.Fprintf(&b, " %s=%s", vb.OID, oneLine(vb.Value))
 	}
 	return b.String()
 }

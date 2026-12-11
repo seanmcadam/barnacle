@@ -27,7 +27,13 @@ type detailView struct {
 	Week     string
 	Month    string
 	Outages  []outageRow
+	Links    []linkRow
 	Sections []sectionView
+}
+
+type linkRow struct {
+	Name  string
+	State string
 }
 
 type sectionView struct {
@@ -270,6 +276,10 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		}
 		rows = append(rows, row)
 	}
+	links, err := s.linkRows(ctx, name)
+	if err != nil {
+		return detailView{}, err
+	}
 	return detailView{
 		Title:    name,
 		Name:     name,
@@ -278,6 +288,7 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		Week:     week,
 		Month:    month,
 		Outages:  rows,
+		Links:    links,
 		Sections: []sectionView{section},
 	}, nil
 }

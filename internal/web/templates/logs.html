@@ -1,0 +1,33 @@
+{{define "logs"}}{{template "head" .}}
+<main class="page">
+<p class="back"><a href="/">Home</a></p>
+<h1>Logs and traps</h1>
+<ol class="status" id="status">
+{{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
+{{end}}</ol>
+<h2>Interfaces</h2>
+<table id="links">
+<thead><tr><th>device</th><th>interface</th><th>state</th></tr></thead>
+<tbody>
+{{range .Links}}<tr><td>{{.Device}}</td><td>{{.Name}}</td><td>{{.State}}</td></tr>
+{{else}}<tr><td colspan="3">No interfaces.</td></tr>{{end}}
+</tbody>
+</table>
+<h2>Syslog</h2>
+<table id="syslog">
+<thead><tr><th>time</th><th>host</th><th>facility</th><th>severity</th><th>message</th></tr></thead>
+<tbody>
+{{range .Logs}}<tr><td>{{.When}}</td><td>{{.Host}}</td><td>{{.Facility}}</td><td>{{.Severity}}</td><td>{{.Message}}</td></tr>
+{{else}}<tr><td colspan="5">No syslog messages.</td></tr>{{end}}
+</tbody>
+</table>
+<h2>SNMP traps</h2>
+<table id="traps">
+<thead><tr><th>time</th><th>source</th><th>name</th><th>oid</th><th>varbinds</th></tr></thead>
+<tbody>
+{{range .Traps}}<tr><td>{{.When}}</td><td>{{.Source}}</td><td>{{.Name}}</td><td>{{.OID}}</td><td>{{.Binds}}</td></tr>
+{{else}}<tr><td colspan="5">No traps.</td></tr>{{end}}
+</tbody>
+</table>
+</main>
+{{template "foot" .}}{{end}}

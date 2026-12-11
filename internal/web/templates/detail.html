@@ -17,6 +17,15 @@
 {{range .Outages}}<tr><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Duration}}</td></tr>
 {{end}}</tbody>
 </table>
+{{if .Links}}
+<h2>Interfaces</h2>
+<table id="interfaces">
+<thead><tr><th>interface</th><th>state</th></tr></thead>
+<tbody>
+{{range .Links}}<tr><td>{{.Name}}</td><td>{{.State}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
 {{range .Sections}}
 <section class="metrics" id="metrics-{{.Title}}">
 <h2>{{.Title}}</h2>

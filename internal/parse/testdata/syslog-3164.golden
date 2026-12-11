@@ -1,0 +1,6 @@
+version=0
+host=mymachine
+facility=4
+severity=2
+timestamp=2026-10-11T22:14:15Z
+message=su: 'su root' failed for lonvick on /dev/pts/8

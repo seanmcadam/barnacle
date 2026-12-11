@@ -16,12 +16,13 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M6 is in the tree: model types, a clock, date and time
+Milestone M8 is in the tree: model types, a clock, date and time
 formatting, JSON config, SSH key storage, a Pebble metric store, an
 fping collector, SNMP interface rates, DNS and HTTP/HTTPS checks, local
 host stats, the up/down state machine, warn and critical alerts, the
-null notifier, the web home page, both graph renderers, and a Prometheus
-query API for Grafana. With no arguments
+null notifier, the web home page, both graph renderers, a Prometheus
+query API for Grafana, agentless SSH and SMART, and inbound syslog
+and SNMP traps. With no arguments
 the process loads the config, opens the store, runs the scheduler and
 the HTTP server, and stays running, so Compose leaves the container up.
 The first boot writes a blank `/config/config.json`. The next boot
@@ -30,8 +31,12 @@ reuses that file. Metric storage is ephemeral until the config sets
 The home page is one status line, the uplink and bandwidth graphs, and
 a device bingo board. `graphRenderer` is `native` unless it is
 `grafana`. A new device is a Status tile until `display` is `graph`.
-`barnacle version` prints the version and exits. `barnacle dump`
-prints devices, outages, alerts, and the latest samples.
+`barnacle version` prints the version and exits. `barnacle check`
+loads the config and exits. `barnacle dump` prints devices, outages,
+alerts, syslog, traps, and the latest samples. Syslog listens on 514/udp
+and 514/tcp. SNMP traps listen on 162/udp. `linkDown` and `linkUp` update
+the matching interface. Log and trap rules live in the config; none are
+built in. The Logs page lists what was received.
 
 ## Docs
 
@@ -82,7 +87,12 @@ exposing the port beyond localhost. `docker stop` sends SIGTERM; the
 HTTP server shuts down, the scheduler stops, the store closes, the
 process logs `stopping`, and exits.
 
-`compose.yaml` adds `NET_RAW` so fping can send ICMP. The image installs
+`compose.yaml` adds `NET_RAW` so fping can send ICMP, and
+`NET_BIND_SERVICE` so the process can bind 514 and 162. It publishes
+`514/udp`, `514/tcp`, and `162/udp`. On a Raspberry Pi, stop host
+`rsyslog` if it already owns 514. `scripts/dev.sh` starts
+`compose.dev.yaml` on the host network, with the same capabilities, so
+514 and 162 are on the workstation. The image installs
 `fping`. Inspect a running store after a clean stop with `barnacle dump`
 against the same config and `storagePath`.
 
@@ -204,8 +214,9 @@ Go module and build caches are the Docker volumes `barnacle-go-mod` and
 `barnacle:ci`, then the version and SIGTERM checks. `integration` runs
 [`integration/ping.sh`](integration/ping.sh),
 [`integration/snmp.sh`](integration/snmp.sh),
-[`integration/service.sh`](integration/service.sh), and
-[`integration/ssh.sh`](integration/ssh.sh) against that image.
+[`integration/service.sh`](integration/service.sh),
+[`integration/ssh.sh`](integration/ssh.sh), and
+[`integration/syslog.sh`](integration/syslog.sh) against that image.
 `scripts/test.sh dev` runs the local-dev smoke in
 [`scripts/dev-smoke.sh`](scripts/dev-smoke.sh) against that same image.
 It is not part of `all`. The amd64 GitHub Actions job runs

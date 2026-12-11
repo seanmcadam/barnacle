@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/seanmcadam/barnacle/internal/clock"
@@ -107,10 +108,37 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 		logger.Print(err)
 		return 1
 	}
+	recs, err := buildReceivers(cfg, store, clk, sched, logger)
+	if err != nil {
+		logger.Print(err)
+		return 1
+	}
+	if ctx.Err() == nil {
+		for _, rec := range recs {
+			if err := rec.Bind(); err != nil {
+				logger.Print(err)
+				for _, open := range recs {
+					_ = open.Close()
+				}
+				return 1
+			}
+		}
+	}
 	logger.Printf("auth %s", cfg.Auth.Mode)
+	logger.Printf("syslog %t traps %t rules %d", cfg.Syslog.On(), cfg.Traps.On(), len(cfg.Rules))
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var recsDone sync.WaitGroup
+	for _, rec := range recs {
+		recsDone.Add(1)
+		go func(rec listener) {
+			defer recsDone.Done()
+			if err := rec.Serve(runCtx); err != nil && runCtx.Err() == nil {
+				logger.Print(err)
+			}
+		}(rec)
+	}
 	schedDone := make(chan struct{})
 	go func() {
 		defer close(schedDone)
@@ -136,6 +164,7 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 	cancel()
 	<-serveDone
 	<-schedDone
+	recsDone.Wait()
 	if serveErr != nil && ctx.Err() == nil {
 		logger.Print(serveErr)
 		logger.Print("stopping")
