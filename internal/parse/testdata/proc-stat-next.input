@@ -1,0 +1,5 @@
+# source: fixture, linux /proc/stat, one second later
+cpu  200 0 200 800 0 0 0 0 0 0
+cpu0 80 0 80 400 0 0 0 0 0 0
+cpu1 120 0 120 400 0 0 0 0 0 0
+intr 13000

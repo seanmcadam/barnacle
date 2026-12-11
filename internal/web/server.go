@@ -301,8 +301,8 @@ func (s *Server) user(r *http.Request) string {
 }
 
 func (s *Server) known(name string) bool {
-	for _, target := range s.config().Targets {
-		if target.Name == name {
+	for _, monitor := range s.config().Monitors() {
+		if monitor.Name == name {
 			return true
 		}
 	}

@@ -1,0 +1,5 @@
+# source: fixture, linux /proc/net/dev, one second later
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 1000 10 1 0 0 0 0 0 2000 20 2 0 0 0 0 0
+  eth0: 6000 60 3 0 0 0 0 0 9000 90 4 0 0 0 0 0

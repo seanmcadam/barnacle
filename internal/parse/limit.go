@@ -7,7 +7,10 @@
 
 package parse
 
-import "fmt"
+import (
+	"bytes"
+	"fmt"
+)
 
 // maxInput caps parser input so a fuzz case cannot allocate without bound.
 const maxInput = 1 << 20
@@ -17,4 +20,12 @@ func limit(b []byte) error {
 		return fmt.Errorf("parse: input is %d bytes", len(b))
 	}
 	return nil
+}
+
+func trim(b []byte) string {
+	s := string(bytes.TrimSpace(b))
+	if len(s) > 80 {
+		return s[:80]
+	}
+	return s
 }

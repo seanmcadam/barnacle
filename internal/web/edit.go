@@ -53,6 +53,11 @@ var errNoConfig = errNoPath{}
 func cloneConfig(cfg config.Config) config.Config {
 	cfg.Auth.Users = append([]config.User(nil), cfg.Auth.Users...)
 	cfg.KeyStore.Keys = append([]config.KeyRef(nil), cfg.KeyStore.Keys...)
+	cfg.Host.Disks = append([]string(nil), cfg.Host.Disks...)
+	cfg.Checks = append([]config.Check(nil), cfg.Checks...)
+	for i := range cfg.Checks {
+		cfg.Checks[i] = cloneCheck(cfg.Checks[i])
+	}
 	cfg.Targets = append([]config.Target(nil), cfg.Targets...)
 	for i := range cfg.Targets {
 		t := &cfg.Targets[i]
@@ -82,6 +87,20 @@ func cloneConfig(cfg config.Config) config.Config {
 		t.SNMP = &snmp
 	}
 	return cfg
+}
+
+func cloneCheck(check config.Check) config.Check {
+	check.Status = append([]int(nil), check.Status...)
+	if check.Match != nil {
+		match := *check.Match
+		check.Match = &match
+	}
+	check.Slow = cloneThreshold(check.Slow)
+	if check.CertDays != nil {
+		days := *check.CertDays
+		check.CertDays = &days
+	}
+	return check
 }
 
 func cloneThreshold(th *config.Threshold) *config.Threshold {

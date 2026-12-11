@@ -73,55 +73,6 @@ jobs:
             COMMIT=${{ github.sha }}
             DATE=${{ steps.ver.outputs.date }}
 
-      - name: Build amd64 image for smoke tests
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64
-          load: true
-          tags: barnacle:ci
-          provenance: false
-          sbom: false
-          build-args: |
-            VERSION=${{ steps.ver.outputs.version }}
-            COMMIT=${{ github.sha }}
-            DATE=${{ steps.ver.outputs.date }}
-
-      - name: Run barnacle version
-        run: |
-          set -eu
-          out="$(docker run --rm barnacle:ci version)"
-          printf '%s\n' "$out"
-          printf '%s\n' "$out" | grep -F "version=${{ steps.ver.outputs.version }}"
-          printf '%s\n' "$out" | grep -F "commit=${{ github.sha }}"
-          printf '%s\n' "$out" | grep -F "arch=amd64"
-
-      - name: SIGTERM exits cleanly
-        run: |
-          set -eu
-          docker rm -f barnacle-sigterm >/dev/null 2>&1 || true
-          docker run -d --name barnacle-sigterm barnacle:ci
-          ready=0
-          for _ in $(seq 1 50); do
-            if docker logs barnacle-sigterm 2>&1 | grep -q 'version='; then
-              ready=1
-              break
-            fi
-            sleep 0.1
-          done
-          test "$ready" = 1
-          docker stop --time 10 barnacle-sigterm
-          code="$(docker inspect -f '{{.State.ExitCode}}' barnacle-sigterm)"
-          echo "exit=$code"
-          test "$code" = 0
-          docker logs barnacle-sigterm 2>&1 | grep -q 'stopping'
-          docker rm barnacle-sigterm
-
-      - name: Ping integration
-        run: sh integration/ping.sh
-
-      - name: SNMP and Grafana integration
-        run: sh integration/snmp.sh
-
-      - name: SSH preflight and SMART integration
-        run: sh integration/ssh.sh
+      # Version, SIGTERM, and the Compose integration scripts are
+      # scripts/test.sh, which ci.yml runs on ubuntu-24.04. This job
+      # publishes the multi-arch image.

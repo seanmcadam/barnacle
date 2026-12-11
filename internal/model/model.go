@@ -22,8 +22,12 @@ import (
 const (
 	// LabelTarget is the config target name.
 	LabelTarget = "target"
-	// LabelInterface is the SNMP interface name.
+	// LabelInterface is an interface name, from SNMP or the host.
 	LabelInterface = "interface"
+	// LabelMount is a host filesystem path measured with statfs.
+	LabelMount = "mount"
+	// LabelZone is a thermal zone name.
+	LabelZone = "zone"
 
 	// MetricPingRTTMin is the minimum RTT of one fping burst, in milliseconds.
 	MetricPingRTTMin = "ping_rtt_min_ms"
@@ -45,8 +49,6 @@ const (
 	// MetricIfOutErrors is outbound interface errors per second.
 	MetricIfOutErrors = "if_out_errors_per_second"
 
-	// LabelMount is the filesystem mount path.
-	LabelMount = "mount"
 	// LabelDisk is the SMART or CIM disk name.
 	LabelDisk = "disk"
 
@@ -109,6 +111,68 @@ const (
 	MetricSmartSelfTestOK = "smart_self_test_ok"
 	// MetricSmartErrorLogCount is the ATA summary error log count.
 	MetricSmartErrorLogCount = "smart_error_log_count"
+
+	// MetricProbeFail is 0 when a service or host poll succeeded and 1 when
+	// it failed. Ping keeps using MetricPingUnreachable for the same role.
+	MetricProbeFail = "probe_fail"
+
+	// MetricDNSLookup is a DNS check's resolution time, in milliseconds.
+	MetricDNSLookup = "dns_lookup_ms"
+	// MetricDNSOK is 1 when the lookup returned the expected answer and 0
+	// otherwise.
+	MetricDNSOK = "dns_ok"
+
+	// MetricHTTPTotal is the HTTP check's total time, in milliseconds.
+	MetricHTTPTotal = "http_total_ms"
+	// MetricHTTPDNS is the DNS portion from net/http/httptrace, in milliseconds.
+	MetricHTTPDNS = "http_dns_ms"
+	// MetricHTTPConnect is the connect portion, in milliseconds.
+	MetricHTTPConnect = "http_connect_ms"
+	// MetricHTTPTLS is the TLS handshake portion, in milliseconds.
+	MetricHTTPTLS = "http_tls_ms"
+	// MetricHTTPTTFB is the time to the first response byte, in milliseconds.
+	MetricHTTPTTFB = "http_ttfb_ms"
+	// MetricHTTPStatus is the HTTP status code, or 0 when there was no response.
+	MetricHTTPStatus = "http_status_code"
+	// MetricHTTPOK is 1 when the check passed and 0 when it failed.
+	MetricHTTPOK = "http_ok"
+	// MetricHTTPCertDays is days of leaf-certificate life remaining.
+	// A negative value means the certificate has expired.
+	MetricHTTPCertDays = "http_cert_days"
+	// MetricHTTPCertValid is 1 when the leaf certificate's not-before and
+	// not-after window contains the sample time.
+	MetricHTTPCertValid = "http_cert_valid"
+
+	// MetricHostCPU is host CPU busy time since the previous read, in percent.
+	MetricHostCPU = "host_cpu_percent"
+	// MetricHostLoad1 is the 1-minute load average.
+	MetricHostLoad1 = "host_load1"
+	// MetricHostLoad5 is the 5-minute load average.
+	MetricHostLoad5 = "host_load5"
+	// MetricHostLoad15 is the 15-minute load average.
+	MetricHostLoad15 = "host_load15"
+	// MetricHostMemTotal is MemTotal, in bytes.
+	MetricHostMemTotal = "host_mem_total_bytes"
+	// MetricHostMemAvailable is MemAvailable, in bytes.
+	MetricHostMemAvailable = "host_mem_available_bytes"
+	// MetricHostMemUsed is total minus available, in bytes.
+	MetricHostMemUsed = "host_mem_used_bytes"
+	// MetricHostMemPercent is used memory, in percent of total.
+	MetricHostMemPercent = "host_mem_used_percent"
+	// MetricHostDiskTotal is the filesystem size, in bytes.
+	MetricHostDiskTotal = "host_disk_total_bytes"
+	// MetricHostDiskUsed is total minus free, in bytes.
+	MetricHostDiskUsed = "host_disk_used_bytes"
+	// MetricHostDiskAvail is space available to non-root, in bytes.
+	MetricHostDiskAvail = "host_disk_avail_bytes"
+	// MetricHostDiskPercent is used space, in percent of total.
+	MetricHostDiskPercent = "host_disk_used_percent"
+	// MetricHostNetIn is received bytes per second since the previous read.
+	MetricHostNetIn = "host_net_in_bytes_per_second"
+	// MetricHostNetOut is transmitted bytes per second since the previous read.
+	MetricHostNetOut = "host_net_out_bytes_per_second"
+	// MetricHostTemp is a thermal zone temperature, in celsius.
+	MetricHostTemp = "host_temp_celsius"
 )
 
 // Label is one name/value pair on a series.

@@ -34,64 +34,6 @@ func addSeeds(f *testing.F, pattern string) {
 	f.Add([]byte("\n"))
 }
 
-func FuzzParseLoadavg(f *testing.F) {
-	addSeeds(f, "loadavg.input")
-	f.Fuzz(func(t *testing.T, data []byte) {
-		a, err1 := ParseLoadavg(data)
-		b, err2 := ParseLoadavg(data)
-		if (err1 == nil) != (err2 == nil) || a != b {
-			t.Fatalf("not deterministic")
-		}
-		if err1 != nil {
-			return
-		}
-		if a.One < 0 || a.Five < 0 || a.Fifteen < 0 {
-			t.Fatalf("%+v", a)
-		}
-	})
-}
-
-func FuzzParseProcStat(f *testing.F) {
-	addSeeds(f, "proc-stat.input")
-	f.Fuzz(func(t *testing.T, data []byte) {
-		a, err1 := ParseProcStat(data)
-		b, err2 := ParseProcStat(data)
-		if (err1 == nil) != (err2 == nil) || a != b {
-			t.Fatalf("not deterministic")
-		}
-	})
-}
-
-func FuzzParseMemInfo(f *testing.F) {
-	addSeeds(f, "meminfo.input")
-	f.Fuzz(func(t *testing.T, data []byte) {
-		a, err1 := ParseMemInfo(data)
-		b, err2 := ParseMemInfo(data)
-		if (err1 == nil) != (err2 == nil) || a != b {
-			t.Fatalf("not deterministic")
-		}
-		if err1 == nil && a.AvailableBytes > a.TotalBytes {
-			t.Fatalf("%+v", a)
-		}
-	})
-}
-
-func FuzzParseProcNetDev(f *testing.F) {
-	addSeeds(f, "netdev.input")
-	f.Fuzz(func(t *testing.T, data []byte) {
-		a, err1 := ParseProcNetDev(data)
-		b, err2 := ParseProcNetDev(data)
-		if (err1 == nil) != (err2 == nil) || len(a) != len(b) {
-			t.Fatalf("not deterministic")
-		}
-		for i := range a {
-			if a[i] != b[i] || a[i].Name == "" {
-				t.Fatalf("%+v", a[i])
-			}
-		}
-	})
-}
-
 func FuzzParseDF(f *testing.F) {
 	addSeeds(f, "df.input")
 	f.Fuzz(func(t *testing.T, data []byte) {

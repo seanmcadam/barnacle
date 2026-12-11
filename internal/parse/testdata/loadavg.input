@@ -1,2 +1,2 @@
-# source: fixture Linux /proc/loadavg
-0.15 0.25 0.5 1/234 5678
+# source: fixture, linux /proc/loadavg
+0.50 0.25 0.10 2/100 1234

@@ -527,10 +527,17 @@ published ports in M8 (12.6), with a note to check the Pi host's
 
 ### Every pull request
 
-- `golangci-lint`, `go vet`, `go test -race`, coverage artifact
-- native `ubuntu-24.04` and `ubuntu-24.04-arm`
+`scripts/test.sh` is the check set. A workstation with Docker Engine,
+Compose v2, and buildx runs it the same way; the host Go toolchain is not
+used. The Go image tag is the `go` line in `go.mod`. `golangci-lint` is
+[`scripts/tools.json`](../scripts/tools.json).
+
+- `scripts/test.sh all` on `ubuntu-24.04`: `golangci-lint`, `gofmt`,
+  `go vet`, `go test -race`, the host-arch image build, the version and
+  SIGTERM checks, and the Compose integration scripts
+- `scripts/test.sh lint fmt vet unit` on `ubuntu-24.04-arm`
+- coverage artifact from the amd64 job, with no numeric coverage gate
 - fuzz seed corpus (part of `go test`)
-- the Compose integration job for every service that has landed
 
 ### Nightly, and once before the tag
 

@@ -25,7 +25,7 @@ func ParseSection(name string, out []byte) error {
 	case "meminfo":
 		_, err = parse.ParseMemInfo(out)
 	case "netdev":
-		_, err = parse.ParseProcNetDev(out)
+		_, err = parse.ParseNetDev(out)
 	case "df":
 		_, err = parse.ParseDF(out)
 	case "sysctl":

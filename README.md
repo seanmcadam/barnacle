@@ -16,11 +16,12 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M5 is in the tree: model types, a clock, date and time
+Milestone M6 is in the tree: model types, a clock, date and time
 formatting, JSON config, SSH key storage, a Pebble metric store, an
-fping collector, SNMP interface rates, the up/down state machine, warn
-and critical alerts, the null notifier, the web home page, both graph
-renderers, and a Prometheus query API for Grafana. With no arguments
+fping collector, SNMP interface rates, DNS and HTTP/HTTPS checks, local
+host stats, the up/down state machine, warn and critical alerts, the
+null notifier, the web home page, both graph renderers, and a Prometheus
+query API for Grafana. With no arguments
 the process loads the config, opens the store, runs the scheduler and
 the HTTP server, and stays running, so Compose leaves the container up.
 The first boot writes a blank `/config/config.json`. The next boot
@@ -60,7 +61,11 @@ The process logs its version, whether it created or loaded the config,
 `yyyy mm dd (Day)` in 24-hour form unless `clock` is `12`. A set
 `storagePath` is a Pebble directory, created when it does not exist.
 It then polls the ping targets in the config, polls SNMP agents when a
-target has an `snmp` block, and serves the home page. Interface rates
+target has an `snmp` block, runs each DNS and HTTP check, and, when
+`host.enabled` is true, reads local CPU, load, memory, disk, network,
+and temperature. Each check is its own bingo tile. `liveness` on a
+check feeds a failure into up/down. The detail page has a section for
+the check. It serves the home page. Interface rates
 are octets per second from `ifHCInOctets` and `ifHCOutOctets`, plus
 `ifInErrors` and `ifOutErrors`. Discard counters are not collected.
 `notifier` defaults to `null`, which keeps the alerts in the store and
@@ -105,8 +110,11 @@ docker compose up -d
 ```
 
 `compose.yaml` includes commented, optional mounts for `/proc`, `/sys`, and
-`/var/run/docker.sock` (read-only). Enable a mount when a collector needs it.
-The Docker socket is sensitive even read-only.
+`/var/run/docker.sock` (read-only). Host stats use the container's own
+`/proc` and `/sys` until those mounts are uncommented and `host.proc` /
+`host.sys` point at `/host/proc` and `/host/sys`. Disk paths in
+`host.disks` are measured with statfs inside the container. The Docker
+socket is sensitive even read-only, and container metrics are out of scope.
 
 ## Raspberry Pi
 
@@ -155,11 +163,11 @@ docker build \
 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) builds
 `linux/amd64` and `linux/arm64` on pull requests (no push). On a push to
 `main` it pushes `:latest`. On a `v*` tag it pushes semver tags (`1.2.3`,
-`1.2`, and `1`). The amd64 image built in that workflow runs `barnacle version`
-and must exit 0 on SIGTERM.
+`1.2`, and `1`). `scripts/test.sh docker` loads the host-arch image, runs
+`barnacle version`, and checks that SIGTERM exits 0.
 
-Build the binary without Docker (defaults are `version=dev`, `commit=none`,
-`built=unknown`):
+Build the binary without Docker when the host Go matches the `go` line in
+`go.mod` (defaults are `version=dev`, `commit=none`, `built=unknown`):
 
 ```bash
 go build -o bin/barnacle ./cmd/barnacle
@@ -168,22 +176,53 @@ go build -o bin/barnacle ./cmd/barnacle
 
 ## Test
 
-CI runs `golangci-lint`, `go vet`, and `go test -race` on `ubuntu-24.04` and
-`ubuntu-24.04-arm`. The amd64 job uploads a coverage profile. There is no
-coverage percentage gate.
+A workstation needs Docker Engine, Compose v2, and buildx. It does not need
+a matching Go toolchain. [`scripts/test.sh`](scripts/test.sh) runs the CI
+checks in containers. The Go image is the `go` line in `go.mod`.
+`golangci-lint` is the release in [`scripts/tools.json`](scripts/tools.json),
+using [`.golangci.json`](.golangci.json). `make test` calls the same script.
 
 ```bash
-golangci-lint run
-go vet ./...
-go test -race -coverprofile=coverage.out ./...
+scripts/test.sh
+scripts/test.sh lint
+scripts/test.sh fmt vet unit
+scripts/test.sh docker
+scripts/test.sh integration
 ```
+
+`all` is the default: `lint`, `fmt`, `vet`, `unit`, `docker`, and
+`integration`. The run stops at the first failure and names that stage.
+`unit` is `CGO_ENABLED=1 go test -race -coverprofile=coverage.out ./...`.
+Go module and build caches are the Docker volumes `barnacle-go-mod` and
+`barnacle-go-build`. Containers that mount the tree run as your uid and gid.
+
+`docker` is a buildx build of the host architecture, loaded as
+`barnacle:ci`, then the version and SIGTERM checks. `integration` runs
+[`integration/ping.sh`](integration/ping.sh),
+[`integration/snmp.sh`](integration/snmp.sh),
+[`integration/service.sh`](integration/service.sh), and
+[`integration/ssh.sh`](integration/ssh.sh) against that image.
+`--arch arm64` (or `amd64`) selects the image architecture when buildx and
+binfmt can run it. Unit tests stay on the host architecture because `-race`
+needs a native C toolchain.
+
+GitHub Actions on `ubuntu-24.04` runs `scripts/test.sh all`. The arm runner
+runs `scripts/test.sh lint fmt vet unit`. The amd64 job uploads
+`coverage.out`. There is no coverage percentage gate.
 
 Golden files live in `testdata/` next to the package. The first line of an
 input file is `# source: <where it came from>`. `-update` rewrites the
-expected file. CI does not pass it.
+expected file. CI does not pass it. The image tag below is the `go` line
+in `go.mod`.
 
 ```bash
-go test ./internal/testutil -update
+go_version=$(awk '/^go / { print $2; exit }' go.mod)
+docker run --rm -u "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e GOTOOLCHAIN=local \
+  -e GOPATH=/tmp/gopath -e GOCACHE=/tmp/go-build -e GOMODCACHE=/tmp/go-mod \
+  -v "$PWD":/src -w /src \
+  "golang:${go_version}" \
+  go test ./internal/testutil -update
 ```
 
 Fakes live in the package that owns the interface (`mem`, `recording`).

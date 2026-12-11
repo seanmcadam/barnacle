@@ -22,6 +22,9 @@ import (
 	"github.com/seanmcadam/barnacle/internal/auth/none"
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
+	"github.com/seanmcadam/barnacle/internal/collect/dns"
+	"github.com/seanmcadam/barnacle/internal/collect/hoststat"
+	httpcheck "github.com/seanmcadam/barnacle/internal/collect/http"
 	"github.com/seanmcadam/barnacle/internal/collect/ping"
 	"github.com/seanmcadam/barnacle/internal/collect/smart"
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
@@ -55,8 +58,8 @@ func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock,
 	if err != nil {
 		return nil, err
 	}
-	cols := make([]collect.Collector, 0, len(cfg.Targets))
-	policies := make(map[string]collect.Policy, len(cfg.Targets))
+	cols := make([]collect.Collector, 0, len(cfg.Targets)+len(cfg.Checks)+1)
+	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(cfg.Checks)+1)
 	for _, target := range cfg.Targets {
 		pingCol, err := ping.New(ping.Options{
 			Name:    target.Name,
@@ -101,6 +104,29 @@ func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock,
 		}
 		cols = append(cols, col)
 		policies[target.Name] = policyFor(target)
+	}
+	for _, check := range cfg.Checks {
+		col, err := checkCollector(check, clk)
+		if err != nil {
+			return nil, err
+		}
+		cols = append(cols, col)
+		policies[check.Name] = policyForCheck(check)
+	}
+	if cfg.Host.Enabled {
+		host, err := hoststat.New(hoststat.Options{
+			Name:    config.HostName,
+			Proc:    os.DirFS(cfg.Host.Proc),
+			Sys:     os.DirFS(cfg.Host.Sys),
+			Disks:   cfg.Host.Disks,
+			SkipNet: cfg.Host.SkipNet,
+			Clock:   clk,
+		})
+		if err != nil {
+			return nil, err
+		}
+		cols = append(cols, host)
+		policies[config.HostName] = collect.Policy{DownAfter: 1, UpAfter: 1}
 	}
 	return collect.New(collect.Options{
 		Store:      store,
@@ -321,6 +347,77 @@ func policyFor(target config.Target) collect.Policy {
 				)
 			}
 		}
+	}
+	return policy
+}
+
+func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, error) {
+	timeout, err := time.ParseDuration(check.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	switch check.Kind {
+	case config.KindDNS:
+		return dns.New(dns.Options{
+			Name:     check.Name,
+			Server:   check.Server,
+			Query:    check.Query,
+			Type:     check.Type,
+			Expected: check.Expected,
+			Timeout:  timeout,
+			Liveness: check.Liveness,
+			Clock:    clk,
+		})
+	case config.KindHTTP:
+		kind, expr := "", ""
+		if check.Match != nil {
+			kind = check.Match.Kind
+			expr = check.Match.Expr
+		}
+		return httpcheck.New(httpcheck.Options{
+			Name:            check.Name,
+			URL:             check.URL,
+			Method:          check.Method,
+			Status:          check.Status,
+			Timeout:         timeout,
+			FollowRedirects: check.FollowRedirects,
+			MatchKind:       kind,
+			Match:           expr,
+			SkipVerify:      check.SkipVerify,
+			Liveness:        check.Liveness,
+			Clock:           clk,
+		})
+	default:
+		return nil, fmt.Errorf("barnacle: check %s kind %q", check.Name, check.Kind)
+	}
+}
+
+func policyForCheck(check config.Check) collect.Policy {
+	policy := collect.Policy{DownAfter: check.DownAfter, UpAfter: check.UpAfter}
+	labels := []model.Label{{Name: model.LabelTarget, Value: check.Name}}
+	if !check.Liveness {
+		policy.Metrics = append(policy.Metrics, collect.Metric{
+			Series:    model.MetricProbeFail,
+			Labels:    append([]model.Label(nil), labels...),
+			Name:      alert.NameCheck,
+			Threshold: alert.Threshold{Warn: 1, Critical: 1},
+		})
+	}
+	if check.Slow != nil {
+		policy.Metrics = append(policy.Metrics, collect.Metric{
+			Series:    model.MetricHTTPTotal,
+			Labels:    append([]model.Label(nil), labels...),
+			Name:      alert.NameSlow,
+			Threshold: alert.Threshold{Warn: check.Slow.Warn, Critical: check.Slow.Critical},
+		})
+	}
+	if check.CertDays != nil {
+		policy.Metrics = append(policy.Metrics, collect.Metric{
+			Series:    model.MetricHTTPCertDays,
+			Labels:    append([]model.Label(nil), labels...),
+			Name:      alert.NameCertExpiry,
+			Threshold: alert.Threshold{Warn: check.CertDays.Warn, Critical: check.CertDays.Critical, Below: true},
+		})
 	}
 	return policy
 }

@@ -280,7 +280,7 @@ func unixForce(profile string, smart bool) (string, error) {
 		if strings.Contains(cmd, "'") {
 			return "", fmt.Errorf("ssh: command %q", cmd)
 		}
-		b.WriteString(fmt.Sprintf("'%s') %s ;; ", cmd, execOf(cmd)))
+		_, _ = fmt.Fprintf(&b, "'%s') %s ;; ", cmd, execOf(cmd))
 	}
 	if smart {
 		b.WriteString(`'sudo -n /usr/sbin/smartctl -j -a -n standby '/dev/*) `)
@@ -339,7 +339,7 @@ func windowsForce(smart bool) (string, error) {
 		if strings.Contains(cmd, "'") {
 			return "", fmt.Errorf("ssh: command %q", cmd)
 		}
-		b.WriteString(fmt.Sprintf("'%s' { iex $c } ", cmd))
+		_, _ = fmt.Fprintf(&b, "'%s' { iex $c } ", cmd)
 	}
 	if smart {
 		b.WriteString(`{ $_ -like 'smartctl -j -a -n standby *' } { iex $c } `)

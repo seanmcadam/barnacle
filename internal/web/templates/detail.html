@@ -17,5 +17,16 @@
 {{range .Outages}}<tr><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Duration}}</td></tr>
 {{end}}</tbody>
 </table>
+{{range .Sections}}
+<section class="metrics" id="metrics-{{.Title}}">
+<h2>{{.Title}}</h2>
+<table>
+<thead><tr><th>metric</th><th>value</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td>{{.Name}}</td><td>{{.Value}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
 </main>
 {{template "foot" .}}{{end}}

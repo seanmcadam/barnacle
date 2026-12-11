@@ -55,7 +55,7 @@ type Collector struct {
 	clock   clock.Clock
 
 	haveCPU   bool
-	prevCPU   parse.CPUJiffies
+	prevCPU   parse.CPU
 	prevNet   map[string]netSnap
 	prevNetAt time.Time
 }
@@ -195,15 +195,15 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 		}
 	}
 	if b, ok := parts["stat"]; ok {
-		cpu, err := parse.ParseProcStat(b)
+		stat, err := parse.ParseProcStat(b)
 		note(err)
 		if err == nil {
 			if c.haveCPU {
-				if pct, ok := cpuPercent(c.prevCPU, cpu); ok {
+				if pct, ok := cpuPercent(c.prevCPU, stat.Aggregate); ok {
 					add(model.MetricCPUPercent, target, pct)
 				}
 			}
-			c.prevCPU = cpu
+			c.prevCPU = stat.Aggregate
 			c.haveCPU = true
 		}
 	}
@@ -211,8 +211,8 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 		mem, err := parse.ParseMemInfo(b)
 		note(err)
 		if err == nil {
-			add(model.MetricMemTotalBytes, target, float64(mem.TotalBytes))
-			used := mem.TotalBytes - mem.AvailableBytes
+			add(model.MetricMemTotalBytes, target, float64(mem.Total))
+			used := mem.Total - mem.Available
 			add(model.MetricMemUsedBytes, target, float64(used))
 		}
 	}
@@ -259,7 +259,7 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 		}
 	}
 	if b, ok := parts["netdev"]; ok {
-		devs, err := parse.ParseProcNetDev(b)
+		devs, err := parse.ParseNetDev(b)
 		note(err)
 		if err == nil {
 			samples = append(samples, c.netSamples(now, target, devs)...)
@@ -269,9 +269,9 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 		ifaces, err := parse.ParseNetstatIB(b)
 		note(err)
 		if err == nil {
-			devs := make([]parse.NetDev, 0, len(ifaces))
+			devs := make([]parse.Iface, 0, len(ifaces))
 			for _, iface := range ifaces {
-				devs = append(devs, parse.NetDev{Name: iface.Name, RxBytes: iface.RxBytes, TxBytes: iface.TxBytes, RxPackets: iface.RxPackets, TxPackets: iface.TxPackets, RxErrors: iface.RxErrors, TxErrors: iface.TxErrors})
+				devs = append(devs, parse.Iface{Name: iface.Name, RxBytes: iface.RxBytes, TxBytes: iface.TxBytes, RxPackets: iface.RxPackets, TxPackets: iface.TxPackets, RxErrs: iface.RxErrors, TxErrs: iface.TxErrors})
 			}
 			samples = append(samples, c.netSamples(now, target, devs)...)
 		}
@@ -317,7 +317,7 @@ func expected(profile string) []string {
 	}
 }
 
-func (c *Collector) netSamples(now time.Time, target []model.Label, devs []parse.NetDev) []model.Sample {
+func (c *Collector) netSamples(now time.Time, target []model.Label, devs []parse.Iface) []model.Sample {
 	var samples []model.Sample
 	next := map[string]netSnap{}
 	for _, dev := range devs {
@@ -345,15 +345,28 @@ func (c *Collector) netSamples(now time.Time, target []model.Label, devs []parse
 	return samples
 }
 
-func cpuPercent(prev, cur parse.CPUJiffies) (float64, bool) {
-	if cur.Total() < prev.Total() || cur.IdleAll() < prev.IdleAll() {
+func cpuPercent(prev, cur parse.CPU) (float64, bool) {
+	prevTotal, err := prev.Total()
+	if err != nil {
 		return 0, false
 	}
-	total := cur.Total() - prev.Total()
+	curTotal, err := cur.Total()
+	if err != nil || curTotal < prevTotal {
+		return 0, false
+	}
+	prevIdle, err := prev.IdleAll()
+	if err != nil {
+		return 0, false
+	}
+	curIdle, err := cur.IdleAll()
+	if err != nil || curIdle < prevIdle {
+		return 0, false
+	}
+	total := curTotal - prevTotal
 	if total == 0 {
 		return 0, false
 	}
-	idle := cur.IdleAll() - prev.IdleAll()
+	idle := curIdle - prevIdle
 	if idle > total {
 		return 0, false
 	}

@@ -1,1 +1,3 @@
-user=1000 nice=200 system=300 idle=4000 iowait=50 irq=10 softirq=20 steal=5
+aggregate user=100 nice=0 system=100 idle=600 iowait=0 irq=0 softirq=0 steal=0
+cpu0 user=40 nice=0 system=40 idle=300 iowait=0 irq=0 softirq=0 steal=0
+cpu1 user=60 nice=0 system=60 idle=300 iowait=0 irq=0 softirq=0 steal=0

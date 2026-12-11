@@ -1,2 +1,2 @@
-name=eth0 rx_bytes=1000 rx_packets=20 rx_errors=1 rx_drops=2 tx_bytes=3000 tx_packets=30 tx_errors=3 tx_drops=4
-name=lo rx_bytes=100 rx_packets=10 rx_errors=0 rx_drops=0 tx_bytes=200 tx_packets=11 tx_errors=0 tx_drops=0
+name=lo rxBytes=1000 rxPackets=10 rxErrs=1 txBytes=2000 txPackets=20 txErrs=2
+name=eth0 rxBytes=5000 rxPackets=50 rxErrs=3 txBytes=8000 txPackets=80 txErrs=4
