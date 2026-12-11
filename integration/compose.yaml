@@ -4,6 +4,7 @@
 # inside the container. The host port is ephemeral.
 #
 # The snmp profile adds snmpd and Grafana. The ping job does not enable it.
+# web serves HTTPS with a 30-day certificate and DNS for barnacle.test.
 
 name: barnacle-ci
 
@@ -20,9 +21,15 @@ services:
       - "127.0.0.1::8080"
     depends_on:
       - answer
+      - web
   answer:
     image: alpine:3.25
     command: ["sleep", "3600"]
+  web:
+    image: alpine:3.25
+    volumes:
+      - ./web.sh:/web.sh:ro
+    command: ["/bin/sh", "/web.sh"]
   snmp:
     profiles: ["snmp"]
     image: alpine:3.25

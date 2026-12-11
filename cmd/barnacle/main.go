@@ -218,7 +218,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	logger.Printf("notifier %s", cfg.Notifier)
 	logger.Printf("renderer %s", cfg.GraphRenderer)
 	logger.Printf("interval %s", cfg.Interval)
-	logger.Printf("targets %d", len(cfg.Targets))
+	logger.Printf("targets %d checks %d host %t", len(cfg.Targets), len(cfg.Checks), cfg.Host.Enabled)
 	released = true
 	return store, cfg, clk, persistent, path, nil
 }

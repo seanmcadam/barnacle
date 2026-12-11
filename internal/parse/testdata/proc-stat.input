@@ -1,0 +1,7 @@
+# source: fixture, linux /proc/stat
+cpu  100 0 100 600 0 0 0 0 0 0
+cpu0 40 0 40 300 0 0 0 0 0 0
+cpu1 60 0 60 300 0 0 0 0 0 0
+intr 12345
+ctxt 99
+processes 7

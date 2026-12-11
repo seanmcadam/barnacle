@@ -122,3 +122,6 @@ jobs:
 
       - name: SNMP and Grafana integration
         run: sh integration/snmp.sh
+
+      - name: DNS and HTTP integration
+        run: sh integration/service.sh

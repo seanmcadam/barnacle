@@ -1,0 +1,2 @@
+name=lo rxBytes=1000 rxPackets=10 rxErrs=1 txBytes=2000 txPackets=20 txErrs=2
+name=eth0 rxBytes=5000 rxPackets=50 rxErrs=3 txBytes=8000 txPackets=80 txErrs=4

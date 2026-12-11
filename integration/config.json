@@ -19,6 +19,53 @@
     "period": "50ms",
     "timeout": "200ms"
   },
+  "host": {
+    "enabled": true,
+    "proc": "/proc",
+    "sys": "/sys",
+    "disks": ["/"],
+    "skipNet": false
+  },
+  "checks": [
+    {
+      "name": "resolver",
+      "kind": "dns",
+      "display": "status",
+      "liveness": true,
+      "downAfter": 40,
+      "upAfter": 1,
+      "timeout": "2s",
+      "server": "web",
+      "query": "barnacle.test",
+      "type": "A",
+      "expected": "192.0.2.10"
+    },
+    {
+      "name": "web",
+      "kind": "http",
+      "display": "status",
+      "liveness": true,
+      "downAfter": 40,
+      "upAfter": 1,
+      "timeout": "5s",
+      "url": "https://web/index.html",
+      "method": "GET",
+      "status": [200],
+      "skipVerify": true,
+      "match": {
+        "kind": "substring",
+        "expr": "barnacle-ok"
+      },
+      "slow": {
+        "warn": 1000,
+        "critical": 3000
+      },
+      "certDays": {
+        "warn": 20,
+        "critical": 7
+      }
+    }
+  ],
   "targets": [
     {
       "name": "up",
