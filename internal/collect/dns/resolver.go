@@ -29,7 +29,10 @@ func (stdResolver) Resolve(ctx context.Context, query Query) (Answer, error) {
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 			var dialer net.Dialer
-			return dialer.DialContext(ctx, "udp", addr)
+			// A dual-stack UDP dial can pick an unreachable IPv6 address and
+			// wait out the whole check. A hostname or an IPv4 server uses
+			// IPv4. An IPv6 literal still uses IPv6.
+			return dialer.DialContext(ctx, queryNetwork(addr), addr)
 		},
 	}
 	switch query.Type {
@@ -107,6 +110,17 @@ func notFound(err error) (Answer, error) {
 		return Answer{NXDOMAIN: true}, nil
 	}
 	return Answer{}, err
+}
+
+func queryNetwork(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "udp4"
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+		return "udp6"
+	}
+	return "udp4"
 }
 
 func serverAddr(server string) (string, error) {

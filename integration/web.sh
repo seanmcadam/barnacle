@@ -1,12 +1,12 @@
 #!/bin/sh
-# HTTPS target and DNS resolver for the service-check job.
+# HTTPS target for the service-check job.
 # The certificate is created at start and is valid for 30 days, which is
-# what the cert-days assertion allows. dnsmasq answers barnacle.test with
-# 192.0.2.10 so the DNS check can require that expected address.
-# Port 5353, not 53: Docker redirects UDP 53 to its embedded resolver.
+# what the cert-days assertion allows. DNS for this container's name is
+# the compose resolver at 127.0.0.11, not a server on this container:
+# Docker redirects UDP 53, and a dnsmasq on another port never saw a query.
 set -eu
 
-apk add --no-cache openssl dnsmasq
+apk add --no-cache openssl
 
 mkdir -p /srv
 printf 'barnacle-ok\n' > /srv/index.html
@@ -21,14 +21,6 @@ else
   openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem -days 30 -nodes -subj /CN=web
 fi
 openssl x509 -in /tmp/cert.pem -noout -enddate
-
-dnsmasq --no-daemon --no-resolv --address=/barnacle.test/192.0.2.10 --listen-address=0.0.0.0 --port=5353 --log-queries &
-dns_pid=$!
-sleep 0.3
-if ! kill -0 "$dns_pid"; then
-  echo "dnsmasq exited" >&2
-  exit 1
-fi
 
 cd /srv
 exec openssl s_server -accept 443 -cert /tmp/cert.pem -key /tmp/key.pem -WWW -quiet

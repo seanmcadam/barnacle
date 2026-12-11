@@ -4,7 +4,8 @@
 # inside the container. The host port is ephemeral.
 #
 # The snmp profile adds snmpd and Grafana. The ping job does not enable it.
-# web serves HTTPS with a 30-day certificate and DNS for barnacle.test.
+# web serves HTTPS with a 30-day certificate. DNS looks up its name
+# through the compose resolver.
 
 name: barnacle-ci
 

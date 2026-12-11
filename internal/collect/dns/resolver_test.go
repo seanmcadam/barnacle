@@ -41,6 +41,15 @@ func TestServerAddr(t *testing.T) {
 	}
 }
 
+func TestQueryNetwork(t *testing.T) {
+	if queryNetwork("192.0.2.53:53") != "udp4" || queryNetwork("dns.example:53") != "udp4" {
+		t.Fatal("ipv4 or hostname")
+	}
+	if queryNetwork("[2001:db8::1]:53") != "udp6" {
+		t.Fatal("ipv6")
+	}
+}
+
 func TestNotFound(t *testing.T) {
 	answer, err := notFound(&net.DNSError{IsNotFound: true})
 	if err != nil || !answer.NXDOMAIN {
