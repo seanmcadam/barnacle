@@ -44,6 +44,7 @@ type preflightPage struct {
 	Refused string
 	Polling string
 	Keys    []string
+	CSRF    string
 }
 
 type preflightJSON struct {
@@ -55,7 +56,9 @@ type preflightJSON struct {
 }
 
 func (s *Server) preflightPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "preflight", s.blankPreflight())
+	page := s.blankPreflight()
+	page.CSRF = s.csrfToken(w, r)
+	s.render(w, "preflight", page)
 }
 
 func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +152,7 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 	page.Saved = saved
 	page.Refused = refused
 	page.Polling = polling
+	page.CSRF = s.csrfToken(w, r)
 	s.render(w, "preflight", page)
 }
 
@@ -160,6 +164,7 @@ func (s *Server) preflightError(w http.ResponseWriter, r *http.Request, status i
 	page := s.blankPreflight()
 	page.Form = form
 	page.Error = msg
+	page.CSRF = s.csrfToken(w, r)
 	s.renderStatus(w, status, "preflight", page)
 }
 

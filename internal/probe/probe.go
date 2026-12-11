@@ -1,0 +1,597 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+// Package probe discovers monitors for one host (requirement 9).
+//
+// Run walks the steps in requirement 9.2 and returns suggested monitors
+// as checkboxes. It does not write the config. The caller merges the
+// checked suggestions and saves through internal/config. Network, SNMP,
+// and time sit behind Transport so tests pass a fake. SSH preflight is
+// the same internal/preflight used before a monitor is saved.
+package probe
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/parse"
+	"github.com/seanmcadam/barnacle/internal/preflight"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+const (
+	// DefaultTimeout bounds one probe.
+	DefaultTimeout = 15 * time.Second
+	// StarlinkAddr is the dish gRPC endpoint from requirement 9.2.
+	StarlinkAddr = "192.168.100.1:9200"
+	// RateWindow is the per-host gap between probes.
+	RateWindow = 10 * time.Second
+
+	// Starting thresholds. They are off until the operator checks the box.
+	latencyWarn = 50
+	latencyCrit = 200
+	lossWarn    = 5
+	lossCrit    = 20
+	bwWarn      = 1_000_000
+	bwCrit      = 10_000_000
+	slowWarn    = 500
+	slowCrit    = 2000
+	certWarn    = 30
+	certCrit    = 7
+)
+
+// TCPPorts and UDPPorts are the common ports from requirement 9.2.
+var (
+	TCPPorts = []int{22, 53, 80, 443, 8080, 8443, 9100, 9200}
+	UDPPorts = []int{161, 53}
+)
+
+// ErrLimited is returned when a probe for the same host is requested
+// again before RateWindow has elapsed.
+var ErrLimited = errors.New("probe: rate limited")
+
+// SNMPFacts is what an agent returned. Passwords are not part of the
+// suggestion shown to the browser; they stay on the in-memory suggestion
+// so a checked box can be saved.
+type SNMPFacts struct {
+	SysDescr      string
+	SysObjectID   string
+	SysName       string
+	Interfaces    []string
+	HostResources bool
+	Port          int
+	Version       string
+	Community     string
+	User          string
+	AuthProtocol  string
+	AuthPass      string
+	PrivProtocol  string
+	PrivPass      string
+}
+
+// HTTPFacts is one HTTP or HTTPS response.
+type HTTPFacts struct {
+	Status   int
+	Server   string
+	Title    string
+	CertDays float64
+	CertOK   bool
+	Err      string
+}
+
+// Transport is the network used by a probe. The live implementation dials.
+// Tests pass a fake.
+type Transport interface {
+	Ping(ctx context.Context, host string) (parse.Burst, error)
+	Reverse(ctx context.Context, host string) (string, error)
+	TCPOpen(ctx context.Context, host string, port int) (bool, error)
+	UDPOpen(ctx context.Context, host string, port int) (bool, error)
+	SNMP(ctx context.Context, host string, port int, cfg config.Config) (SNMPFacts, error)
+	Banner(ctx context.Context, host string, port int) (string, error)
+	HTTP(ctx context.Context, rawURL string) (HTTPFacts, error)
+	DNS(ctx context.Context, server string) (bool, error)
+	Starlink(ctx context.Context, addr string) (bool, error)
+}
+
+// Options is one requested probe.
+type Options struct {
+	Host         string
+	Config       config.Config
+	Transport    Transport
+	Runner       ssh.Runner
+	Signer       gossh.Signer
+	Public       string
+	KeyID        string
+	Timeout      time.Duration
+	StarlinkAddr string
+}
+
+// Step is one line of the probe log.
+type Step struct {
+	Name   string `json:"name"`
+	Detail string `json:"detail"`
+	Err    string `json:"err,omitempty"`
+}
+
+// ThresholdOffer is the starting-threshold checkbox on a suggestion.
+type ThresholdOffer struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// Suggestion is one monitor the operator can add.
+type Suggestion struct {
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"`
+	Title     string            `json:"title"`
+	Detail    string            `json:"detail"`
+	Device    string            `json:"device"`
+	Threshold *ThresholdOffer   `json:"threshold,omitempty"`
+	Preflight *preflight.Report `json:"preflight,omitempty"`
+	Blocked   string            `json:"blocked,omitempty"`
+	Target    config.Target     `json:"-"`
+	Check     *config.Check     `json:"-"`
+	Starlink  bool              `json:"-"`
+}
+
+// Report is the probe result. Suggestions are not saved.
+type Report struct {
+	Host        string       `json:"host"`
+	Device      string       `json:"device"`
+	Steps       []Step       `json:"steps"`
+	Suggestions []Suggestion `json:"suggestions"`
+}
+
+// Run executes the probe steps. A failed step is recorded and the walk
+// continues. A nil transport is an error.
+func Run(ctx context.Context, opt Options) (Report, error) {
+	if opt.Transport == nil {
+		return Report{}, errors.New("probe: no transport")
+	}
+	if opt.Host == "" {
+		return Report{}, errors.New("probe: empty host")
+	}
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
+	timeout := opt.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	report := Report{Host: opt.Host}
+	rev, revErr := opt.Transport.Reverse(ctx, opt.Host)
+	if revErr != nil {
+		report.step("reverse", "", revErr)
+	} else {
+		report.step("reverse", rev, nil)
+	}
+	report.Device = deviceName(opt.Host, rev)
+
+	burst, err := opt.Transport.Ping(ctx, opt.Host)
+	if err != nil {
+		report.step("ping", "", err)
+	} else if burst.Reachable {
+		report.step("ping", fmt.Sprintf("reachable avg %.1f ms", burst.Avg), nil)
+		report.Suggestions = append(report.Suggestions, pingSuggestion(report.Device, opt.Host))
+	} else {
+		report.step("ping", "no reply", nil)
+	}
+
+	tcp := map[int]bool{}
+	var tcpDetail []string
+	for _, port := range TCPPorts {
+		open, openErr := opt.Transport.TCPOpen(ctx, opt.Host, port)
+		if openErr != nil {
+			report.step(fmt.Sprintf("tcp/%d", port), "", openErr)
+			continue
+		}
+		tcp[port] = open
+		if open {
+			tcpDetail = append(tcpDetail, fmt.Sprintf("%d", port))
+		}
+	}
+	report.step("tcp", strings.Join(tcpDetail, ","), nil)
+
+	udp := map[int]bool{}
+	var udpDetail []string
+	for _, port := range UDPPorts {
+		open, openErr := opt.Transport.UDPOpen(ctx, opt.Host, port)
+		if openErr != nil {
+			report.step(fmt.Sprintf("udp/%d", port), "", openErr)
+			continue
+		}
+		udp[port] = open
+		if open {
+			udpDetail = append(udpDetail, fmt.Sprintf("%d", port))
+		}
+	}
+	report.step("udp", strings.Join(udpDetail, ","), nil)
+
+	report.snmp(ctx, opt, udp[161])
+	report.ssh(ctx, opt, tcp[22])
+	report.http(ctx, opt, tcp)
+	report.dns(ctx, opt, udp[53] || tcp[53])
+	report.starlink(ctx, opt)
+	return report, nil
+}
+
+func (r *Report) step(name, detail string, err error) {
+	st := Step{Name: name, Detail: detail}
+	if err != nil {
+		st.Err = err.Error()
+	}
+	r.Steps = append(r.Steps, st)
+}
+
+func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) {
+	ports := snmpPorts(opt.Host, opt.Config, portOpen)
+	if len(ports) == 0 {
+		r.step("snmp", "port closed", nil)
+		return
+	}
+	var facts SNMPFacts
+	var last error
+	for _, port := range ports {
+		got, err := opt.Transport.SNMP(ctx, opt.Host, port, opt.Config)
+		if err != nil {
+			last = err
+			continue
+		}
+		facts = got
+		last = nil
+		break
+	}
+	if last != nil && !portOpen {
+		r.step("snmp", "", last)
+		return
+	}
+	if last != nil {
+		r.step("snmp", "port open", last)
+		facts.Port = 161
+		facts.Version = config.SNMPV2c
+		facts.Community = "public"
+	} else {
+		detail := facts.SysDescr
+		if facts.SysName != "" {
+			detail = facts.SysName + " " + detail
+		}
+		if facts.HostResources {
+			detail = strings.TrimSpace(detail + " host-resources")
+		}
+		r.step("snmp", strings.TrimSpace(detail), nil)
+	}
+	if facts.Port == 0 {
+		facts.Port = ports[0]
+	}
+	r.Suggestions = append(r.Suggestions, snmpSuggestion(r.Device, opt.Host, facts))
+}
+
+func (r *Report) ssh(ctx context.Context, opt Options, open bool) {
+	if !open {
+		r.step("ssh", "port closed", nil)
+		return
+	}
+	banner, err := opt.Transport.Banner(ctx, opt.Host, config.DefaultSSHPort)
+	if err != nil {
+		r.step("ssh", "port open", err)
+		banner = ""
+	} else {
+		r.step("ssh", strings.TrimSpace(banner), nil)
+	}
+	sug := sshSuggestion(r.Device, opt.Host, banner, opt)
+	if opt.Signer != nil && opt.Runner != nil {
+		timeout := 8 * time.Second
+		if deadline, ok := ctx.Deadline(); ok {
+			if remain := time.Until(deadline); remain < timeout {
+				timeout = remain
+			}
+		}
+		if timeout < time.Second {
+			timeout = time.Second
+		}
+		pf, pfErr := preflight.Run(ctx, opt.Runner, preflight.Request{
+			Address: opt.Host,
+			Port:    config.DefaultSSHPort,
+			User:    sug.Target.SSH.User,
+			Profile: sug.Target.SSH.Profile,
+			Signer:  opt.Signer,
+			Public:  opt.Public,
+			Timeout: timeout,
+		})
+		if pfErr != nil {
+			sug.Blocked = pfErr.Error()
+			r.step("preflight", "", pfErr)
+		} else {
+			sug.Preflight = &pf
+			sug.Target.SSH.HostKey = pf.Pin
+			if err := preflight.AllowSave(pf, true); err != nil {
+				sug.Blocked = err.Error()
+			}
+			r.step("preflight", pf.Pin, nil)
+		}
+	} else {
+		sug.Blocked = "add an SSH key and run preflight before saving"
+	}
+	r.Suggestions = append(r.Suggestions, sug)
+}
+
+func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) {
+	type site struct {
+		port int
+		url  string
+		name string
+	}
+	sites := []site{
+		{80, "http://" + opt.Host + "/", "http"},
+		{443, "https://" + opt.Host + "/", "https"},
+		{8080, "http://" + opt.Host + ":8080/", "http-8080"},
+		{8443, "https://" + opt.Host + ":8443/", "https-8443"},
+		{9100, "http://" + opt.Host + ":9100/metrics", "metrics"},
+	}
+	var found []string
+	for _, site := range sites {
+		if !tcp[site.port] {
+			continue
+		}
+		facts, err := opt.Transport.HTTP(ctx, site.url)
+		detail := fmt.Sprintf("%s status %d", site.url, facts.Status)
+		if facts.Server != "" {
+			detail += " server " + facts.Server
+		}
+		if facts.Title != "" {
+			detail += " title " + facts.Title
+		}
+		if err != nil {
+			r.step("http/"+site.name, detail, err)
+		} else if facts.Err != "" {
+			r.step("http/"+site.name, detail, errors.New(facts.Err))
+		} else {
+			r.step("http/"+site.name, detail, nil)
+		}
+		found = append(found, site.name)
+		r.Suggestions = append(r.Suggestions, httpSuggestion(r.Device, site.name, site.url, facts))
+	}
+	if len(found) == 0 {
+		r.step("http", "no open http port", nil)
+	}
+}
+
+func (r *Report) dns(ctx context.Context, opt Options, open bool) {
+	if !open {
+		r.step("dns", "port closed", nil)
+		return
+	}
+	ok, err := opt.Transport.DNS(ctx, opt.Host)
+	if err != nil {
+		r.step("dns", "", err)
+	} else if ok {
+		r.step("dns", "resolver answered", nil)
+	} else {
+		r.step("dns", "no answer", nil)
+		return
+	}
+	r.Suggestions = append(r.Suggestions, dnsSuggestion(r.Device, opt.Host))
+}
+
+func (r *Report) starlink(ctx context.Context, opt Options) {
+	addr := opt.StarlinkAddr
+	if addr == "" {
+		addr = StarlinkAddr
+	}
+	ok, err := opt.Transport.Starlink(ctx, addr)
+	if err != nil {
+		r.step("starlink", addr, err)
+		return
+	}
+	if !ok {
+		r.step("starlink", addr+" no dish", nil)
+		return
+	}
+	r.step("starlink", "Starlink device present", nil)
+	r.Suggestions = append(r.Suggestions, starlinkSuggestion())
+}
+
+func snmpPorts(host string, cfg config.Config, portOpen bool) []int {
+	var ports []int
+	if portOpen {
+		ports = append(ports, config.DefaultSNMPPort)
+	}
+	seen := map[int]bool{config.DefaultSNMPPort: portOpen}
+	for _, target := range cfg.Targets {
+		if target.SNMP == nil || !sameHost(target.Address, host) {
+			continue
+		}
+		port := target.SNMP.Port
+		if port == 0 {
+			port = config.DefaultSNMPPort
+		}
+		if seen[port] {
+			continue
+		}
+		seen[port] = true
+		ports = append(ports, port)
+	}
+	return ports
+}
+
+func sameHost(a, b string) bool {
+	return strings.EqualFold(strings.TrimSuffix(a, "."), strings.TrimSuffix(b, "."))
+}
+
+func deviceName(host, reverse string) string {
+	raw := strings.TrimSuffix(reverse, ".")
+	if raw == "" {
+		raw = host
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	name := strings.Trim(b.String(), "-.")
+	if name == "" || name == config.HostName {
+		name = "device"
+	}
+	if len(name) > 64 {
+		name = name[:64]
+	}
+	return name
+}
+
+func pingSuggestion(device, host string) Suggestion {
+	return Suggestion{
+		ID:     "ping",
+		Kind:   "ping",
+		Title:  "Ping " + host,
+		Detail: "fping reachability",
+		Device: device,
+		Threshold: &ThresholdOffer{
+			ID:    "ping-threshold",
+			Label: "starting latency and loss thresholds",
+		},
+		Target: config.Target{Name: device, Address: host},
+	}
+}
+
+func snmpSuggestion(device, host string, facts SNMPFacts) Suggestion {
+	ifaces := facts.Interfaces
+	if len(ifaces) == 0 {
+		ifaces = []string{"eth0"}
+	}
+	if len(ifaces) > 8 {
+		ifaces = ifaces[:8]
+	}
+	snmp := &config.SNMP{
+		Port:         facts.Port,
+		Version:      facts.Version,
+		Community:    facts.Community,
+		User:         facts.User,
+		AuthProtocol: facts.AuthProtocol,
+		AuthPass:     facts.AuthPass,
+		PrivProtocol: facts.PrivProtocol,
+		PrivPass:     facts.PrivPass,
+	}
+	for _, name := range ifaces {
+		snmp.Interfaces = append(snmp.Interfaces, config.Interface{Name: name})
+	}
+	if snmp.Version == "" {
+		snmp.Version = config.SNMPV2c
+	}
+	if snmp.Port == 0 {
+		snmp.Port = config.DefaultSNMPPort
+	}
+	if snmp.Version == config.SNMPV2c && snmp.Community == "" {
+		snmp.Community = "public"
+	}
+	detail := facts.SysDescr
+	if detail == "" {
+		detail = fmt.Sprintf("UDP %d", snmp.Port)
+	}
+	return Suggestion{
+		ID:     "snmp",
+		Kind:   "snmp",
+		Title:  "SNMP " + host,
+		Detail: detail,
+		Device: device,
+		Threshold: &ThresholdOffer{
+			ID:    "snmp-threshold",
+			Label: "starting bandwidth threshold",
+		},
+		Target: config.Target{Name: device, Address: host, SNMP: snmp},
+	}
+}
+
+func sshSuggestion(device, host, banner string, opt Options) Suggestion {
+	profile := config.ProfileLinux
+	low := strings.ToLower(banner)
+	switch {
+	case strings.Contains(low, "windows"):
+		profile = config.ProfileWindows
+	case strings.Contains(low, "darwin"):
+		profile = config.ProfileMacOS
+	}
+	user := "barnacle"
+	return Suggestion{
+		ID:     "ssh",
+		Kind:   "ssh",
+		Title:  "SSH " + host,
+		Detail: strings.TrimSpace(banner),
+		Device: device,
+		Target: config.Target{
+			Name: device, Address: host,
+			SSH: &config.SSH{
+				User: user, Port: config.DefaultSSHPort, KeyID: opt.KeyID, Profile: profile,
+			},
+		},
+	}
+}
+
+func httpSuggestion(device, name, rawURL string, facts HTTPFacts) Suggestion {
+	check := config.Check{
+		Name:    device + "-" + name,
+		Kind:    config.KindHTTP,
+		URL:     rawURL,
+		Display: config.DisplayStatus,
+	}
+	if strings.HasPrefix(rawURL, "https://") {
+		check.SkipVerify = true
+	}
+	sug := Suggestion{
+		ID:     "http-" + name,
+		Kind:   "http",
+		Title:  rawURL,
+		Detail: fmt.Sprintf("status %d", facts.Status),
+		Device: device,
+		Check:  &check,
+		Threshold: &ThresholdOffer{
+			ID:    "http-" + name + "-threshold",
+			Label: "starting response-time threshold",
+		},
+	}
+	if facts.CertOK {
+		sug.Detail = fmt.Sprintf("status %d, certificate %.0f days", facts.Status, facts.CertDays)
+	}
+	return sug
+}
+
+func dnsSuggestion(device, host string) Suggestion {
+	return Suggestion{
+		ID:     "dns",
+		Kind:   "dns",
+		Title:  "DNS " + host,
+		Detail: "resolver check for example.com",
+		Device: device,
+		Check: &config.Check{
+			Name: device + "-dns", Kind: config.KindDNS, Server: host,
+			Query: "example.com", Display: config.DisplayStatus,
+		},
+	}
+}
+
+func starlinkSuggestion() Suggestion {
+	return Suggestion{
+		ID:       "starlink",
+		Kind:     "starlink",
+		Title:    "Starlink device present",
+		Detail:   StarlinkAddr,
+		Device:   "starlink",
+		Starlink: true,
+		Target:   config.Target{Name: "starlink", Address: "192.168.100.1"},
+	}
+}

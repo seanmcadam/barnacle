@@ -35,6 +35,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
+	"github.com/seanmcadam/barnacle/internal/probe"
 	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
@@ -77,6 +78,15 @@ type Options struct {
 	SSH *ssh.Slots
 	// Runner dials SSH for preflight. Nil uses the real client.
 	Runner ssh.Runner
+	// Apply reloads collectors after a config save. Nil only updates the file.
+	Apply ApplyFunc
+	// Configs is the named-config directory shared with scripts/dev.sh.
+	// Empty uses config.NamedDir of ConfigPath.
+	Configs string
+	// Transport is the probe network. Nil dials for real.
+	Transport probe.Transport
+	// Password installs an SSH monitoring key. Nil dials with a password.
+	Password ssh.PasswordRunner
 }
 
 // Server serves the web UI. It reads the store and does not poll.
@@ -95,6 +105,12 @@ type Server struct {
 	keys       keystore.KeyStore
 	sshSlots   *ssh.Slots
 	runner     ssh.Runner
+	password   ssh.PasswordRunner
+	apply      ApplyFunc
+	configs    string
+	transport  probe.Transport
+	limiter    *probe.Limiter
+	held       probeHold
 	mu         sync.RWMutex
 	reach      grafanaCache
 	tmpl       *template.Template
@@ -137,6 +153,11 @@ func New(opt Options) (*Server, error) {
 		keys:       opt.Keys,
 		sshSlots:   opt.SSH,
 		runner:     opt.Runner,
+		password:   opt.Password,
+		apply:      opt.Apply,
+		configs:    opt.Configs,
+		transport:  opt.Transport,
+		limiter:    probe.NewLimiter(probe.RateWindow, clk),
 		tmpl:       tmpl,
 		static:     http.FileServer(http.FS(sub)),
 	}
@@ -213,6 +234,37 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /preflight", s.preflightPage)
 	protected.HandleFunc("POST /preflight", s.preflightPost)
 	protected.HandleFunc("POST /api/preflight", s.preflightPost)
+	protected.HandleFunc("POST /preflight/install", s.installPost)
+	protected.HandleFunc("POST /api/preflight/install", s.installPost)
+	protected.HandleFunc("GET /config", s.configPage)
+	protected.HandleFunc("POST /config/general", s.configGeneral)
+	protected.HandleFunc("POST /config/auth", s.configAuth)
+	protected.HandleFunc("POST /config/host", s.configHost)
+	protected.HandleFunc("POST /config/target", s.configTarget)
+	protected.HandleFunc("POST /config/target/delete", s.configTargetDelete)
+	protected.HandleFunc("POST /config/check", s.configCheck)
+	protected.HandleFunc("POST /config/check/delete", s.configCheckDelete)
+	protected.HandleFunc("POST /config/syslog", s.configSyslog)
+	protected.HandleFunc("POST /config/traps", s.configTraps)
+	protected.HandleFunc("POST /config/rule", s.configRule)
+	protected.HandleFunc("POST /config/rule/delete", s.configRuleDelete)
+	protected.HandleFunc("GET /config/download", s.configDownload)
+	protected.HandleFunc("POST /config/export", s.configExport)
+	protected.HandleFunc("POST /config/upload", s.configUpload)
+	protected.HandleFunc("POST /config/history/restore", s.configRestore)
+	protected.HandleFunc("POST /config/named/save", s.configNamedSave)
+	protected.HandleFunc("POST /config/named/restore", s.configNamedRestore)
+	protected.HandleFunc("GET /api/config", s.configDownload)
+	protected.HandleFunc("POST /api/config/target", s.configTarget)
+	protected.HandleFunc("GET /api/config/history", s.configHistory)
+	protected.HandleFunc("POST /api/config/history/restore", s.configRestore)
+	protected.HandleFunc("POST /api/config/named", s.configNamedSave)
+	protected.HandleFunc("POST /api/config/named/restore", s.configNamedRestore)
+	protected.HandleFunc("GET /probe", s.probePage)
+	protected.HandleFunc("POST /probe", s.probePost)
+	protected.HandleFunc("POST /probe/apply", s.probeApply)
+	protected.HandleFunc("POST /api/probe", s.probePost)
+	protected.HandleFunc("POST /api/probe/apply", s.probeApply)
 
 	root := http.NewServeMux()
 	root.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -276,10 +328,23 @@ func (s *Server) logf(format string, args ...any) {
 func (s *Server) now() time.Time { return s.clock.Now() }
 
 func (s *Server) location() *time.Location {
-	if s.loc != nil {
-		return s.loc
+	s.mu.RLock()
+	loc := s.loc
+	s.mu.RUnlock()
+	if loc != nil {
+		return loc
 	}
 	return time.Local
+}
+
+func (s *Server) namedDir() string {
+	if s.configs != "" {
+		return s.configs
+	}
+	if s.path == "" {
+		return ""
+	}
+	return config.NamedDir(s.path)
 }
 
 func (s *Server) interval() time.Duration {

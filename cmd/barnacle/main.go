@@ -32,6 +32,9 @@ import (
 	"syscall"
 
 	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect/ping"
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore/fs"
 	"github.com/seanmcadam/barnacle/internal/storage"
@@ -113,6 +116,20 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 		logger.Print(err)
 		return 1
 	}
+	webSrv.SetApply((&engine{
+		sched:  sched,
+		recs:   recs,
+		store:  store,
+		clk:    clk,
+		logger: logger,
+		slots:  slots,
+		keys:   keys,
+		pinger: ping.Exec{},
+		dialer: snmp.GoSNMP{},
+		runner: ssh.ClientRunner{},
+		bound:  cfg,
+		listen: listenAddress(cfg, opt),
+	}).Apply)
 	if ctx.Err() == nil {
 		for _, rec := range recs {
 			if err := rec.Bind(); err != nil {

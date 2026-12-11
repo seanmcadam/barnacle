@@ -1,0 +1,281 @@
+{{define "config"}}{{template "head" .}}
+<main class="page">
+<h1>Config</h1>
+<p><a href="/">Home</a> · <a href="/probe">Probe</a> · <a href="/preflight">Preflight</a> · <a href="/keys">Keys</a></p>
+{{if .Warning}}<p class="warnbox">{{.Warning}}</p>{{end}}
+{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{range .Restart}}<p class="warnbox">{{.}}</p>{{end}}
+
+<section>
+<h2>General</h2>
+<form method="post" action="/config/general">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Timezone <input name="timezone" value="{{.Config.Timezone}}"></label>
+<label>Clock
+<select name="clock">
+<option value="24" {{if eq .Config.Clock "24"}}selected{{end}}>24-hour</option>
+<option value="12" {{if eq .Config.Clock "12"}}selected{{end}}>12-hour</option>
+</select>
+</label>
+<label>Listen <input name="listen" value="{{.Config.Listen}}"></label>
+<label>Storage path <input name="storagePath" value="{{.Config.StoragePath}}"></label>
+<label>Interval <input name="interval" value="{{.Config.Interval}}"></label>
+<label>Notifier
+<select name="notifier"><option value="null" {{if eq .Config.Notifier "null"}}selected{{end}}>null</option></select>
+</label>
+<label>Graph renderer
+<select name="graphRenderer">
+<option value="native" {{if eq .Config.GraphRenderer "native"}}selected{{end}}>native</option>
+<option value="grafana" {{if eq .Config.GraphRenderer "grafana"}}selected{{end}}>grafana</option>
+</select>
+</label>
+<label>Grafana URL <input name="grafanaUrl" value="{{.Config.Grafana.URL}}"></label>
+<label>Grafana org <input name="grafanaOrg" value="{{.Config.Grafana.OrgID}}" inputmode="numeric"></label>
+<label>Dashboard <input name="grafanaDashboard" value="{{.Config.Grafana.DashboardUID}}"></label>
+<label><input type="checkbox" name="grafanaEmbed" value="1" {{if .Config.Grafana.AllowEmbedding}}checked{{end}}> Allow embedding</label>
+<label>Ping count <input name="pingCount" value="{{.Config.Ping.Count}}" inputmode="numeric"></label>
+<label>Ping period <input name="pingPeriod" value="{{.Config.Ping.Period}}"></label>
+<label>Ping timeout <input name="pingTimeout" value="{{.Config.Ping.Timeout}}"></label>
+<button type="submit">Save general</button>
+</form>
+</section>
+
+<section>
+<h2>Authentication</h2>
+<p>Changes are saved and take effect after restart. The editor stays on the current listen address.</p>
+<form method="post" action="/config/auth">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Mode
+<select name="mode">
+<option value="none" {{if eq .Config.Auth.Mode "none"}}selected{{end}}>none</option>
+<option value="local" {{if eq .Config.Auth.Mode "local"}}selected{{end}}>local</option>
+</select>
+</label>
+{{range .Config.Auth.Users}}
+<p>
+<input type="hidden" name="hash" value="{{.PasswordHash}}">
+<label>User <input name="user" value="{{.Name}}"></label>
+<label>New password <input name="password" type="password" autocomplete="new-password"></label>
+<label><input type="checkbox" name="delete" value="{{.Name}}"> Delete</label>
+</p>
+{{end}}
+<p>
+<label>Add user <input name="user"></label>
+<label>Password <input name="password" type="password" autocomplete="new-password"></label>
+<input type="hidden" name="hash" value="">
+</p>
+<button type="submit">Save authentication</button>
+</form>
+</section>
+
+<section>
+<h2>Host</h2>
+<form method="post" action="/config/host">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label><input type="checkbox" name="enabled" value="1" {{if .Config.Host.Enabled}}checked{{end}}> Enabled</label>
+<label>Proc <input name="proc" value="{{.Config.Host.Proc}}"></label>
+<label>Sys <input name="sys" value="{{.Config.Host.Sys}}"></label>
+<label>Disks <input name="disks" value="{{range $i, $d := .Config.Host.Disks}}{{if $i}}, {{end}}{{$d}}{{end}}"></label>
+<label><input type="checkbox" name="skipNet" value="1" {{if .Config.Host.SkipNet}}checked{{end}}> Skip network</label>
+<button type="submit">Save host</button>
+</form>
+</section>
+
+<section>
+<h2>Targets</h2>
+{{range .Config.Targets}}
+<form method="post" action="/config/target/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<p>{{.Name}} {{.Address}} <button type="submit">Delete</button></p>
+</form>
+{{end}}
+<h3>Add or replace a target</h3>
+<form method="post" action="/config/target">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Name <input name="name" required></label>
+<label>Address <input name="address" required></label>
+<label>Display
+<select name="display">
+<option value="status">status</option>
+<option value="graph">graph</option>
+</select>
+</label>
+<label>Down after <input name="downAfter" inputmode="numeric"></label>
+<label>Up after <input name="upAfter" inputmode="numeric"></label>
+<label>Latency warn <input name="latencyWarn"></label>
+<label>Latency critical <input name="latencyCritical"></label>
+<label>Loss warn <input name="lossWarn"></label>
+<label>Loss critical <input name="lossCritical"></label>
+<fieldset>
+<legend>SNMP</legend>
+<label><input type="checkbox" name="snmp" value="1"> Enable</label>
+<label>Version
+<select name="snmpVersion"><option value="2c">2c</option><option value="3">3</option></select>
+</label>
+<label>Community <input name="community"></label>
+<label>Port <input name="snmpPort" inputmode="numeric"></label>
+<label>User <input name="snmpUser"></label>
+<label>Auth protocol <input name="authProtocol"></label>
+<label>Auth password <input name="authPass" type="password"></label>
+<label>Priv protocol <input name="privProtocol"></label>
+<label>Priv password <input name="privPass" type="password"></label>
+<label>Interface <input name="iface" value="eth0"></label>
+<label><input type="checkbox" name="ifaceMetric" value="in"> in</label>
+<label><input type="checkbox" name="ifaceMetric" value="out"> out</label>
+</fieldset>
+<fieldset>
+<legend>SSH</legend>
+<p><a href="/preflight">Run preflight</a> before saving a new SSH monitor. A fail is not saved. <a href="/preflight">Install key</a> uses a one-time password and then runs preflight again.</p>
+<label><input type="checkbox" name="ssh" value="1"> Enable</label>
+<label>User <input name="sshUser"></label>
+<label>Port <input name="sshPort" inputmode="numeric"></label>
+<label>Key
+<select name="keyId">
+<option value=""></option>
+{{range .Keys}}<option value="{{.}}">{{.}}</option>{{end}}
+</select>
+</label>
+<label>Profile
+<select name="profile">
+<option value="linux">linux</option>
+<option value="macos">macos</option>
+<option value="windows">windows</option>
+</select>
+</label>
+<label>Host key pin <input name="hostKey"></label>
+<label>From <input name="from"></label>
+<label><input type="checkbox" name="warnAck" value="1"> Acknowledge warnings</label>
+<label><input type="checkbox" name="smart" value="1"> SMART</label>
+<label>SMART interval <input name="smartInterval" placeholder="1h"></label>
+</fieldset>
+<button type="submit">Save target</button>
+</form>
+</section>
+
+<section>
+<h2>Checks</h2>
+{{range .Config.Checks}}
+<form method="post" action="/config/check/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<p>{{.Name}} {{.Kind}} <button type="submit">Delete</button></p>
+</form>
+{{end}}
+<form method="post" action="/config/check">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Name <input name="name" required></label>
+<label>Kind
+<select name="kind"><option value="dns">dns</option><option value="http">http</option></select>
+</label>
+<label>Server <input name="server"></label>
+<label>Query <input name="query"></label>
+<label>Type <input name="type" placeholder="A"></label>
+<label>URL <input name="url"></label>
+<label>Method <input name="method" placeholder="GET"></label>
+<label>Status <input name="status" placeholder="200"></label>
+<label><input type="checkbox" name="liveness" value="1"> Liveness</label>
+<label><input type="checkbox" name="skipVerify" value="1"> Skip TLS verify</label>
+<label>Match kind <input name="matchKind" placeholder="substring"></label>
+<label>Match expression <input name="matchExpr"></label>
+<button type="submit">Save check</button>
+</form>
+</section>
+
+<section>
+<h2>Syslog</h2>
+<form method="post" action="/config/syslog">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label><input type="checkbox" name="enabled" value="1" {{if .SyslogOn}}checked{{end}}> Enabled</label>
+<label>UDP <input name="udp" value="{{.Config.Syslog.UDP}}"></label>
+<label>TCP <input name="tcp" value="{{.Config.Syslog.TCP}}"></label>
+<button type="submit">Save syslog</button>
+</form>
+</section>
+
+<section>
+<h2>SNMP traps</h2>
+<form method="post" action="/config/traps">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label><input type="checkbox" name="enabled" value="1" {{if .TrapsOn}}checked{{end}}> Enabled</label>
+<label>Listen <input name="listen" value="{{.Config.Traps.Listen}}"></label>
+<label>Community <input name="community" value="{{.Config.Traps.Community}}"></label>
+<label>v3 user <input name="user" value="{{.Config.Traps.User}}"></label>
+<label>Auth protocol <input name="authProtocol" value="{{.Config.Traps.AuthProtocol}}"></label>
+<label>Auth password <input name="authPass" type="password" value="{{.Config.Traps.AuthPass}}"></label>
+<label>Priv protocol <input name="privProtocol" value="{{.Config.Traps.PrivProtocol}}"></label>
+<label>Priv password <input name="privPass" type="password" value="{{.Config.Traps.PrivPass}}"></label>
+<label>Engine ID <input name="engineId" value="{{.Config.Traps.EngineID}}"></label>
+<button type="submit">Save traps</button>
+</form>
+</section>
+
+<section>
+<h2>Rules</h2>
+{{range .Config.Rules}}
+<form method="post" action="/config/rule/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<p>{{.Name}} <button type="submit">Delete</button></p>
+</form>
+{{end}}
+<form method="post" action="/config/rule">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Name <input name="name" required></label>
+<label>Host <input name="host"></label>
+<label>Severity <input name="severity" inputmode="numeric"></label>
+<label>Facility <input name="facility" inputmode="numeric"></label>
+<label>OID <input name="oid"></label>
+<label>Message <input name="message"></label>
+<button type="submit">Save rule</button>
+</form>
+</section>
+
+<section>
+<h2>Download and upload</h2>
+<p><a href="/config/download">Download config</a></p>
+<form method="post" action="/config/export">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label><input type="checkbox" name="include" value="1"> Include keys</label>
+<label>Passphrase <input name="passphrase" type="password" autocomplete="new-password"></label>
+<button type="submit">Download with keys</button>
+</form>
+<form method="post" action="/config/upload" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>File <input type="file" name="file" required></label>
+<label>Passphrase <input name="passphrase" type="password"></label>
+<button type="submit">Upload</button>
+</form>
+</section>
+
+<section>
+<h2>Previous versions</h2>
+{{if .History}}
+{{range .History}}
+<form method="post" action="/config/history/restore">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="id" value="{{.ID}}">
+<p><code>{{.ID}}</code> <button type="submit">Restore</button></p>
+</form>
+{{end}}
+{{else}}<p class="empty">No previous versions yet.</p>{{end}}
+</section>
+
+<section>
+<h2>Named configs</h2>
+<p>These are the files <code>scripts/dev.sh config list</code> shows.</p>
+{{range .Named}}<p>{{.}}</p>{{end}}
+<form method="post" action="/config/named/save">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Name <input name="name" required></label>
+<button type="submit">Save active as name</button>
+</form>
+<form method="post" action="/config/named/restore">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Name <input name="name" required></label>
+<button type="submit">Restore named config</button>
+</form>
+</section>
+</main>
+{{template "foot" .}}{{end}}

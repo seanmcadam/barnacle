@@ -1,0 +1,307 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package probe_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
+	"github.com/seanmcadam/barnacle/internal/collect/ssh/fake"
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/parse"
+	"github.com/seanmcadam/barnacle/internal/probe"
+	pfake "github.com/seanmcadam/barnacle/internal/probe/fake"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+func TestProbe(t *testing.T) {
+	t.Run("probe: closed ports do not suggest SSH or SNMP", func(t *testing.T) {
+		report := run(t, &pfake.Transport{})
+		for _, sug := range report.Suggestions {
+			if sug.Kind == "ssh" || sug.Kind == "snmp" {
+				t.Fatalf("suggestion %+v", sug)
+			}
+		}
+	})
+
+	t.Run("probe: an open 161 suggests SNMP and a starting threshold checkbox", func(t *testing.T) {
+		tr := &pfake.Transport{
+			UDP: map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				SysDescr: "test agent", Interfaces: []string{"eth0"},
+				Port: 161, Version: config.SNMPV2c, Community: "public",
+			},
+		}
+		report := run(t, tr)
+		sug := find(t, report, "snmp")
+		if sug.Threshold == nil || sug.Threshold.ID == "" {
+			t.Fatalf("threshold %+v", sug.Threshold)
+		}
+	})
+
+	t.Run("probe: checked suggestions merge into config", func(t *testing.T) {
+		tr := &pfake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 12},
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				Interfaces: []string{"eth0"}, Port: 161, Version: config.SNMPV2c, Community: "public",
+			},
+		}
+		report := run(t, tr)
+		next, err := probe.Merge(config.Default(), report.Suggestions, []string{"ping", "snmp"}, []string{"snmp-threshold"}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(next.Targets) != 1 || next.Targets[0].SNMP == nil {
+			t.Fatalf("%+v", next.Targets)
+		}
+		bw := next.Targets[0].SNMP.Interfaces[0].Bandwidth
+		if bw == nil || bw.Warn == 0 {
+			t.Fatal("threshold was not applied")
+		}
+	})
+
+	t.Run("probe: an SSH suggestion includes the 5.5.2 preflight result", func(t *testing.T) {
+		report := sshProbe(t, false)
+		sug := find(t, report, "ssh")
+		if sug.Preflight == nil || len(sug.Preflight.Checks) == 0 {
+			t.Fatalf("%+v", sug)
+		}
+		if sug.Blocked != "" {
+			t.Fatal(sug.Blocked)
+		}
+		next, err := probe.Merge(keyed(t), report.Suggestions, []string{"ssh"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.Targets[0].SSH == nil || next.Targets[0].SSH.HostKey == "" {
+			t.Fatalf("%+v", next.Targets[0].SSH)
+		}
+	})
+
+	t.Run("probe: a preflight fail is not saved", func(t *testing.T) {
+		report := sshProbe(t, true)
+		sug := find(t, report, "ssh")
+		if sug.Preflight == nil || sug.Blocked == "" {
+			t.Fatalf("%+v", sug)
+		}
+		if _, err := probe.Merge(keyed(t), report.Suggestions, []string{"ssh"}, nil, true); err == nil {
+			t.Fatal("failed preflight was saved")
+		}
+	})
+
+	t.Run("probe: a second probe inside the rate-limit window is refused", func(t *testing.T) {
+		clk := clock.NewFake(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+		lim := probe.NewLimiter(probe.RateWindow, clk)
+		if err := lim.Allow("192.0.2.1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := lim.Allow("192.0.2.1"); !errors.Is(err, probe.ErrLimited) {
+			t.Fatalf("second %v", err)
+		}
+		if err := lim.Allow("192.0.2.2"); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(probe.RateWindow)
+		if err := lim.Allow("192.0.2.1"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("probe: the Starlink step against a stub gRPC server finishes and records that a dish answered", func(t *testing.T) {
+		addr := stubGRPC(t)
+		ok, err := probe.DialStarlink(context.Background(), addr)
+		if err != nil || !ok {
+			t.Fatalf("stub ok=%v err=%v", ok, err)
+		}
+		tr := &pfake.Transport{Dish: true}
+		report, err := probe.Run(context.Background(), probe.Options{
+			Host: "192.0.2.10", Transport: tr, StarlinkAddr: addr,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sug := find(t, report, "starlink")
+		if sug.Title != "Starlink device present" {
+			t.Fatalf("%+v", sug)
+		}
+	})
+
+	t.Run("probe: the Starlink step times out cleanly when nothing listens", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.Copy(io.Discard, conn)
+			_ = conn.Close()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		ok, err := probe.DialStarlink(ctx, ln.Addr().String())
+		if ok || err == nil {
+			t.Fatalf("ok=%v err=%v", ok, err)
+		}
+		tr := &pfake.Transport{DishErr: err}
+		report, runErr := probe.Run(context.Background(), probe.Options{
+			Host: "192.0.2.10", Transport: tr,
+		})
+		if runErr != nil {
+			t.Fatal(runErr)
+		}
+		for _, sug := range report.Suggestions {
+			if sug.Kind == "starlink" {
+				t.Fatal("timed out dish was suggested")
+			}
+		}
+		saw := false
+		for _, step := range report.Steps {
+			if step.Name == "starlink" && step.Err != "" {
+				saw = true
+			}
+		}
+		if !saw {
+			t.Fatalf("steps %+v", report.Steps)
+		}
+	})
+}
+
+func run(t *testing.T, tr probe.Transport) probe.Report {
+	t.Helper()
+	report, err := probe.Run(context.Background(), probe.Options{Host: "192.0.2.10", Transport: tr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func find(t *testing.T, report probe.Report, id string) probe.Suggestion {
+	t.Helper()
+	for _, sug := range report.Suggestions {
+		if sug.ID == id {
+			return sug
+		}
+	}
+	t.Fatalf("missing %s in %+v", id, report.Suggestions)
+	return probe.Suggestion{}
+}
+
+func keyed(t *testing.T) config.Config {
+	t.Helper()
+	cfg := config.Default()
+	cfg.KeyStore.Keys = []config.KeyRef{{ID: "pi"}}
+	return cfg
+}
+
+func sshProbe(t *testing.T, failDF bool) probe.Report {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := gossh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := gossh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := linuxOut(t)
+	if failDF {
+		sections, err := ssh.PollSections(ssh.ProfileLinux)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, section := range sections {
+			if section.Name == "df" {
+				out[section.Command] = []byte("not df\n")
+			}
+		}
+	}
+	tr := &pfake.Transport{TCP: map[int]bool{22: true}, Ident: "SSH-2.0-OpenSSH_9.0"}
+	report, err := probe.Run(context.Background(), probe.Options{
+		Host: "192.0.2.20", Transport: tr, Runner: &fake.Runner{Key: host.PublicKey(), Out: out},
+		Signer: signer, KeyID: "pi",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func linuxOut(t *testing.T) map[string][]byte {
+	t.Helper()
+	sections, err := ssh.PollSections(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	osCmd, err := ssh.OSCommand(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := ssh.RootCommand(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := map[string][]byte{
+		"loadavg": []byte("0.1 0.2 0.3 1/2 3\n"),
+		"stat":    []byte("cpu  1 0 1 10 0 0 0 0\n"),
+		"meminfo": []byte("MemTotal: 1000 kB\nMemAvailable: 400 kB\n"),
+		"netdev":  []byte("eth0: 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0\n"),
+		"df":      []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 40 50 45% /\n"),
+	}
+	out := map[string][]byte{osCmd: []byte("Linux\n"), root: []byte("1000\n")}
+	for _, section := range sections {
+		out[section.Command] = bodies[section.Name]
+	}
+	return out
+}
+
+func stubGRPC(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				buf := make([]byte, 24)
+				_, _ = io.ReadFull(conn, buf)
+				// HTTP/2 SETTINGS, length 0, type 4. A gRPC server sends this
+				// immediately after the connection preface.
+				_, _ = conn.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0, 0})
+			}(conn)
+		}
+	}()
+	return ln.Addr().String()
+}

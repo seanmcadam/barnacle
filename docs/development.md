@@ -15,18 +15,27 @@ LAN addresses:
 ```text
 ${XDG_DATA_HOME:-$HOME/.local/share}/barnacle-dev/
   config/config.json    active config, mounted at /config/config.json
+  config/history/       previous active files, kept by the editor
   config/keys/          key store, mounted at /config/keys
   data/                 metric store when storagePath is /data
-  configs/<name>.json   named configs
+  configs/<name>.json   named configs, mounted at /configs
   stack.env             port, bind address, Grafana, host-stat mounts
 ```
 
 `BARNACLE_DEV_DIR` moves that directory. `local/` inside the checkout is
 gitignored if you point the variable there. Do not commit files from it.
 Saved configs are pretty JSON, the same bytes `barnacle check --print`
-writes. A later config editor can read and write `config/config.json` and
-`configs/<name>.json` directly. Restart the process after replacing the
-active file. `scripts/dev.sh restart` does that.
+writes. The config editor at `/config` reads and writes the active file
+and `configs/<name>.json` directly, so a name saved in the browser is
+the same file `scripts/dev.sh config list` prints, and a name created
+with `config new` shows up in the editor. `scripts/dev.sh config restore`
+still restarts the container. A save from the editor does not: targets,
+checks, host stats, ping settings, rules, and trap credentials are polled
+on the next interval. The HTTP listen address, storage path, authentication,
+and the syslog and trap sockets stay as they were until restart. Previous
+copies of the active file are kept in `config/history/` (twenty files).
+Restore one from the editor. `dev.sh restart` still reloads the process
+after you replace the active file by hand.
 
 `barnacle check` validates one file and does not create it, open the
 store, or start collectors. `scripts/dev.sh` runs that command in the
@@ -110,6 +119,45 @@ scripts/dev.sh config import lan-backup lan.json
 the container is up. `import` only stores a named file. `export` writes
 one JSON file, or `-` for stdout. `config check` validates the active
 file, or a path you pass.
+
+## Config editor
+
+Open `http://127.0.0.1:8080/config` (the same listen address as the rest
+of the UI). The page edits targets, SSH, SNMP, checks, host stats,
+syslog, traps, rules, the notifier, and the other sections. Save uses
+the same validation as `barnacle check`, then replaces the active file
+by writing a temporary file in the config directory and renaming it. A
+bind mount of the file alone, rather than the directory, still fails
+with the directory-mount error. Each different save keeps the previous
+bytes in `config/history/`. The page lists those revisions and can make
+one active again. Twenty revisions are kept.
+
+"Save active as name" writes `configs/<name>.json`. That is the directory
+`scripts/dev.sh config list` reads, mounted at `/configs` in the dev
+container. Restoring a name from the editor makes it the active file
+and applies it without restarting the container. `dev.sh config restore`
+still restarts.
+
+Targets, checks, host stats, the ping burst, the poll interval, alert
+rules, and trap credentials apply on the next poll or the next packet.
+Changing `listen`, `storagePath`, `auth`, or the syslog and trap socket
+addresses is saved and takes effect after a restart. The process keeps
+serving the editor on the address it already bound. New SSH monitors
+need a host-key pin from `/preflight` before they can be saved. A
+preflight failure is not saved.
+
+`/probe` runs the discovery steps against a host or IP before anything
+is written. Checked suggestions are merged into the config. A second
+probe of the same host inside ten seconds is refused.
+
+On the preflight page, Install key asks for a login user and a password.
+Those fields start empty. The password is used for one SSH session and
+is not written to the config, the metric store, or the log. Over plain
+HTTP the request is accepted only from a loopback address. Use HTTPS
+before sending a password to a Barnacle that listens beyond localhost.
+The password can install the monitoring key for a different account
+with `sudo -S`, and the smartctl sudoers drop-in when SMART is selected.
+Windows targets are not supported yet.
 
 ## Stop
 

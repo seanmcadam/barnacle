@@ -135,6 +135,51 @@ func (r *Receiver) Close() error {
 	return err
 }
 
+// SetRules replaces the alert rules. The socket stays open.
+func (r *Receiver) SetRules(rules []alert.Rule) {
+	cp := append([]alert.Rule(nil), rules...)
+	r.mu.Lock()
+	r.Rules = cp
+	r.mu.Unlock()
+}
+
+// SetDevices replaces the interface map used for linkUp and linkDown.
+func (r *Receiver) SetDevices(devices []Device) {
+	cp := make([]Device, len(devices))
+	for i, dev := range devices {
+		dev.Ifaces = append([]Iface(nil), dev.Ifaces...)
+		cp[i] = dev
+	}
+	r.mu.Lock()
+	r.Devices = cp
+	r.mu.Unlock()
+}
+
+// SetSecurity replaces the v1, v2c, and v3 credentials.
+func (r *Receiver) SetSecurity(sec parse.Security) {
+	r.mu.Lock()
+	r.Security = sec
+	r.mu.Unlock()
+}
+
+func (r *Receiver) rules() []alert.Rule {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]alert.Rule(nil), r.Rules...)
+}
+
+func (r *Receiver) devices() []Device {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Device(nil), r.Devices...)
+}
+
+func (r *Receiver) security() parse.Security {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Security
+}
+
 func (r *Receiver) serve(ctx context.Context, conn listen.PacketConn) error {
 	buf := make([]byte, parse.MaxSyslog)
 	for {
@@ -163,7 +208,7 @@ func (r *Receiver) serve(ctx context.Context, conn listen.PacketConn) error {
 }
 
 func (r *Receiver) ingest(ctx context.Context, payload []byte, addr net.Addr) error {
-	decoded, err := parse.ParseTrap(payload, r.Security)
+	decoded, err := parse.ParseTrap(payload, r.security())
 	if err != nil {
 		return err
 	}
@@ -187,7 +232,7 @@ func (r *Receiver) ingest(ctx context.Context, payload []byte, addr net.Addr) er
 		return err
 	}
 	if r.Alerts != nil {
-		for _, al := range alert.MatchTrap(r.Rules, event, alert.TrapText(event)) {
+		for _, al := range alert.MatchTrap(r.rules(), event, alert.TrapText(event)) {
 			if err := r.Alerts.Alert(ctx, al); err != nil {
 				return err
 			}
@@ -213,21 +258,22 @@ func (r *Receiver) applyLink(ctx context.Context, decoded parse.Trap, addr net.A
 	if !ok {
 		return nil
 	}
-	resolved := r.resolve(ctx)
-	target, ok := MatchInterface(r.Devices, candidates(addr, decoded.Agent), resolved, index)
+	devices := r.devices()
+	resolved := r.resolve(ctx, devices)
+	target, ok := MatchInterface(devices, candidates(addr, decoded.Agent), resolved, index)
 	if !ok {
 		return nil
 	}
 	return r.Links.ApplyLink(ctx, target, up, now)
 }
 
-func (r *Receiver) resolve(ctx context.Context) map[string][]net.IP {
+func (r *Receiver) resolve(ctx context.Context, devices []Device) map[string][]net.IP {
 	out := map[string][]net.IP{}
 	resolver := r.Resolver
 	if resolver == nil {
 		resolver = GoResolver{}
 	}
-	for _, dev := range r.Devices {
+	for _, dev := range devices {
 		if dev.Address == "" || net.ParseIP(dev.Address) != nil {
 			continue
 		}

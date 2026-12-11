@@ -49,17 +49,28 @@ func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, log
 }
 
 func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger, pinger ping.Pinger, dialer snmp.Dialer, slots *ssh.Slots, runner ssh.Runner) (*collect.Scheduler, error) {
-	n, err := notifierFrom(cfg, logger)
+	interval, cols, policies, n, err := planCollectors(cfg, store, clk, logger, pinger, dialer, slots, runner)
 	if err != nil {
 		return nil, err
+	}
+	return collect.New(collect.Options{
+		Store: store, Notifier: n, Clock: clk, Interval: interval,
+		Collectors: cols, Policies: policies, Log: logger,
+	})
+}
+
+func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger, pinger ping.Pinger, dialer snmp.Dialer, slots *ssh.Slots, runner ssh.Runner) (time.Duration, []collect.Collector, map[string]collect.Policy, notify.Notifier, error) {
+	n, err := notifierFrom(cfg, logger)
+	if err != nil {
+		return 0, nil, nil, nil, err
 	}
 	interval, err := cfg.PollInterval()
 	if err != nil {
-		return nil, err
+		return 0, nil, nil, nil, err
 	}
 	count, period, timeout, err := cfg.Ping.Burst()
 	if err != nil {
-		return nil, err
+		return 0, nil, nil, nil, err
 	}
 	cols := make([]collect.Collector, 0, len(cfg.Targets)+len(cfg.Checks)+1)
 	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(cfg.Checks)+1)
@@ -74,26 +85,26 @@ func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock,
 			Clock:   clk,
 		})
 		if err != nil {
-			return nil, err
+			return 0, nil, nil, nil, err
 		}
 		parts := []collect.Collector{pingCol}
 		if target.SNMP != nil {
 			snmpCol, err := snmpCollector(target, dialer, clk)
 			if err != nil {
-				return nil, err
+				return 0, nil, nil, nil, err
 			}
 			parts = append(parts, snmpCol)
 		}
 		if target.SSH != nil {
 			sshCol, err := sshCollector(target, slots, runner, clk)
 			if err != nil {
-				return nil, err
+				return 0, nil, nil, nil, err
 			}
 			parts = append(parts, sshCol)
 			if target.SSH.SMART != nil && target.SSH.SMART.Enabled {
 				smartCol, err := smartCollector(target, slots, runner, clk)
 				if err != nil {
-					return nil, err
+					return 0, nil, nil, nil, err
 				}
 				parts = append(parts, smartCol)
 			}
@@ -111,7 +122,7 @@ func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock,
 	for _, check := range cfg.Checks {
 		col, err := checkCollector(check, clk)
 		if err != nil {
-			return nil, err
+			return 0, nil, nil, nil, err
 		}
 		cols = append(cols, col)
 		policies[check.Name] = policyForCheck(check)
@@ -126,20 +137,12 @@ func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock,
 			Clock:   clk,
 		})
 		if err != nil {
-			return nil, err
+			return 0, nil, nil, nil, err
 		}
 		cols = append(cols, host)
 		policies[config.HostName] = collect.Policy{DownAfter: 1, UpAfter: 1}
 	}
-	return collect.New(collect.Options{
-		Store:      store,
-		Notifier:   n,
-		Clock:      clk,
-		Interval:   interval,
-		Collectors: cols,
-		Policies:   policies,
-		Log:        logger,
-	})
+	return interval, cols, policies, n, nil
 }
 
 // joined runs ping for liveness and the other collectors for samples.
@@ -425,6 +428,13 @@ func policyForCheck(check config.Check) collect.Policy {
 	return policy
 }
 
+func namedConfigDir(path string) string {
+	if dir := os.Getenv("BARNACLE_CONFIGS"); dir != "" {
+		return dir
+	}
+	return config.NamedDir(path)
+}
+
 func buildWeb(cfg config.Config, path string, store storage.Store, clk clock.Clock, persistent bool, logger *log.Logger, keys keystore.KeyStore, slots *ssh.Slots) (*web.Server, error) {
 	loc, err := timefmt.LoadZone(cfg.Timezone)
 	if err != nil {
@@ -448,9 +458,12 @@ func buildWeb(cfg config.Config, path string, store storage.Store, clk clock.Clo
 		SSH:        slots,
 		Runner:     ssh.ClientRunner{},
 		Extra: []web.StatusItem{
+			{Class: "status-editor", Text: "config", Href: "/config"},
+			{Class: "status-probe", Text: "probe", Href: "/probe"},
 			{Class: "status-keys", Text: "keys", Href: "/keys"},
 			{Class: "status-preflight", Text: "preflight", Href: "/preflight"},
 		},
+		Configs: namedConfigDir(path),
 	})
 }
 

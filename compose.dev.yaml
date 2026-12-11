@@ -34,6 +34,10 @@ services:
       BARNACLE_LISTEN: ${BARNACLE_DEV_BIND:-127.0.0.1}:${BARNACLE_DEV_PORT:-8080}
     volumes:
       - ${BARNACLE_DEV_DIR}/config:/config
+      # Named configs are the same files scripts/dev.sh config list reads.
+      # The process sees them at /configs because the active file is
+      # /config/config.json.
+      - ${BARNACLE_DEV_DIR}/configs:/configs
       - ${BARNACLE_DEV_DIR}/data:/data
     restart: unless-stopped
     logging:

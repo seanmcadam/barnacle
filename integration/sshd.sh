@@ -17,8 +17,14 @@ if ! id barnacle >/dev/null 2>&1; then
 fi
 # adduser locks the account (shadow password '!'). OpenSSH 10 refuses
 # public-key login for that lock. '*' disables the password and still
-# allows pubkey authentication. PasswordAuthentication stays off.
+# allows pubkey authentication.
 sed -i 's/^barnacle:!:/barnacle:*:/' /etc/shadow
+if ! id admin >/dev/null 2>&1; then
+  adduser -D -s /bin/sh admin
+fi
+printf '%s\n' 'admin:ci-install-secret' | chpasswd
+printf '%s\n' 'admin ALL=(ALL) ALL' 'Defaults:admin !requiretty' > /etc/sudoers.d/admin
+chmod 440 /etc/sudoers.d/admin
 mkdir -p /home/barnacle/.ssh
 chmod 700 /home/barnacle/.ssh
 if [ ! -f /home/barnacle/.ssh/authorized_keys ]; then
@@ -30,15 +36,13 @@ chown -R barnacle:barnacle /home/barnacle
 cp /opt/smartctl.sh /usr/sbin/smartctl
 chown root:root /usr/sbin/smartctl
 chmod 755 /usr/sbin/smartctl
-printf '%s\n' 'barnacle ALL=(root) NOPASSWD: /usr/sbin/smartctl' > /etc/sudoers.d/barnacle
-chmod 440 /etc/sudoers.d/barnacle
-
 cat > /etc/ssh/sshd_config <<'EOF'
 Port 22
 HostKey /etc/ssh/keys/ssh_host_ed25519_key
 PermitRootLogin no
-PasswordAuthentication no
+PasswordAuthentication yes
 KbdInteractiveAuthentication no
+UsePAM no
 PubkeyAuthentication yes
 AuthorizedKeysFile .ssh/authorized_keys
 UseDNS no

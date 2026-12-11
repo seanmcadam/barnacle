@@ -1,0 +1,429 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/keystore"
+)
+
+const maxUpload = 1 << 20
+
+type configView struct {
+	Title    string
+	Error    string
+	Notice   string
+	Restart  []string
+	CSRF     string
+	Warning  string
+	SyslogOn bool
+	TrapsOn  bool
+	Config   config.Config
+	History  []config.Revision
+	Named    []string
+	Keys     []string
+}
+
+type saveBody struct {
+	OK        bool     `json:"ok"`
+	Error     string   `json:"error,omitempty"`
+	Restart   []string `json:"restart,omitempty"`
+	Revisions []string `json:"revisions,omitempty"`
+}
+
+func (s *Server) configPage(w http.ResponseWriter, r *http.Request) {
+	s.render(w, "config", s.configView(w, r, "", nil))
+}
+
+func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText string, note *ApplyResult) configView {
+	cfg := s.config()
+	view := configView{
+		Title:    "Config",
+		Error:    errText,
+		CSRF:     s.csrfToken(w, r),
+		SyslogOn: cfg.Syslog.On(),
+		TrapsOn:  cfg.Traps.On(),
+		Config:   cfg,
+	}
+	if cfg.HasInlinePrivateKey() {
+		view.Warning = "This config contains an inline private key. A download can log in as that key."
+	}
+	if note != nil {
+		view.Restart = note.Restart
+		if errText == "" {
+			view.Notice = "Saved."
+		}
+	}
+	if revs, err := config.ListHistory(s.path); err == nil {
+		view.History = revs
+	}
+	if dir := s.namedDir(); dir != "" {
+		if names, err := config.ListNamed(dir); err == nil {
+			view.Named = names
+		}
+	}
+	for _, key := range cfg.KeyStore.Keys {
+		view.Keys = append(view.Keys, key.ID)
+	}
+	return view
+}
+
+func (s *Server) configGeneral(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyGeneral)
+}
+
+func (s *Server) configAuth(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyAuth)
+}
+
+func (s *Server) configHost(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyHost)
+}
+
+func (s *Server) configSyslog(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applySyslog)
+}
+
+func (s *Server) configTraps(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyTraps)
+}
+
+func (s *Server) configRule(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyRule)
+}
+
+func (s *Server) configCheck(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyCheck)
+}
+
+func (s *Server) configTarget(w http.ResponseWriter, r *http.Request) {
+	if wantsAPI(r) {
+		if err := checkAPI(r); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		var target config.Target
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxUpload)).Decode(&target); err != nil {
+			writeSave(w, ApplyResult{}, err)
+			return
+		}
+		note, err := s.commit(r.Context(), func(cfg *config.Config) error {
+			return upsertTarget(cfg, target)
+		})
+		writeSave(w, note, err)
+		return
+	}
+	s.postSection(w, r, applyTarget)
+}
+
+func (s *Server) configTargetDelete(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, func(cfg *config.Config, v url.Values) error {
+		return deleteTarget(cfg, v.Get("name"))
+	})
+}
+
+func (s *Server) configCheckDelete(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, func(cfg *config.Config, v url.Values) error {
+		return deleteCheck(cfg, v.Get("name"))
+	})
+}
+
+func (s *Server) configRuleDelete(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, func(cfg *config.Config, v url.Values) error {
+		return deleteRule(cfg, v.Get("name"))
+	})
+}
+
+func (s *Server) postSection(w http.ResponseWriter, r *http.Request, fn func(*config.Config, url.Values) error) {
+	if err := s.readForm(r); err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	note, err := s.commit(r.Context(), func(cfg *config.Config) error {
+		return fn(cfg, r.Form)
+	})
+	s.finishConfig(w, r, note, err)
+}
+
+func (s *Server) configDownload(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		if err := checkAPI(r); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+	}
+	cfg := s.config()
+	doc, err := config.Marshal(cfg)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if cfg.HasInlinePrivateKey() {
+		w.Header().Set("X-Barnacle-Warning", "inline private key")
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		w.Header().Set("Content-Disposition", `attachment; filename="config.json"`)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(doc)
+}
+
+func (s *Server) configExport(w http.ResponseWriter, r *http.Request) {
+	if err := s.readForm(r); err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	cfg := s.config()
+	pass := r.FormValue("passphrase")
+	if flagOn(r.FormValue("include")) && pass == "" {
+		s.failConfig(w, r, errors.New("passphrase is required"))
+		return
+	}
+	doc, err := keystore.Export(cfg, s.keys, pass)
+	if err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	if doc.WarnInline {
+		w.Header().Set("X-Barnacle-Warning", "inline private key")
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="config.json"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(doc.Document)
+}
+
+func (s *Server) configUpload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	if err := r.ParseMultipartForm(maxUpload); err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	if err := checkFormCSRF(r); err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxUpload))
+	if err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	s.restoreDocument(w, r, data, r.FormValue("passphrase"))
+}
+
+func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request, data []byte, pass string) {
+	bundle, err := config.UnmarshalBundle(data)
+	if err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	if bundle.Keys != nil {
+		if pass == "" {
+			s.failConfig(w, r, errors.New("passphrase is required"))
+			return
+		}
+		if s.keys == nil {
+			s.failConfig(w, r, errors.New("keystore: restore requires a key store"))
+			return
+		}
+		if err := keystore.Restore(data, pass, s.keys); err != nil {
+			s.failConfig(w, r, err)
+			return
+		}
+	}
+	note, err := s.commit(r.Context(), func(cfg *config.Config) error {
+		*cfg = bundle.Config
+		return cfg.Validate()
+	})
+	s.finishConfig(w, r, note, err)
+}
+
+func (s *Server) configHistory(w http.ResponseWriter, r *http.Request) {
+	if err := checkAPI(r); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	revs, err := config.ListHistory(s.path)
+	if err != nil {
+		writeSave(w, ApplyResult{}, err)
+		return
+	}
+	body := saveBody{OK: true}
+	for _, rev := range revs {
+		body.Revisions = append(body.Revisions, rev.ID)
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
+func (s *Server) configRestore(w http.ResponseWriter, r *http.Request) {
+	id := ""
+	api := wantsAPI(r)
+	if api {
+		if err := checkAPI(r); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		var body struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxFormBytes)).Decode(&body); err != nil {
+			writeSave(w, ApplyResult{}, err)
+			return
+		}
+		id = body.ID
+	} else if err := s.readForm(r); err != nil {
+		s.failConfig(w, r, err)
+		return
+	} else {
+		id = r.FormValue("id")
+	}
+	cfg, err := config.ReadHistory(s.path, id)
+	if err != nil {
+		if api {
+			writeSave(w, ApplyResult{}, err)
+			return
+		}
+		s.failConfig(w, r, err)
+		return
+	}
+	note, err := s.commit(r.Context(), func(dst *config.Config) error {
+		*dst = cfg
+		return dst.Validate()
+	})
+	if api {
+		writeSave(w, note, err)
+		return
+	}
+	s.finishConfig(w, r, note, err)
+}
+
+func (s *Server) configNamedSave(w http.ResponseWriter, r *http.Request) {
+	name, api, err := s.configName(r)
+	if err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	if err := config.SaveNamed(s.namedDir(), name, s.config()); err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	if api {
+		writeJSON(w, http.StatusOK, saveBody{OK: true})
+		return
+	}
+	view := s.configView(w, r, "", &ApplyResult{})
+	view.Notice = "Saved " + name + "."
+	s.render(w, "config", view)
+}
+
+func (s *Server) configNamedRestore(w http.ResponseWriter, r *http.Request) {
+	name, api, err := s.configName(r)
+	if err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	cfg, err := config.LoadNamed(s.namedDir(), name)
+	if err != nil {
+		s.failConfig(w, r, err)
+		return
+	}
+	note, err := s.commit(r.Context(), func(dst *config.Config) error {
+		*dst = cfg
+		return dst.Validate()
+	})
+	if api {
+		writeSave(w, note, err)
+		return
+	}
+	s.finishConfig(w, r, note, err)
+}
+
+func (s *Server) configName(r *http.Request) (string, bool, error) {
+	if wantsAPI(r) {
+		if err := checkAPI(r); err != nil {
+			return "", true, err
+		}
+		var body struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxFormBytes)).Decode(&body); err != nil {
+			return "", true, err
+		}
+		return body.Name, true, nil
+	}
+	if err := s.readForm(r); err != nil {
+		return "", false, err
+	}
+	return r.FormValue("name"), false, nil
+}
+
+func (s *Server) readForm(r *http.Request) error {
+	r.Body = http.MaxBytesReader(nil, r.Body, maxUpload)
+	if err := r.ParseForm(); err != nil {
+		return err
+	}
+	return checkFormCSRF(r)
+}
+
+func (s *Server) finishConfig(w http.ResponseWriter, r *http.Request, note ApplyResult, err error) {
+	if wantsAPI(r) {
+		writeSave(w, note, err)
+		return
+	}
+	if err != nil {
+		s.renderStatus(w, http.StatusBadRequest, "config", s.configView(w, r, err.Error(), nil))
+		return
+	}
+	s.render(w, "config", s.configView(w, r, "", &note))
+}
+
+func (s *Server) failConfig(w http.ResponseWriter, r *http.Request, err error) {
+	status := http.StatusBadRequest
+	if errors.Is(err, errCSRF) {
+		status = http.StatusForbidden
+	}
+	if wantsAPI(r) {
+		writeSave(w, ApplyResult{}, err)
+		return
+	}
+	s.renderStatus(w, status, "config", s.configView(w, r, err.Error(), nil))
+}
+
+func writeSave(w http.ResponseWriter, note ApplyResult, err error) {
+	body := saveBody{OK: err == nil, Restart: note.Restart}
+	status := http.StatusOK
+	if err != nil {
+		body.Error = err.Error()
+		status = http.StatusBadRequest
+		if errors.Is(err, errCSRF) {
+			status = http.StatusForbidden
+		}
+	}
+	writeJSON(w, status, body)
+}
+
+func wantsAPI(r *http.Request) bool {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		return true
+	}
+	return strings.Contains(r.Header.Get("Content-Type"), "application/json")
+}

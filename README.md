@@ -270,7 +270,9 @@ scripts/dev.sh down
 ```
 
 `config new` validates with `barnacle check` before it replaces the
-active file. `restore` restarts the container when it is up. The URL
+active file. `restore` restarts the container when it is up. The same
+files can be edited at `/config` in the browser, including a probe at
+`/probe`, without a restart for targets and checks. The URL
 printed by `up` is `http://127.0.0.1:8080/` unless `--port` is set.
 
 ## License

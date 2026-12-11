@@ -1,0 +1,431 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/keystore"
+	"github.com/seanmcadam/barnacle/internal/keystore/mem"
+	"github.com/seanmcadam/barnacle/internal/probe"
+	"github.com/seanmcadam/barnacle/internal/probe/fake"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
+)
+
+func TestEditorSections(t *testing.T) {
+	t.Run("editor: each config section rejects an invalid form and accepts a minimal valid one", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			valid   url.Values
+			invalid url.Values
+			apply   func(*config.Config, url.Values) error
+		}{
+			{
+				name:    "general",
+				valid:   url.Values{"interval": {"45s"}, "notifier": {"null"}},
+				invalid: url.Values{"notifier": {"email"}},
+				apply:   applyGeneral,
+			},
+			{
+				name:    "auth",
+				valid:   url.Values{"mode": {"none"}},
+				invalid: url.Values{"mode": {"local"}},
+				apply:   applyAuth,
+			},
+			{
+				name:    "host",
+				valid:   url.Values{"proc": {"/proc"}, "sys": {"/sys"}, "disks": {"/"}},
+				invalid: url.Values{"proc": {"proc"}, "sys": {"/sys"}, "disks": {"/"}},
+				apply:   applyHost,
+			},
+			{
+				name:    "target",
+				valid:   url.Values{"name": {"gw"}, "address": {"192.0.2.1"}},
+				invalid: url.Values{"name": {"gw"}, "address": {"bad host"}},
+				apply:   applyTarget,
+			},
+			{
+				name:    "check",
+				valid:   url.Values{"name": {"resolver"}, "kind": {"dns"}, "server": {"192.0.2.1"}, "query": {"example.com"}},
+				invalid: url.Values{"name": {"resolver"}, "kind": {"ftp"}},
+				apply:   applyCheck,
+			},
+			{
+				name:    "syslog",
+				valid:   url.Values{"enabled": {"1"}, "udp": {":514"}, "tcp": {":514"}},
+				invalid: url.Values{"enabled": {"1"}, "udp": {"nope"}, "tcp": {":514"}},
+				apply:   applySyslog,
+			},
+			{
+				name:    "traps",
+				valid:   url.Values{"enabled": {"1"}, "listen": {":162"}},
+				invalid: url.Values{"enabled": {"1"}, "listen": {"nope"}},
+				apply:   applyTraps,
+			},
+			{
+				name:    "rule",
+				valid:   url.Values{"name": {"disk"}, "host": {"nas"}},
+				invalid: url.Values{"name": {"everything"}},
+				apply:   applyRule,
+			},
+		}
+		for _, tc := range cases {
+			ok := config.Default()
+			if err := tc.apply(&ok, tc.valid); err != nil {
+				t.Fatalf("%s valid: %v", tc.name, err)
+			}
+			bad := config.Default()
+			if err := tc.apply(&bad, tc.invalid); err == nil {
+				t.Fatalf("%s invalid was accepted", tc.name)
+			}
+		}
+		cfg := config.Default()
+		cfg.KeyStore.Keys = []config.KeyRef{{ID: "pi"}}
+		err := applyTarget(&cfg, url.Values{
+			"name": {"pc"}, "address": {"192.0.2.20"}, "ssh": {"1"},
+			"sshUser": {"barnacle"}, "keyId": {"pi"}, "profile": {"linux"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "preflight") {
+			t.Fatalf("ssh without preflight: %v", err)
+		}
+	})
+}
+
+func TestEditorHTTP(t *testing.T) {
+	t.Run("editor: download matches MarshalIndent of the saved config, including the trailing newline", func(t *testing.T) {
+		h, path := editorHandler(t, config.Default())
+		res := editorGet(t, h, "/config/download")
+		body := readBody(t, res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d %s", res.StatusCode, body)
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(body, want) || !bytes.HasSuffix(body, []byte("\n")) {
+			t.Fatalf("download does not match the file")
+		}
+		again, err := config.Marshal(mustConfig(t, want))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(body, again) {
+			t.Fatal("download is not pretty JSON")
+		}
+	})
+
+	t.Run("editor: upload of that download round-trips", func(t *testing.T) {
+		h, path := editorHandler(t, config.Default())
+		res := editorGet(t, h, "/config")
+		token := csrfOf(t, res)
+		down := readBody(t, editorGet(t, h, "/config/download"))
+		up := upload(t, h, token, down, "")
+		if up.StatusCode != http.StatusOK {
+			t.Fatalf("upload %d %s", up.StatusCode, readBody(t, up))
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, down) {
+			t.Fatal("uploaded file differs")
+		}
+	})
+
+	t.Run("editor: a normal download contains no private key; an inline-key download sets the warning", func(t *testing.T) {
+		h, _ := editorHandler(t, config.Default())
+		res := editorGet(t, h, "/config/download")
+		body := readBody(t, res)
+		if bytes.Contains(body, []byte("PRIVATE KEY")) || res.Header.Get("X-Barnacle-Warning") != "" {
+			t.Fatal("normal download leaked a key")
+		}
+		cfg := config.Default()
+		cfg.KeyStore.Mode = config.ModeInline
+		cfg.KeyStore.InlineAck = true
+		mat, err := keystore.Generate("barnacle")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.KeyStore.Keys = []config.KeyRef{{ID: "pi", PrivateKey: string(mat.PrivatePEM)}}
+		h, _ = editorHandler(t, cfg)
+		res = editorGet(t, h, "/config/download")
+		body = readBody(t, res)
+		if !bytes.Contains(body, []byte("PRIVATE KEY")) {
+			t.Fatal("inline download omitted the key")
+		}
+		if res.Header.Get("X-Barnacle-Warning") == "" {
+			t.Fatal("inline download did not set the warning")
+		}
+		page := readBody(t, editorGet(t, h, "/config"))
+		if !bytes.Contains(page, []byte("inline private key")) || !bytes.Contains(page, []byte("Save target")) {
+			t.Fatal("editor page did not render")
+		}
+	})
+
+	t.Run("editor: include-keys asks for a passphrase and the restore path prompts", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.KeyStore.Keys = []config.KeyRef{{ID: "pi"}}
+		keys := mem.New()
+		mat, err := keystore.Generate("barnacle")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := keys.Put("pi", mat.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		h, _ := editorHandlerKeys(t, cfg, keys)
+		res := editorGet(t, h, "/config")
+		token := csrfOf(t, res)
+		missing := postFormCookie(t, h, "/config/export", token, url.Values{"include": {"1"}, "csrf": {token}})
+		if missing.StatusCode != http.StatusBadRequest || !bytes.Contains(readBody(t, missing), []byte("passphrase is required")) {
+			t.Fatalf("missing passphrase %d", missing.StatusCode)
+		}
+		exported := postFormCookie(t, h, "/config/export", token, url.Values{
+			"include": {"1"}, "csrf": {token}, "passphrase": {"correct horse"},
+		})
+		doc := readBody(t, exported)
+		if exported.StatusCode != http.StatusOK || bytes.Contains(doc, []byte("PRIVATE KEY")) {
+			t.Fatalf("export %d", exported.StatusCode)
+		}
+		if err := keys.Delete("pi"); err != nil {
+			t.Fatal(err)
+		}
+		refused := upload(t, h, token, doc, "")
+		if refused.StatusCode != http.StatusBadRequest || !bytes.Contains(readBody(t, refused), []byte("passphrase is required")) {
+			t.Fatalf("restore prompt %d %s", refused.StatusCode, readBody(t, refused))
+		}
+		if _, err := keys.Get("pi"); err == nil {
+			t.Fatal("wrong restore wrote a key")
+		}
+		restored := upload(t, h, token, doc, "correct horse")
+		if restored.StatusCode != http.StatusOK {
+			t.Fatalf("restore %d %s", restored.StatusCode, readBody(t, restored))
+		}
+		if _, err := keys.Get("pi"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("editor: a form without the csrf token is refused and the api requires its header", func(t *testing.T) {
+		h, path := editorHandler(t, config.Default())
+		res := postRaw(t, h, "/config/general", "interval=45s")
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("form status %d", res.StatusCode)
+		}
+		page := editorGet(t, h, "/config")
+		token := csrfOf(t, page)
+		ok := postFormCookie(t, h, "/config/general", token, url.Values{"csrf": {token}, "interval": {"45s"}, "notifier": {"null"}})
+		if ok.StatusCode != http.StatusOK {
+			t.Fatalf("valid form %d %s", ok.StatusCode, readBody(t, ok))
+		}
+		got := mustConfig(t, readFile(t, path))
+		if got.Interval != "45s" {
+			t.Fatalf("interval %s", got.Interval)
+		}
+		denied := postRaw(t, h, "/api/config/target", `{"name":"gw","address":"192.0.2.1"}`)
+		if denied.StatusCode != http.StatusForbidden {
+			t.Fatalf("api status %d", denied.StatusCode)
+		}
+		evil := apiJSON(t, h, "/api/config/target", `{"name":"gw","address":"192.0.2.1"}`, "https://evil.example")
+		if evil.StatusCode != http.StatusForbidden {
+			t.Fatalf("origin status %d", evil.StatusCode)
+		}
+		added := apiJSON(t, h, "/api/config/target", `{"name":"gw","address":"192.0.2.1"}`, "")
+		if added.StatusCode != http.StatusOK {
+			t.Fatalf("add %d %s", added.StatusCode, readBody(t, added))
+		}
+		second := apiJSON(t, h, "/api/config/target", `{"name":"nas","address":"192.0.2.2"}`, "")
+		if second.StatusCode != http.StatusOK {
+			t.Fatalf("second %d %s", second.StatusCode, readBody(t, second))
+		}
+		hist := apiJSON(t, h, "/api/config/history", "", "")
+		if hist.StatusCode != http.StatusOK {
+			t.Fatalf("history %d %s", hist.StatusCode, readBody(t, hist))
+		}
+		var listed saveBody
+		if err := json.Unmarshal(readBody(t, hist), &listed); err != nil {
+			t.Fatal(err)
+		}
+		if len(listed.Revisions) < 2 {
+			t.Fatalf("revisions %v", listed.Revisions)
+		}
+		restored := apiJSON(t, h, "/api/config/history/restore", `{"id":"`+listed.Revisions[0]+`"}`, "")
+		if restored.StatusCode != http.StatusOK {
+			t.Fatalf("restore %d %s", restored.StatusCode, readBody(t, restored))
+		}
+		final := mustConfig(t, readFile(t, path))
+		if len(final.Targets) != 1 || final.Targets[0].Name != "gw" {
+			t.Fatalf("targets %+v", final.Targets)
+		}
+	})
+
+	t.Run("probe: a second probe inside the rate-limit window is refused", func(t *testing.T) {
+		h, _ := editorHandler(t, config.Default())
+		body := `{"host":"192.0.2.10"}`
+		first := apiJSON(t, h, "/api/probe", body, "")
+		if first.StatusCode != http.StatusOK {
+			t.Fatalf("probe %d %s", first.StatusCode, readBody(t, first))
+		}
+		second := apiJSON(t, h, "/api/probe", body, "")
+		if second.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("second probe %d %s", second.StatusCode, readBody(t, second))
+		}
+		if !bytes.Contains(readBody(t, second), []byte(probe.ErrLimited.Error())) {
+			t.Fatal("rate-limit text missing")
+		}
+	})
+}
+
+func editorHandler(t *testing.T, cfg config.Config) (http.Handler, string) {
+	t.Helper()
+	return editorHandlerKeys(t, cfg, nil)
+}
+
+func editorHandlerKeys(t *testing.T, cfg config.Config, keys keystore.KeyStore) (http.Handler, string) {
+	t.Helper()
+	if cfg.Timezone == "" {
+		cfg.Timezone = "UTC"
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Unmarshal(readFile(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := timefmt.LoadZone("UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	srv, err := New(Options{
+		Store: f.store, Config: loaded, Clock: f.clk, Location: loc,
+		Auth: f.authn, ConfigPath: path, Configs: filepath.Join(dir, "configs"),
+		Keys: keys, Transport: &fake.Transport{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv.Handler(), path
+}
+
+func editorGet(t *testing.T, h http.Handler, path string) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	return do(t, h, req)
+}
+
+func csrfOf(t *testing.T, res *http.Response) string {
+	t.Helper()
+	for _, c := range res.Cookies() {
+		if c.Name == csrfCookie {
+			return c.Value
+		}
+	}
+	t.Fatal("missing csrf cookie")
+	return ""
+}
+
+func postFormCookie(t *testing.T, h http.Handler, path, token string, form url.Values) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	return do(t, h, req)
+}
+
+func postRaw(t *testing.T, h http.Handler, path, body string) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return do(t, h, req)
+}
+
+func apiJSON(t *testing.T, h http.Handler, path, body, origin string) *http.Response {
+	t.Helper()
+	method := http.MethodPost
+	if path == "/api/config/history" || path == "/api/config" {
+		method = http.MethodGet
+	}
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Barnacle-Request", "1")
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	return do(t, h, req)
+}
+
+func upload(t *testing.T, h http.Handler, token string, doc []byte, pass string) *http.Response {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, err := w.CreateFormFile("file", "config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("csrf", token); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("passphrase", pass); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/config/upload", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	return do(t, h, req)
+}
+
+func readBody(t *testing.T, res *http.Response) []byte {
+	t.Helper()
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func mustConfig(t *testing.T, data []byte) config.Config {
+	t.Helper()
+	cfg, err := config.Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
