@@ -64,11 +64,15 @@ fi
 # the container. The request is made on the container's loopback so the
 # plain-HTTP guard accepts it. A second call must leave the account usable.
 install_key() {
-  # sh on the container talks to 127.0.0.1 so the plain-HTTP guard sees
-  # a loopback client. The image has no curl; busybox nc sends the POST.
+  # curl inside the container talks to 127.0.0.1, so the plain-HTTP guard
+  # sees a loopback client. The runtime image does not ship curl.
   compose exec -T barnacle sh <<'EOF'
-body='{"name":"pc","address":"sshd","port":22,"user":"barnacle","login":"admin","password":"ci-install-secret","keyId":"ci","profile":"linux","smart":true,"save":false}'
-printf 'POST /api/preflight/install HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-Barnacle-Request: 1\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" | nc -w 10 127.0.0.1 8080
+apk add --no-cache curl >/dev/null
+curl -fsS \
+  -H 'Content-Type: application/json' \
+  -H 'X-Barnacle-Request: 1' \
+  -d '{"name":"pc","address":"sshd","port":22,"user":"barnacle","login":"admin","password":"ci-install-secret","keyId":"ci","profile":"linux","smart":true,"save":false}' \
+  http://127.0.0.1:8080/api/preflight/install
 EOF
 }
 install_out="$(install_key)"

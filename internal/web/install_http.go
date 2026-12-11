@@ -8,6 +8,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -83,7 +84,11 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 	if runner == nil {
 		runner = ssh.ClientPassword{}
 	}
-	installed, err := ssh.Install(r.Context(), runner, ssh.InstallRequest{
+	// The password session must finish even if the client stops reading.
+	// A half-closed POST would otherwise cancel the install halfway.
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	installed, err := ssh.Install(ctx, runner, ssh.InstallRequest{
 		Address: form.Address, Port: form.Port, LoginUser: form.Login, Password: password,
 		MonitorUser: form.User, Profile: form.Profile, Line: line, SMART: form.SMART,
 		Pinned: pinned, Timeout: 20 * time.Second,
@@ -117,7 +122,9 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	if sshRunner == nil {
 		sshRunner = ssh.ClientRunner{}
 	}
-	report, err := preflight.Run(r.Context(), sshRunner, preflight.Request{
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	report, err := preflight.Run(ctx, sshRunner, preflight.Request{
 		Address: form.Address, Port: form.Port, User: form.User, Profile: form.Profile,
 		Signer: signer, Pinned: pin, Public: pub, From: form.From, SMART: form.SMART,
 		Timeout: 15 * time.Second,
