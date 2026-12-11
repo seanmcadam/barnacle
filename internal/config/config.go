@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -546,10 +547,7 @@ func Save(path string, cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	if err := writeAtomic(path, data, 0o644); err != nil {
-		return fmt.Errorf("config: %w", err)
-	}
-	return nil
+	return writeAtomic(path, data, 0o644)
 }
 
 // SaveFile writes the file's config back to its path.
@@ -1359,7 +1357,7 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
-		return err
+		return saveErr(path, err)
 	}
 	tmpName := tmp.Name()
 	done := false
@@ -1370,18 +1368,32 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	}()
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
-		return err
+		return saveErr(path, err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return err
+		return saveErr(path, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return saveErr(path, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		return err
+		return saveErr(path, err)
 	}
 	done = true
-	return os.Chmod(path, mode)
+	if err := os.Chmod(path, mode); err != nil {
+		return saveErr(path, err)
+	}
+	return nil
+}
+
+// saveErr explains a failed replace of the config file. A single-file
+// bind mount, including a read-only one, makes rename return EBUSY.
+// A read-only directory returns EROFS or EACCES. The caller needs the
+// directory mounted and writable.
+func saveErr(path string, err error) error {
+	if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.EROFS) || errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("config: cannot save %s; mount the config directory and keep it writable, not the config file alone: %w", path, err)
+	}
+	return fmt.Errorf("config: %w", err)
 }

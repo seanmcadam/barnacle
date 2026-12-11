@@ -17,7 +17,9 @@ services:
       - NET_RAW
     volumes:
       - integ-data:/data
-      - ./config.json:/config/config.json:ro
+      # The directory, not config.json alone. A file mount cannot be
+      # replaced when a later save renames a new file into place.
+      - ./config:/config:ro
     ports:
       - "127.0.0.1::8080"
     depends_on:

@@ -86,8 +86,11 @@ process logs `stopping`, and exits.
 against the same config and `storagePath`.
 
 `compose.yaml` mounts a volume at `/config`. That directory holds
-`config.json` and `keys/`. `BARNACLE_CONFIG` overrides the config file
-path; the default is `/config/config.json`.
+`config.json` and `keys/`. Mount the directory, not `config.json` by
+itself. A save replaces the file by rename, which a single-file bind
+mount rejects, so key generation and host-key pinning would fail.
+`BARNACLE_CONFIG` overrides the config file path; the default is
+`/config/config.json`.
 
 `/keys` generates an ed25519 login key and shows the public key with a
 `command=` `authorized_keys` line. The private key stays in the key store.
