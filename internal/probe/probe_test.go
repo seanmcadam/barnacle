@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,52 @@ func TestProbe(t *testing.T) {
 		}
 	})
 
+	t.Run("probe: graph on a ping or starlink suggestion saves avg and loss", func(t *testing.T) {
+		tr := &pfake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 12},
+			Dish:  true,
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				Interfaces: []string{"eth0"}, Port: 161, Version: config.SNMPV2c, Community: "public",
+			},
+		}
+		report, err := probe.Run(context.Background(), probe.Options{Host: "192.0.2.10", Transport: tr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		graph := probe.ApplyDisplay(report.Suggestions, map[string]string{
+			"ping": config.DisplayGraph, "snmp": config.DisplayGraph, "starlink": config.DisplayGraph,
+		})
+		for _, sug := range report.Suggestions {
+			if sug.Target.Display != "" || len(sug.Target.UplinkMetrics) != 0 {
+				t.Fatalf("original mutated %+v", sug.Target)
+			}
+		}
+		next, err := probe.Merge(config.Default(), graph, []string{"ping", "snmp", "starlink"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := targetNamed(t, next, "192.0.2.10")
+		if host.Display != config.DisplayGraph || strings.Join(host.UplinkMetrics, ",") != "avg,loss" || host.SNMP == nil {
+			t.Fatalf("host %+v", host)
+		}
+		dish := targetNamed(t, next, "starlink")
+		if dish.Address != "192.168.100.1" || dish.Display != config.DisplayGraph || strings.Join(dish.UplinkMetrics, ",") != "avg,loss" {
+			t.Fatalf("dish %+v", dish)
+		}
+		status := probe.ApplyDisplay(report.Suggestions, map[string]string{
+			"ping": config.DisplayStatus, "starlink": config.DisplayStatus,
+		})
+		held, err := probe.Merge(config.Default(), status, []string{"ping", "starlink"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := targetNamed(t, held, "192.0.2.10")
+		if plain.Display == config.DisplayGraph || len(plain.UplinkMetrics) != 0 {
+			t.Fatalf("status invented metrics %+v", plain)
+		}
+	})
+
 	t.Run("probe: the Starlink step times out cleanly when nothing listens", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -191,6 +238,17 @@ func run(t *testing.T, tr probe.Transport) probe.Report {
 		t.Fatal(err)
 	}
 	return report
+}
+
+func targetNamed(t *testing.T, cfg config.Config, name string) config.Target {
+	t.Helper()
+	for _, target := range cfg.Targets {
+		if target.Name == name {
+			return target
+		}
+	}
+	t.Fatalf("missing target %s in %+v", name, cfg.Targets)
+	return config.Target{}
 }
 
 func find(t *testing.T, report probe.Report, id string) probe.Suggestion {

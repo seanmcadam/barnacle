@@ -148,7 +148,9 @@ preflight failure is not saved.
 
 `/probe` runs the discovery steps against a host or IP before anything
 is written. Checked suggestions are merged into the config. A second
-probe of the same host inside ten seconds is refused.
+probe of the same host inside ten seconds is refused. A target
+suggestion, including Starlink, has a Display choice. Graph saves avg
+and loss on that target.
 
 On the preflight page, Install key asks for a login user and a password.
 Those fields start empty. The password is used for one SSH session and
@@ -158,6 +160,14 @@ before sending a password to a Barnacle that listens beyond localhost.
 The password can install the monitoring key for a different account
 with `sudo -S`, and the smartctl sudoers drop-in when SMART is selected.
 Windows targets are not supported yet.
+
+## Uplinks
+
+Add a target such as the gateway, `8.8.8.8`, or the Starlink dish, set
+Display to graph, and pick min, avg, max, or loss. Those boxes are the
+Uplink graph fieldset on the target form. With no metric checked, a
+graph target is saved as avg and loss. A Status target keeps the
+metrics it already has; they are drawn only when Display is graph.
 
 ## Stop
 

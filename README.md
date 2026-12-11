@@ -43,6 +43,16 @@ records that a dish answered; which series to store is still open.
 Install key on `/preflight` uses a one-time password and, over plain
 HTTP, accepts it only from localhost.
 
+## Uplinks
+
+An uplink is an ordinary target on the home latency graph. Add the
+gateway, `8.8.8.8`, or the Starlink dish, set Display to `graph`, and
+pick min, avg, max, or loss. With no metric checked, the editor saves
+avg and loss. Metrics kept on a Status target are drawn only when
+Display is graph. Choosing graph for a probe suggestion, including the
+dish, saves those same defaults. Which Starlink gRPC series to store
+is still an open decision; the dish here is the ping target.
+
 ## Docs
 
 - [Requirements](docs/requirements.md)

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,7 @@ func (s *Server) probePost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 	ids, thresholds := []string(nil), []string(nil)
+	display := map[string]string{}
 	ack := false
 	api := wantsAPI(r)
 	if api {
@@ -84,15 +86,16 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var body struct {
-			IDs         []string `json:"ids"`
-			Thresholds  []string `json:"thresholds"`
-			Acknowledge bool     `json:"acknowledge"`
+			IDs         []string          `json:"ids"`
+			Thresholds  []string          `json:"thresholds"`
+			Acknowledge bool              `json:"acknowledge"`
+			Display     map[string]string `json:"display"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, maxFormBytes)).Decode(&body); err != nil {
 			s.failProbe(w, r, "", err)
 			return
 		}
-		ids, thresholds, ack = body.IDs, body.Thresholds, body.Acknowledge
+		ids, thresholds, ack, display = body.IDs, body.Thresholds, body.Acknowledge, body.Display
 	} else {
 		if err := s.readForm(r); err != nil {
 			s.failProbe(w, r, "", err)
@@ -101,6 +104,7 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 		ids = r.Form["suggestion"]
 		thresholds = r.Form["threshold"]
 		ack = flagOn(r.FormValue("acknowledge"))
+		display = displayChoices(r.Form)
 	}
 	s.held.mu.Lock()
 	host := s.held.host
@@ -112,7 +116,7 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note, err := s.commit(r.Context(), func(cfg *config.Config) error {
-		next, err := probe.Merge(*cfg, report.Suggestions, ids, thresholds, ack)
+		next, err := probe.Merge(*cfg, probe.ApplyDisplay(report.Suggestions, display), ids, thresholds, ack)
 		if err != nil {
 			return err
 		}
@@ -132,6 +136,18 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "probe", probeView{
 		Title: "Probe", Notice: "Saved.", CSRF: s.csrfToken(w, r), Host: host, Report: &report, Restart: note.Restart,
 	})
+}
+
+func displayChoices(v url.Values) map[string]string {
+	out := map[string]string{}
+	for key, values := range v {
+		name, ok := strings.CutPrefix(key, "display.")
+		if !ok || name == "" || len(values) == 0 {
+			continue
+		}
+		out[name] = values[0]
+	}
+	return out
 }
 
 func (s *Server) probeHost(r *http.Request) (string, bool, error) {

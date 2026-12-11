@@ -40,6 +40,13 @@ if [ -z "$addr" ] || ! curl -fsS "http://${addr}/config" >/dev/null 2>&1; then
   exit 1
 fi
 
+page="$(curl -fsS "http://${addr}/config")"
+printf '%s' "$page" | grep -q 'Uplink graph'
+printf '%s' "$page" | grep -q 'name="uplink" value="min"'
+printf '%s' "$page" | grep -q 'name="uplink" value="avg"'
+printf '%s' "$page" | grep -q 'name="uplink" value="max"'
+printf '%s' "$page" | grep -q 'name="uplink" value="loss"'
+
 api() {
   curl -fsS -H 'X-Barnacle-Request: 1' -H 'Content-Type: application/json' "$@"
 }

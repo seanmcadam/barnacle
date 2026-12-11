@@ -88,31 +88,39 @@
 <form method="post" action="/config/target/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="name" value="{{.Name}}">
-<p>{{.Name}} {{.Address}} <button type="submit">Delete</button></p>
+<p>{{.Name}} {{.Address}} {{.Display}}{{range $i, $m := .UplinkMetrics}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.Name}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
 {{end}}
 <h3>Add or replace a target</h3>
+{{if .Form.Name}}<p>Replacing {{.Form.Name}}.</p>{{end}}
 <form method="post" action="/config/target">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Name <input name="name" required></label>
-<label>Address <input name="address" required></label>
+<label>Name <input name="name" value="{{.Form.Name}}" required></label>
+<label>Address <input name="address" value="{{.Form.Address}}" required></label>
 <label>Display
 <select name="display">
-<option value="status">status</option>
-<option value="graph">graph</option>
+<option value="status"{{if ne .Form.Display "graph"}} selected{{end}}>status</option>
+<option value="graph"{{if eq .Form.Display "graph"}} selected{{end}}>graph</option>
 </select>
 </label>
-<label>Down after <input name="downAfter" inputmode="numeric"></label>
-<label>Up after <input name="upAfter" inputmode="numeric"></label>
-<label>Latency warn <input name="latencyWarn"></label>
-<label>Latency critical <input name="latencyCritical"></label>
-<label>Loss warn <input name="lossWarn"></label>
-<label>Loss critical <input name="lossCritical"></label>
+<fieldset>
+<legend>Uplink graph</legend>
+<p>Stored metrics are kept when Display is status. They are drawn on the uplink graph only when Display is graph. If Display is graph and none are checked, avg and loss are saved.</p>
+{{range .Form.Uplink}}
+<label><input type="checkbox" name="uplink" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+{{end}}
+</fieldset>
+<label>Down after <input name="downAfter" value="{{.Form.DownAfter}}" inputmode="numeric"></label>
+<label>Up after <input name="upAfter" value="{{.Form.UpAfter}}" inputmode="numeric"></label>
+<label>Latency warn <input name="latencyWarn" value="{{.Form.LatencyWarn}}"></label>
+<label>Latency critical <input name="latencyCritical" value="{{.Form.LatencyCritical}}"></label>
+<label>Loss warn <input name="lossWarn" value="{{.Form.LossWarn}}"></label>
+<label>Loss critical <input name="lossCritical" value="{{.Form.LossCritical}}"></label>
 <fieldset>
 <legend>SNMP</legend>
 <label><input type="checkbox" name="snmp" value="1"> Enable</label>
 <label>Version
-<select name="snmpVersion"><option value="2c">2c</option><option value="3">3</option></select>
+<select name="snmpVersion"><option value=""></option><option value="2c">2c</option><option value="3">3</option></select>
 </label>
 <label>Community <input name="community"></label>
 <label>Port <input name="snmpPort" inputmode="numeric"></label>
