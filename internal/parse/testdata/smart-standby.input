@@ -1,0 +1,12 @@
+# source: fixture smartctl 7.4 standby JSON
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "argv": ["smartctl", "-j", "-a", "-n", "standby", "/dev/sda"],
+    "exit_status": 2,
+    "messages": [{"string": "Device is in STANDBY mode, exit(2)", "severity": "warning"}]
+  },
+  "device": {"name": "/dev/sda", "type": "ata", "protocol": "ATA"},
+  "power_mode": "STANDBY"
+}

@@ -84,6 +84,13 @@ against the same config and `storagePath`.
 `config.json` and `keys/`. `BARNACLE_CONFIG` overrides the config file
 path; the default is `/config/config.json`.
 
+`/keys` generates an ed25519 login key and shows the public key with a
+`command=` `authorized_keys` line. The private key stays in the key store.
+`/preflight` checks an SSH host before the monitor is saved: connectivity,
+the pinned host key, each profile command, and `sudo -n smartctl` when
+SMART is on. A failed check is not saved. A warning, such as a root login,
+is saved only after it is acknowledged.
+
 Print the version without leaving the process running:
 
 ```bash

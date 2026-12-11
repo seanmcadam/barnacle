@@ -1,0 +1,58 @@
+{{define "keys"}}{{template "head" .}}
+<main class="page">
+<h1>SSH keys</h1>
+<p><a href="/">Home</a> · <a href="/preflight">Preflight</a></p>
+{{if .Warning}}<p class="warnbox">{{.Warning}}</p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Fresh}}
+<section class="keybox">
+<h2>New key {{.Fresh.ID}}</h2>
+<p>Profile {{.Fresh.Profile}}. The private key stays in the key store.</p>
+<label for="public-key">Public key</label>
+<textarea class="key" id="public-key" readonly>{{.Fresh.Public}}</textarea>
+<p><button type="button" data-copy="public-key">Copy public key</button></p>
+<label for="authorized">authorized_keys</label>
+<textarea class="key" id="authorized" readonly>{{.Fresh.Line}}</textarea>
+<p><button type="button" data-copy="authorized">Copy authorized_keys line</button></p>
+</section>
+{{end}}
+<h2>Stored keys</h2>
+{{if .Rows}}
+<table class="keys">
+<thead><tr><th>Id</th><th>Public key</th><th>authorized_keys</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td>{{.ID}}</td>
+<td><code>{{.Public}}</code></td>
+<td class="line">
+<textarea class="key" id="line-{{.ID}}" readonly>{{.Line}}</textarea>
+<p><button type="button" data-copy="line-{{.ID}}">Copy authorized_keys line</button></p>
+<form method="post" action="/keys/{{.ID}}/delete"><button type="submit">Delete</button></form>
+</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{else}}<p class="empty">No keys yet.</p>{{end}}
+<h2>Generate</h2>
+<form method="post" action="/keys">
+<label>Id <input name="id" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._-]*"></label>
+<label>Comment <input name="comment" value="barnacle"></label>
+<label>Profile
+<select name="profile">
+<option value="linux">Linux</option>
+<option value="macos">macOS</option>
+<option value="windows">Windows</option>
+</select>
+</label>
+<label>from= <input name="from" placeholder="optional, for example 192.0.2.10"></label>
+<label><input type="checkbox" name="smart" value="1"> Include SMART commands</label>
+<button type="submit">Generate ed25519 key</button>
+</form>
+<h2>Include keys</h2>
+<form method="post" action="/api/keys/export">
+<label>Passphrase <input type="password" name="passphrase" autocomplete="off"></label>
+<button type="submit">Download encrypted keys</button>
+</form>
+</main>
+<script src="/static/keys.js"></script>
+{{template "foot" .}}{{end}}

@@ -1,0 +1,6 @@
+# source: fixture Linux /proc/meminfo
+MemTotal:       16384000 kB
+MemFree:         8000000 kB
+MemAvailable:    9000000 kB
+Buffers:          100000 kB
+Cached:          1000000 kB

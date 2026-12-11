@@ -1,0 +1,34 @@
+# SSH integration stack. This is not the production compose file.
+# Barnacle generates a key, the test installs it on sshd, preflight pins the
+# host key, and one poll stores Linux load and a SMART sample. Replacing the
+# host key must fail the next preflight without changing the pin.
+
+name: barnacle-ssh
+
+services:
+  barnacle:
+    image: barnacle:ci
+    pull_policy: never
+    cap_add:
+      - NET_RAW
+    volumes:
+      - ssh-data:/data
+      - ./ssh-config.json:/config/config.json
+    ports:
+      - "127.0.0.1::8080"
+    depends_on:
+      - sshd
+  sshd:
+    image: alpine:3.25
+    volumes:
+      - ./sshd.sh:/sshd.sh:ro
+      - ./smartctl.sh:/opt/smartctl.sh:ro
+      - ./smart-ata.json:/opt/smart-ata.json:ro
+      - ssh-home:/home/barnacle
+      - ssh-keys:/etc/ssh/keys
+    command: ["/bin/sh", "/sshd.sh"]
+
+volumes:
+  ssh-data:
+  ssh-home:
+  ssh-keys:

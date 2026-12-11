@@ -36,10 +36,14 @@ import (
 // The scheduler stores Samples either way. A non-nil error from Collect,
 // distinct from Problem, means the result must not be stored. That is
 // reserved for a cancelled context.
+// Alerts are transitions the collector already evaluated, such as a SMART
+// counter that increased. The scheduler stores them. It does not write
+// them itself from inside the collector.
 type Result struct {
 	Samples []model.Sample
 	Success bool
 	Problem error
+	Alerts  []model.Alert
 }
 
 // Collector polls one target.
@@ -205,6 +209,11 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 	}
 	if len(res.Samples) > 0 {
 		if err := s.store.AppendSamples(ctx, res.Samples); err != nil {
+			return err
+		}
+	}
+	for _, al := range res.Alerts {
+		if err := s.emit(ctx, al); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,3 @@
+fs=/dev/sda1 blocks=1000000 used=400000 available=500000 capacity=45% mount=/
+fs=tmpfs blocks=65536 used=0 available=65536 capacity=0% mount=/dev/shm
+fs=/dev/sdb1 blocks=200000 used=50000 available=140000 capacity=27% mount=/mnt/my disk

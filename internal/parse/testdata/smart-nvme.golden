@@ -1,0 +1,7 @@
+device=/dev/nvme0 protocol=nvme health=pass temperature=40 power_on_hours=500
+critical_warning=0
+media_errors=1
+num_err_log_entries=2
+percentage_used=3
+available_spare=100
+available_spare_threshold=10

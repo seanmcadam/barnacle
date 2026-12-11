@@ -1,0 +1,150 @@
+#!/bin/sh
+# SSH integration. Barnacle generates a key, this script installs the
+# authorized_keys line, preflight passes, and one poll stores load and a
+# SMART sample. A replacement host key fails preflight and leaves the pin.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+compose() {
+  docker compose -f integration/compose.ssh.yaml "$@"
+}
+
+compose down -v --remove-orphans >/dev/null 2>&1 || true
+compose up -d
+
+cleanup() {
+  compose logs barnacle sshd || true
+  compose down -v --remove-orphans >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+ready=0
+i=0
+while [ "$i" -lt 120 ]; do
+  if compose logs sshd 2>&1 | grep -q 'Server listening' \
+    && compose logs barnacle 2>&1 | grep -q 'listen '; then
+    ready=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$ready" != 1 ]; then
+  echo "sshd or barnacle did not start" >&2
+  exit 1
+fi
+
+addr="$(compose port barnacle 8080 | tr -d '[:space:]')"
+
+gen="$(mktemp)"
+code="$(curl -sS -o "$gen" -w '%{http_code}' -X POST \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data 'id=ci&comment=ci&profile=linux&smart=1' \
+  "http://${addr}/api/keys")"
+printf 'generate %s\n' "$code"
+if [ "$code" != "200" ]; then
+  echo "key generation failed" >&2
+  cat "$gen" >&2
+  exit 1
+fi
+if grep -q 'PRIVATE KEY' "$gen"; then
+  echo "generate response contains a private key" >&2
+  exit 1
+fi
+
+line="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["authorizedKeys"], end="")' "$gen")"
+printf '%s\n' "$line" | compose exec -T sshd sh -c 'cat > /home/barnacle/.ssh/authorized_keys && chown barnacle:barnacle /home/barnacle/.ssh/authorized_keys && chmod 600 /home/barnacle/.ssh/authorized_keys'
+
+pre="$(mktemp)"
+code="$(curl -sS -o "$pre" -w '%{http_code}' -X POST \
+  -H 'Content-Type: application/json' \
+  --data '{"name":"pc","address":"sshd","port":22,"user":"barnacle","keyId":"ci","profile":"linux","smart":true,"save":true}' \
+  "http://${addr}/api/preflight")"
+printf 'preflight %s\n' "$code"
+cat "$pre"
+printf '\n'
+if [ "$code" != "200" ]; then
+  echo "preflight request failed" >&2
+  exit 1
+fi
+python3 - "$pre" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+failed = [c for c in doc.get("checks", []) if c.get("status") == "fail"]
+if failed or not doc.get("saved"):
+    sys.stderr.write("preflight did not pass: %s\n" % json.dumps(doc))
+    sys.exit(1)
+pin = doc.get("pin") or ""
+if not pin.startswith("SHA256:"):
+    sys.stderr.write("missing pin\n")
+    sys.exit(1)
+open("/tmp/barnacle-pin", "w").write(pin)
+PY
+
+stored=0
+i=0
+while [ "$i" -lt 40 ]; do
+  q="$(curl -sS -G "http://${addr}/api/v1/query" --data-urlencode 'query=load1{target="pc"}')"
+  s="$(curl -sS -G "http://${addr}/api/v1/query" --data-urlencode 'query=smart_health_ok{target="pc"}')"
+  if python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("data",{}).get("result") else 1)' "$q" \
+    && python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("data",{}).get("result") else 1)' "$s"; then
+    stored=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$stored" != 1 ]; then
+  echo "load or SMART sample was not stored" >&2
+  printf 'load %s\n' "$q"
+  printf 'smart %s\n' "$s"
+  exit 1
+fi
+echo "stored load and SMART"
+
+compose exec -T sshd rm -f /etc/ssh/keys/ssh_host_ed25519_key /etc/ssh/keys/ssh_host_ed25519_key.pub
+compose restart sshd >/dev/null
+count=0
+i=0
+while [ "$i" -lt 120 ]; do
+  count="$(compose logs sshd 2>&1 | grep -c 'Server listening' || true)"
+  if [ "$count" -ge 2 ]; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$count" -lt 2 ]; then
+  echo "sshd did not listen with the new host key" >&2
+  exit 1
+fi
+sleep 1
+
+bad="$(mktemp)"
+code="$(curl -sS -o "$bad" -w '%{http_code}' -X POST \
+  -H 'Content-Type: application/json' \
+  --data '{"name":"pc","address":"sshd","port":22,"user":"barnacle","keyId":"ci","profile":"linux","smart":true,"save":true}' \
+  "http://${addr}/api/preflight")"
+printf 'second preflight %s\n' "$code"
+python3 - "$bad" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+host = [c for c in doc.get("checks", []) if c.get("name") == "hostkey"]
+if not host or host[0].get("status") != "fail" or doc.get("saved"):
+    sys.stderr.write("changed host key was accepted: %s\n" % json.dumps(doc))
+    sys.exit(1)
+pin = open("/tmp/barnacle-pin").read().strip()
+if doc.get("pin") != pin:
+    sys.stderr.write("pin changed from %s to %s\n" % (pin, doc.get("pin")))
+    sys.exit(1)
+PY
+python3 - <<'PY'
+import json
+cfg = json.load(open("integration/ssh-config.json"))
+pin = open("/tmp/barnacle-pin").read().strip()
+got = cfg["targets"][0]["ssh"]["hostKey"]
+if got != pin:
+    raise SystemExit("config pin %s != %s" % (got, pin))
+PY
+echo "changed host key refused and pin kept"

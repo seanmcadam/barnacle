@@ -1,0 +1,1 @@
+user=1000 nice=200 system=300 idle=4000 iowait=50 irq=10 softirq=20 steal=5

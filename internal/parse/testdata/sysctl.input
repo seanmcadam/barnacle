@@ -1,0 +1,5 @@
+# source: fixture macOS sysctl -n hw.ncpu hw.memsize hw.pagesize vm.loadavg
+8
+17179869184
+16384
+{ 1.25 0.5 0.25 }

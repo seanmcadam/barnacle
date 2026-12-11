@@ -1,0 +1,6 @@
+# source: fixture Linux /proc/stat
+cpu  1000 200 300 4000 50 10 20 5 0 0
+cpu0 500 100 150 2000 25 5 10 2 0 0
+intr 12345
+ctxt 99
+btime 1700000000

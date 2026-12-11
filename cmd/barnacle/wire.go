@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/alert"
@@ -21,21 +23,26 @@ import (
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/ping"
+	"github.com/seanmcadam/barnacle/internal/collect/smart"
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/keystore"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/notify"
 	"github.com/seanmcadam/barnacle/internal/notify/null"
+	"github.com/seanmcadam/barnacle/internal/preflight"
 	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"github.com/seanmcadam/barnacle/internal/web"
+	gossh "golang.org/x/crypto/ssh"
 )
 
-func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger) (*collect.Scheduler, error) {
-	return buildSchedulerWith(cfg, store, clk, logger, ping.Exec{}, snmp.GoSNMP{})
+func buildScheduler(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger, slots *ssh.Slots) (*collect.Scheduler, error) {
+	return buildSchedulerWith(cfg, store, clk, logger, ping.Exec{}, snmp.GoSNMP{}, slots, ssh.ClientRunner{})
 }
 
-func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger, pinger ping.Pinger, dialer snmp.Dialer) (*collect.Scheduler, error) {
+func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock, logger *log.Logger, pinger ping.Pinger, dialer snmp.Dialer, slots *ssh.Slots, runner ssh.Runner) (*collect.Scheduler, error) {
 	n, err := notifierFrom(cfg, logger)
 	if err != nil {
 		return nil, err
@@ -63,13 +70,34 @@ func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock,
 		if err != nil {
 			return nil, err
 		}
-		col := collect.Collector(pingCol)
+		parts := []collect.Collector{pingCol}
 		if target.SNMP != nil {
 			snmpCol, err := snmpCollector(target, dialer, clk)
 			if err != nil {
 				return nil, err
 			}
-			col = joined{name: target.Name, live: pingCol, extra: snmpCol}
+			parts = append(parts, snmpCol)
+		}
+		if target.SSH != nil {
+			sshCol, err := sshCollector(target, slots, runner, clk)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, sshCol)
+			if target.SSH.SMART != nil && target.SSH.SMART.Enabled {
+				smartCol, err := smartCollector(target, slots, runner, clk)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, smartCol)
+			}
+		}
+		col := joinCollectors(target.Name, parts...)
+		if target.SSH != nil {
+			copied := target
+			col = &recheck{name: target.Name, inner: col, log: logger, run: func(ctx context.Context) {
+				runPreflight(ctx, logger, copied, slots, runner)
+			}}
 		}
 		cols = append(cols, col)
 		policies[target.Name] = policyFor(target)
@@ -85,31 +113,138 @@ func buildSchedulerWith(cfg config.Config, store storage.Store, clk clock.Clock,
 	})
 }
 
-// joined runs ping for liveness and SNMP for interface rates.
-// The scheduler name stays the device name, so a failed SNMP poll does
-// not open an outage. Bandwidth alerts use that same name.
+// joined runs ping for liveness and the other collectors for samples.
+// The scheduler name stays the device name, so a failed SSH or SNMP poll
+// does not open an outage. Alerts from later parts are stored with that name.
+func joinCollectors(name string, parts ...collect.Collector) collect.Collector {
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return joined{name: name, parts: parts}
+}
+
 type joined struct {
 	name  string
-	live  collect.Collector
-	extra collect.Collector
+	parts []collect.Collector
 }
 
 func (j joined) Name() string { return j.name }
 
 func (j joined) Collect(ctx context.Context) (collect.Result, error) {
-	res, err := j.live.Collect(ctx)
+	var out collect.Result
+	for i, part := range j.parts {
+		res, err := part.Collect(ctx)
+		if err != nil {
+			return collect.Result{}, err
+		}
+		if i == 0 {
+			out.Success = res.Success
+			out.Problem = res.Problem
+		} else if out.Problem == nil {
+			out.Problem = res.Problem
+		}
+		out.Samples = append(out.Samples, res.Samples...)
+		out.Alerts = append(out.Alerts, res.Alerts...)
+	}
+	return out, nil
+}
+
+type recheck struct {
+	name  string
+	inner collect.Collector
+	log   *log.Logger
+	once  sync.Once
+	run   func(context.Context)
+}
+
+func (r *recheck) Name() string { return r.name }
+
+func (r *recheck) Collect(ctx context.Context) (collect.Result, error) {
+	res, err := r.inner.Collect(ctx)
+	if err == nil && res.Problem != nil && strings.Contains(strings.ToLower(res.Problem.Error()), "permission denied") {
+		r.once.Do(func() {
+			if r.log != nil {
+				r.log.Printf("ssh permission error on %s; running preflight", r.name)
+			}
+			if r.run != nil {
+				r.run(ctx)
+			}
+		})
+	}
+	return res, err
+}
+
+func runPreflight(ctx context.Context, logger *log.Logger, target config.Target, slots *ssh.Slots, runner ssh.Runner) {
+	if target.SSH == nil || slots == nil || runner == nil || logger == nil {
+		return
+	}
+	slot, ok := slots.Get(target.Name)
+	if !ok || slot.Signer == nil {
+		logger.Printf("preflight %s: key is not loaded", target.Name)
+		return
+	}
+	pub, err := sshPublic(slot.Signer)
 	if err != nil {
-		return collect.Result{}, err
+		logger.Printf("preflight %s: %v", target.Name, err)
+		return
 	}
-	more, err := j.extra.Collect(ctx)
+	report, err := preflight.Run(ctx, runner, preflight.Request{
+		Address: target.Address,
+		Port:    target.SSH.Port,
+		User:    target.SSH.User,
+		Profile: target.SSH.Profile,
+		Signer:  slot.Signer,
+		Pinned:  slot.Pinned,
+		Public:  pub,
+		From:    target.SSH.From,
+		SMART:   target.SSH.SMART != nil && target.SSH.SMART.Enabled,
+		Timeout: 15 * time.Second,
+	})
 	if err != nil {
-		return collect.Result{}, err
+		logger.Printf("preflight %s: %v", target.Name, err)
+		return
 	}
-	res.Samples = append(res.Samples, more.Samples...)
-	if res.Problem == nil {
-		res.Problem = more.Problem
+	for _, check := range report.Checks {
+		if check.Status == preflight.StatusFail || check.Status == preflight.StatusWarn {
+			logger.Printf("preflight %s %s %s: %s", target.Name, check.Name, check.Status, check.Detail)
+		}
 	}
-	return res, nil
+}
+
+func sshPublic(signer gossh.Signer) (string, error) {
+	return string(gossh.MarshalAuthorizedKey(signer.PublicKey())), nil
+}
+
+func sshCollector(target config.Target, slots *ssh.Slots, runner ssh.Runner, clk clock.Clock) (*ssh.Collector, error) {
+	timeout, err := time.ParseDuration(target.SSH.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	return ssh.New(ssh.Options{
+		Name: target.Name, Address: target.Address, Port: target.SSH.Port,
+		User: target.SSH.User, Profile: target.SSH.Profile, Timeout: timeout,
+		Slots: slots, Runner: runner, Clock: clk,
+	})
+}
+
+func smartCollector(target config.Target, slots *ssh.Slots, runner ssh.Runner, clk clock.Clock) (*smart.Collector, error) {
+	timeout, err := time.ParseDuration(target.SSH.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	interval, err := time.ParseDuration(target.SSH.SMART.Interval)
+	if err != nil {
+		return nil, err
+	}
+	var temp *alert.Threshold
+	if target.SSH.SMART.Temperature != nil {
+		temp = &alert.Threshold{Warn: target.SSH.SMART.Temperature.Warn, Critical: target.SSH.SMART.Temperature.Critical}
+	}
+	return smart.New(smart.Options{
+		Name: target.Name, Address: target.Address, Port: target.SSH.Port,
+		User: target.SSH.User, Profile: target.SSH.Profile, Timeout: timeout,
+		Interval: interval, Temperature: temp, Slots: slots, Runner: runner, Clock: clk,
+	})
 }
 
 func snmpCollector(target config.Target, dialer snmp.Dialer, clk clock.Clock) (*snmp.Collector, error) {
@@ -190,7 +325,7 @@ func policyFor(target config.Target) collect.Policy {
 	return policy
 }
 
-func buildWeb(cfg config.Config, path string, store storage.Store, clk clock.Clock, persistent bool, logger *log.Logger) (*web.Server, error) {
+func buildWeb(cfg config.Config, path string, store storage.Store, clk clock.Clock, persistent bool, logger *log.Logger, keys keystore.KeyStore, slots *ssh.Slots) (*web.Server, error) {
 	loc, err := timefmt.LoadZone(cfg.Timezone)
 	if err != nil {
 		return nil, err
@@ -209,6 +344,13 @@ func buildWeb(cfg config.Config, path string, store storage.Store, clk clock.Clo
 		Login:      login,
 		Log:        logger,
 		ConfigPath: path,
+		Keys:       keys,
+		SSH:        slots,
+		Runner:     ssh.ClientRunner{},
+		Extra: []web.StatusItem{
+			{Class: "status-keys", Text: "keys", Href: "/keys"},
+			{Class: "status-preflight", Text: "preflight", Href: "/preflight"},
+		},
 	})
 }
 

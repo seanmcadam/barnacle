@@ -117,6 +117,19 @@ const (
 	DefaultSNMPTimeout = "2s"
 	// DefaultSNMPRetries is the retry count when retries is empty.
 	DefaultSNMPRetries = 1
+
+	// ProfileLinux collects /proc and df -P.
+	ProfileLinux = "linux"
+	// ProfileMacOS collects sysctl, vm_stat, df, and netstat -ib.
+	ProfileMacOS = "macos"
+	// ProfileWindows collects PowerShell Get-CimInstance.
+	ProfileWindows = "windows"
+	// DefaultSSHPort is the SSH port when port is empty.
+	DefaultSSHPort = 22
+	// DefaultSSHTimeout is one SSH dial and command budget.
+	DefaultSSHTimeout = "10s"
+	// DefaultSMARTInterval is the SMART poll period when interval is empty.
+	DefaultSMARTInterval = "1h"
 )
 
 // Config is the on-disk configuration.
@@ -207,6 +220,9 @@ type Target struct {
 	Unreachable   *Threshold `json:"unreachable,omitempty"`
 	UplinkMetrics []string   `json:"uplinkMetrics"`
 	SNMP          *SNMP      `json:"snmp,omitempty"`
+	// SSH is agentless collection for this PC. Nil means the target is not
+	// an SSH monitor. Ping stays the liveness check.
+	SSH *SSH `json:"ssh,omitempty"`
 }
 
 // SNMP is one agent. Bandwidth thresholds are octets per second.
@@ -223,6 +239,31 @@ type SNMP struct {
 	Timeout      string      `json:"timeout"`
 	Retries      int         `json:"retries"`
 	Interfaces   []Interface `json:"interfaces"`
+}
+
+// SSH is one agentless PC (requirement 5.5).
+// HostKey is the pinned SHA256 fingerprint. Empty until preflight pins it.
+// WarnAck records that the operator accepted preflight warnings such as a
+// root login. From is an optional authorized_keys from= restriction.
+type SSH struct {
+	User    string `json:"user"`
+	Port    int    `json:"port"`
+	KeyID   string `json:"keyId"`
+	Profile string `json:"profile"`
+	HostKey string `json:"hostKey"`
+	Timeout string `json:"timeout"`
+	From    string `json:"from,omitempty"`
+	WarnAck bool   `json:"warnAck"`
+	SMART   *SMART `json:"smart,omitempty"`
+}
+
+// SMART is disk health over the same SSH login (requirement 5.5.1).
+// The period defaults to one hour. Temperature, when set, is Celsius and
+// higher is worse.
+type SMART struct {
+	Enabled     bool       `json:"enabled"`
+	Interval    string     `json:"interval"`
+	Temperature *Threshold `json:"temperature,omitempty"`
 }
 
 // Interface is one SNMP interface.
@@ -564,6 +605,21 @@ func (c *Config) prepare() {
 		if t.SNMP != nil {
 			t.SNMP.prepare(t.Display)
 		}
+		if t.SSH != nil {
+			t.SSH.prepare()
+		}
+	}
+}
+
+func (s *SSH) prepare() {
+	if s.Port == 0 {
+		s.Port = DefaultSSHPort
+	}
+	if s.Timeout == "" {
+		s.Timeout = DefaultSSHTimeout
+	}
+	if s.SMART != nil && s.SMART.Interval == "" {
+		s.SMART.Interval = DefaultSMARTInterval
 	}
 }
 
@@ -700,6 +756,11 @@ func (c Config) validate() error {
 		}
 		if target.SNMP != nil {
 			if err := target.SNMP.validate(target.Name); err != nil {
+				return err
+			}
+		}
+		if target.SSH != nil {
+			if err := target.SSH.validate(target.Name, seen); err != nil {
 				return err
 			}
 		}
@@ -909,6 +970,100 @@ func (s SNMP) validate(target string) error {
 		}
 		if err := validThreshold(iface.Name+" errors", iface.Errors); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (s SSH) validate(target string, keyIDs map[string]struct{}) error {
+	if err := validSSHUser(s.User); err != nil {
+		return fmt.Errorf("config: %s %w", target, err)
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		return fmt.Errorf("config: %s ssh port %d", target, s.Port)
+	}
+	if err := ValidKeyID(s.KeyID); err != nil {
+		return err
+	}
+	if _, ok := keyIDs[s.KeyID]; !ok {
+		return fmt.Errorf("config: %s ssh key %q is not in keyStore.keys", target, s.KeyID)
+	}
+	switch s.Profile {
+	case ProfileLinux, ProfileMacOS, ProfileWindows:
+	default:
+		return fmt.Errorf("config: %s ssh profile %q", target, s.Profile)
+	}
+	if err := validFingerprint(s.HostKey); err != nil {
+		return fmt.Errorf("config: %s %w", target, err)
+	}
+	if err := positiveDuration(target+" ssh.timeout", s.Timeout, time.Second, 2*time.Minute); err != nil {
+		return err
+	}
+	if err := validFrom(s.From); err != nil {
+		return fmt.Errorf("config: %s %w", target, err)
+	}
+	if s.SMART != nil {
+		if err := positiveDuration(target+" smart.interval", s.SMART.Interval, time.Minute, 24*time.Hour); err != nil {
+			return err
+		}
+		if err := validThreshold(target+" smart.temperature", s.SMART.Temperature); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validSSHUser(user string) error {
+	if user == "" || len(user) > 64 || strings.Contains(user, "..") {
+		return fmt.Errorf("ssh user %q", user)
+	}
+	for _, r := range user {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.' || r == '@' || r == '\\':
+		default:
+			return fmt.Errorf("ssh user %q", user)
+		}
+	}
+	return nil
+}
+
+func validFingerprint(fp string) error {
+	if fp == "" {
+		return nil
+	}
+	const prefix = "SHA256:"
+	if !strings.HasPrefix(fp, prefix) || len(fp) != len(prefix)+43 {
+		return fmt.Errorf("host key %q", fp)
+	}
+	for _, r := range fp[len(prefix):] {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '+', r == '/':
+		default:
+			return fmt.Errorf("host key %q", fp)
+		}
+	}
+	return nil
+}
+
+func validFrom(from string) error {
+	if from == "" {
+		return nil
+	}
+	if len(from) > 256 {
+		return fmt.Errorf("ssh from %q", from)
+	}
+	for _, part := range strings.Split(from, ",") {
+		if part == "" || len(part) > 128 {
+			return fmt.Errorf("ssh from %q", from)
+		}
+		for _, r := range part {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			case r == '.' || r == ':' || r == '*' || r == '?' || r == '/' || r == '-' || r == '_':
+			default:
+				return fmt.Errorf("ssh from %q", from)
+			}
 		}
 	}
 	return nil

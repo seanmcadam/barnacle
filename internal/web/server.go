@@ -32,7 +32,9 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/auth"
 	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/keystore"
 	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
@@ -68,6 +70,13 @@ type Options struct {
 	ConfigPath string
 	// Probe checks Grafana. Nil uses an HTTP GET of {url}/api/health.
 	Probe Reachability
+	// Keys is the private-key store. Nil disables key routes.
+	// Inline mode reads the private key from the config instead.
+	Keys keystore.KeyStore
+	// SSH is the live signer and host-key pin for each target.
+	SSH *ssh.Slots
+	// Runner dials SSH for preflight. Nil uses the real client.
+	Runner ssh.Runner
 }
 
 // Server serves the web UI. It reads the store and does not poll.
@@ -83,6 +92,9 @@ type Server struct {
 	extra      []StatusItem
 	path       string
 	probe      Reachability
+	keys       keystore.KeyStore
+	sshSlots   *ssh.Slots
+	runner     ssh.Runner
 	mu         sync.RWMutex
 	reach      grafanaCache
 	tmpl       *template.Template
@@ -122,6 +134,9 @@ func New(opt Options) (*Server, error) {
 		extra:      append([]StatusItem(nil), opt.Extra...),
 		path:       opt.ConfigPath,
 		probe:      opt.Probe,
+		keys:       opt.Keys,
+		sshSlots:   opt.SSH,
+		runner:     opt.Runner,
 		tmpl:       tmpl,
 		static:     http.FileServer(http.FS(sub)),
 	}
@@ -189,6 +204,14 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/v1/label/{name}/values", s.promLabelValues)
 	protected.HandleFunc("GET /api/v1/series", s.promSeries)
 	protected.HandleFunc("GET /api/v1/status/buildinfo", s.promBuildInfo)
+	protected.HandleFunc("GET /keys", s.keysPage)
+	protected.HandleFunc("POST /keys", s.keysPost)
+	protected.HandleFunc("POST /api/keys", s.keysPost)
+	protected.HandleFunc("POST /keys/{id}/delete", s.keysDelete)
+	protected.HandleFunc("POST /api/keys/export", s.keysExport)
+	protected.HandleFunc("GET /preflight", s.preflightPage)
+	protected.HandleFunc("POST /preflight", s.preflightPost)
+	protected.HandleFunc("POST /api/preflight", s.preflightPost)
 
 	root := http.NewServeMux()
 	root.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

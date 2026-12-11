@@ -306,6 +306,30 @@ func openMem(t *testing.T) storage.Store {
 	return store
 }
 
+func TestSchedulerStoresCollectorAlerts(t *testing.T) {
+	ctx := context.Background()
+	store := openMem(t)
+	when := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	col := &fakeCollector{name: "pc", result: Result{
+		Success: true,
+		Alerts: []model.Alert{{
+			Time: when, Target: "pc", Name: "smart-reallocated/sda",
+			State: model.StateCritical, Message: "Reallocated_Sector_Ct increased",
+		}},
+	}}
+	sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, nil, nil)
+	if err := sched.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Name != "smart-reallocated/sda" || alerts[0].State != model.StateCritical {
+		t.Fatalf("%+v", alerts)
+	}
+}
+
 func newSched(t *testing.T, store storage.Store, n notify.Notifier, clk clock.Clock, cols []Collector, policies map[string]Policy, logger *log.Logger) *Scheduler {
 	t.Helper()
 	sched, err := New(Options{

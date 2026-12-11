@@ -1,0 +1,5 @@
+cpu_percent=12
+mem_total_bytes=17179869184 mem_free_bytes=8589934592
+disk=C: size=512000000000 free=256000000000
+disk=D: size=1000000000000 free=100000000000
+net=Ethernet rx_per_s=1000 tx_per_s=2000

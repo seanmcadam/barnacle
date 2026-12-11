@@ -1,0 +1,240 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package preflight
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
+	"github.com/seanmcadam/barnacle/internal/collect/ssh/fake"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+func TestParserFailureBlocksSave(t *testing.T) {
+	t.Run("preflight: parser failure on a profile command is a fail and save is refused", func(t *testing.T) {
+		report := runLinux(t, func(out map[string][]byte) {
+			out[mustCmd(t, "df")] = []byte("not df\n")
+		}, false)
+		check := find(t, report, "command:df")
+		if check.Status != StatusFail {
+			t.Fatalf("%+v", check)
+		}
+		if err := AllowSave(report, true); !errors.Is(err, ErrRefused) {
+			t.Fatalf("save %v", err)
+		}
+	})
+}
+
+func TestRootWarn(t *testing.T) {
+	t.Run("preflight: root login is a warn; save works after acknowledgement and is refused before it", func(t *testing.T) {
+		report := runLinux(t, func(out map[string][]byte) {
+			out[mustCmd(t, "root")] = []byte("0\n")
+		}, false)
+		check := find(t, report, "root")
+		if check.Status != StatusWarn || !strings.Contains(strings.ToLower(check.Detail), "root") {
+			t.Fatalf("%+v", check)
+		}
+		if err := AllowSave(report, false); !errors.Is(err, ErrRefused) {
+			t.Fatalf("before ack %v", err)
+		}
+		if err := AllowSave(report, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestShellInfo(t *testing.T) {
+	t.Run("preflight: shell wider than the monitoring command is info and does not block", func(t *testing.T) {
+		report := runLinux(t, func(out map[string][]byte) {
+			out[ssh.ShellProbe()] = []byte("ok\n")
+		}, false)
+		check := find(t, report, "shell")
+		if check.Status != StatusInfo {
+			t.Fatalf("%+v", check)
+		}
+		if err := AllowSave(report, false); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSmartVersion(t *testing.T) {
+	t.Run("preflight: smartctl version below 7 is a fail", func(t *testing.T) {
+		report := runLinux(t, func(out map[string][]byte) {
+			out[ssh.SmartVersionCommand(ssh.ProfileLinux)] = []byte("smartctl 6.6 2017-11-05 r4594\n")
+		}, true)
+		check := find(t, report, "smart-version")
+		if check.Status != StatusFail || !strings.Contains(check.Detail, "6.6") {
+			t.Fatalf("%+v", check)
+		}
+		if err := AllowSave(report, true); !errors.Is(err, ErrRefused) {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("preflight: sudo -n smartctl --version with no password is a pass when SMART is on", func(t *testing.T) {
+		report := runLinux(t, func(out map[string][]byte) {
+			out[ssh.SmartVersionCommand(ssh.ProfileLinux)] = []byte("smartctl 7.4 2023-08-01 r5530 [x86_64-linux] (local build)\n")
+			out[ssh.SmartScanCommand(ssh.ProfileLinux)] = []byte(`{"devices":[{"name":"/dev/sda","type":"ata"}]}`)
+			cmd, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sda")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[cmd] = []byte(`{"device":{"name":"/dev/sda","type":"ata"},"smart_status":{"passed":true}}`)
+		}, true)
+		check := find(t, report, "smart-version")
+		if check.Status != StatusPass || !strings.Contains(check.Detail, "7.4") || !strings.Contains(check.Detail, "sudo -n") {
+			t.Fatalf("%+v", check)
+		}
+		if !strings.Contains(ssh.SudoersLine("barnacle"), "NOPASSWD: /usr/sbin/smartctl") {
+			t.Fatal(ssh.SudoersLine("barnacle"))
+		}
+		if err := AllowSave(report, false); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestHostKeyMismatchKeepsPin(t *testing.T) {
+	host := key(t)
+	user := key(t)
+	other := key(t)
+	runner := &fake.Runner{Key: other.PublicKey(), Out: linuxOut(t)}
+	pinned := gossh.FingerprintSHA256(host.PublicKey())
+	report, err := Run(context.Background(), runner, Request{
+		Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+		Signer: user, Pinned: pinned,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := find(t, report, "hostkey")
+	if check.Status != StatusFail || report.Pin != pinned {
+		t.Fatalf("pin %q check %+v", report.Pin, check)
+	}
+	if err := AllowSave(report, true); !errors.Is(err, ErrRefused) {
+		t.Fatal(err)
+	}
+}
+
+func runLinux(t *testing.T, tweak func(map[string][]byte), smart bool) Report {
+	t.Helper()
+	host := key(t)
+	user := key(t)
+	out := linuxOut(t)
+	if smart {
+		out[ssh.SmartVersionCommand(ssh.ProfileLinux)] = []byte("smartctl 7.4\n")
+		out[ssh.SmartScanCommand(ssh.ProfileLinux)] = []byte(`{"devices":[]}`)
+	}
+	if tweak != nil {
+		tweak(out)
+	}
+	runner := &fake.Runner{Key: host.PublicKey(), Out: out}
+	report, err := Run(context.Background(), runner, Request{
+		Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+		Signer: user, SMART: smart,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func linuxOut(t *testing.T) map[string][]byte {
+	t.Helper()
+	sections, err := ssh.PollSections(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	osCmd, err := ssh.OSCommand(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := ssh.RootCommand(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{
+		osCmd:  []byte("Linux\n"),
+		root:   []byte("1000\n"),
+		"load": []byte("0.1 0.2 0.3 1/2 3\n"),
+		"stat": []byte("cpu  1 0 1 10 0 0 0 0\n"),
+		"mem":  []byte("MemTotal: 1000 kB\nMemAvailable: 400 kB\n"),
+		"net":  []byte("eth0: 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0\n"),
+		"df":   []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 40 50 45% /\n"),
+	}
+	bodies := map[string][]byte{
+		"loadavg": out["load"],
+		"stat":    out["stat"],
+		"meminfo": out["mem"],
+		"netdev":  out["net"],
+		"df":      out["df"],
+	}
+	delete(out, "load")
+	delete(out, "stat")
+	delete(out, "mem")
+	delete(out, "net")
+	delete(out, "df")
+	for _, section := range sections {
+		out[section.Command] = bodies[section.Name]
+	}
+	return out
+}
+
+func mustCmd(t *testing.T, name string) string {
+	t.Helper()
+	switch name {
+	case "df":
+		sections, err := ssh.PollSections(ssh.ProfileLinux)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, section := range sections {
+			if section.Name == "df" {
+				return section.Command
+			}
+		}
+	case "root":
+		cmd, err := ssh.RootCommand(ssh.ProfileLinux)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cmd
+	}
+	t.Fatalf("command %s", name)
+	return ""
+}
+
+func find(t *testing.T, report Report, name string) Check {
+	t.Helper()
+	for _, check := range report.Checks {
+		if check.Name == name {
+			return check
+		}
+	}
+	t.Fatalf("missing %s in %+v", name, report.Checks)
+	return Check{}
+}
+
+func key(t *testing.T) gossh.Signer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := gossh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}

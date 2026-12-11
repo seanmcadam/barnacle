@@ -1,0 +1,9 @@
+device=/dev/sda protocol=ata health=pass temperature=35 power_on_hours=1234
+id5_reallocated=0
+id187_reported_uncorrect=1
+id188_command_timeout=2
+id197_pending=3
+id198_offline_uncorrectable=4
+id199_udma_crc=5
+error_log_count=6
+self_test=pass

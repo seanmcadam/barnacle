@@ -1,0 +1,56 @@
+{
+  "storagePath": "/data",
+  "timezone": "UTC",
+  "clock": "24",
+  "keyStore": {
+    "mode": "keystore",
+    "inlineAck": false,
+    "keys": [
+      {
+        "id": "ci"
+      }
+    ]
+  },
+  "notifier": "null",
+  "auth": {
+    "mode": "none",
+    "users": []
+  },
+  "listen": ":8080",
+  "interval": "1s",
+  "ping": {
+    "count": 1,
+    "period": "50ms",
+    "timeout": "200ms"
+  },
+  "graphRenderer": "native",
+  "grafana": {
+    "url": "",
+    "orgId": 1,
+    "dashboardUid": "barnacle",
+    "allowEmbedding": false
+  },
+  "targets": [
+    {
+      "name": "pc",
+      "address": "sshd",
+      "display": "status",
+      "downAfter": 1000,
+      "upAfter": 1,
+      "uplinkMetrics": [],
+      "ssh": {
+        "user": "barnacle",
+        "port": 22,
+        "keyId": "ci",
+        "profile": "linux",
+        "hostKey": "",
+        "timeout": "10s",
+        "warnAck": false,
+        "smart": {
+          "enabled": true,
+          "interval": "1m"
+        }
+      }
+    }
+  ]
+}

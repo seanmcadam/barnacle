@@ -268,6 +268,23 @@ func TestBundleWithoutEnvelopeMatchesConfig(t *testing.T) {
 	}
 }
 
+func TestSSHIntegrationConfig(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "integration", "ssh-config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Targets) != 1 || cfg.Targets[0].SSH == nil || cfg.Targets[0].SSH.Profile != ProfileLinux {
+		t.Fatalf("%+v", cfg.Targets)
+	}
+	if !cfg.Targets[0].SSH.SMART.Enabled || cfg.Targets[0].SSH.KeyID != "ci" || cfg.Targets[0].SSH.HostKey != "" {
+		t.Fatalf("%+v", cfg.Targets[0].SSH)
+	}
+}
+
 func TestIntegrationConfig(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "integration", "config.json"))
 	if err != nil {

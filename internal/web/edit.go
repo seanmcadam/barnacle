@@ -60,6 +60,15 @@ func cloneConfig(cfg config.Config) config.Config {
 		t.Latency = cloneThreshold(t.Latency)
 		t.Loss = cloneThreshold(t.Loss)
 		t.Unreachable = cloneThreshold(t.Unreachable)
+		if t.SSH != nil {
+			cp := *t.SSH
+			if t.SSH.SMART != nil {
+				sm := *t.SSH.SMART
+				sm.Temperature = cloneThreshold(sm.Temperature)
+				cp.SMART = &sm
+			}
+			t.SSH = &cp
+		}
 		if t.SNMP == nil {
 			continue
 		}

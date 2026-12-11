@@ -1,0 +1,8 @@
+# source: fixture macOS vm_stat
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               1000.
+Pages active:                             2000.
+Pages inactive:                           300.
+Pages speculative:                        40.
+Pages wired down:                         500.
+Pages occupied by compressor:             60.

@@ -122,3 +122,6 @@ jobs:
 
       - name: SNMP and Grafana integration
         run: sh integration/snmp.sh
+
+      - name: SSH preflight and SMART integration
+        run: sh integration/ssh.sh

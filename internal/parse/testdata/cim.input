@@ -1,0 +1,7 @@
+# source: fixture Windows Get-CimInstance
+cpu.load=12
+mem.total_kb=16777216
+mem.free_kb=8388608
+disk.id=C: disk.size=512000000000 disk.free=256000000000
+disk.id=D: disk.size=1000000000000 disk.free=100000000000
+net.id=Ethernet net.in=1000 net.out=2000
