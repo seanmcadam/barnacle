@@ -7,11 +7,18 @@
 # container already named barnacle. The default sample time is 30 minutes
 # per store mode. --dry is the short run CI executes.
 #
+# The container runs as root. A save replaces config.json by rename, so
+# the new file is not writable by the host user. Each phase stops the
+# stack and resets the work directory from a throwaway Alpine container
+# before writing the next config. A failed phase still writes the report
+# and the script exits non-zero. Later modes are not started.
+#
 # Usage:
 #   scripts/soak.sh
 #   scripts/soak.sh --duration 30m
+#   scripts/soak.sh --modes disk --duration 30m
 #   scripts/soak.sh --dry
-set -euo pipefail
+set -Eeuo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -25,22 +32,39 @@ compose_file=$ROOT/compose.yaml
 project=barnacle-soak
 image=
 interval=0
+modes_arg=ephemeral,disk
+modes=()
+modes_text=
+phases_started=0
+report_written=0
+report=
+mode=
+work=
+uid=$(id -u)
+gid=$(id -g)
 
 usage() {
   cat <<'EOF'
-Usage: scripts/soak.sh [--duration DUR] [--dry] [options]
+Usage: scripts/soak.sh [--duration DUR] [--dry] [--modes LIST] [options]
 
   --duration DUR   sample each store mode for DUR (default 30m; 30s, 30m, 6h)
   --dry            20s per mode and write the report under $TMPDIR
+  --modes LIST     comma-separated modes: ephemeral, disk (default: ephemeral,disk)
   --image IMAGE    image to run (dry default: barnacle:ci when it exists)
   --compose FILE   production compose file (default: compose.yaml)
   --project NAME   compose project (default: barnacle-soak)
   --out DIR        report directory (default: docs/soak, or a temp dir when --dry)
   --interval SEC   seconds between samples
 
-Both ephemeral and on-disk storage are measured. The report is
-<date>-<digest-short>.md: a Markdown table and the JSON result, including
-host arch, OS, kernel, CPU model, and image digest.
+ephemeral uses an empty storagePath. disk sets storagePath to /data.
+--modes disk runs that mode only.
+
+The report is <date>-<digest-short>.md: a Markdown table and the JSON
+result, including host arch, OS, kernel, CPU model, and image digest.
+The container runs as root and can replace config.json with a file the
+host user cannot truncate. Before each phase the stack is stopped and
+the work directory is made writable again. If a phase fails, the report
+still records that failure and the script exits non-zero.
 EOF
 }
 
@@ -54,15 +78,15 @@ parse_duration() {
   case $value in
     *h)
       n=${value%h}
-      printf '%s\n' $((n * 3600))
+      printf '%s\n' "$((n * 3600))"
       ;;
     *m)
       n=${value%m}
-      printf '%s\n' $((n * 60))
+      printf '%s\n' "$((n * 60))"
       ;;
     *s)
       n=${value%s}
-      printf '%s\n' $((n))
+      printf '%s\n' "$((n))"
       ;;
     *[!0-9]*|'')
       die "bad duration ${value}"
@@ -86,6 +110,11 @@ while [ $# -gt 0 ]; do
       ;;
     --dry)
       dry=1
+      ;;
+    --modes)
+      shift
+      [ $# -ge 1 ] || die "--modes needs a comma-separated list"
+      modes_arg=$1
       ;;
     --image)
       shift
@@ -140,6 +169,55 @@ case $interval in
     die "bad interval"
     ;;
 esac
+
+parse_modes() {
+  modes=()
+  seen=" "
+  rest=$modes_arg
+  if [ -z "$rest" ]; then
+    die "--modes needs a comma-separated list"
+  fi
+  case $rest in
+    ,*|*,|*,,*)
+      die "--modes has an empty entry"
+      ;;
+  esac
+  while [ -n "$rest" ]; do
+    item=${rest%%,*}
+    if [ "$item" = "$rest" ]; then
+      rest=
+    else
+      rest=${rest#*,}
+    fi
+    item=$(printf '%s' "$item" | tr -d '[:space:]')
+    if [ -z "$item" ]; then
+      die "--modes has an empty entry"
+    fi
+    case $item in
+      ephemeral|disk) ;;
+      *)
+        die "unknown mode ${item} (want ephemeral or disk)"
+        ;;
+    esac
+    case $seen in
+      *" ${item} "*)
+        die "duplicate mode ${item}"
+        ;;
+    esac
+    seen="${seen}${item} "
+    modes+=("$item")
+  done
+  modes_text=""
+  for item in "${modes[@]}"; do
+    if [ -z "$modes_text" ]; then
+      modes_text=$item
+    else
+      modes_text="${modes_text}, ${item}"
+    fi
+  done
+}
+parse_modes
+
 if [ ! -f "$compose_file" ]; then
   die "no compose file ${compose_file}"
 fi
@@ -170,30 +248,296 @@ if [ -z "$image" ]; then
   fi
 fi
 
-work=$(mktemp -d)
-config_dir=$work/config
-data_dir=$work/data
-mkdir -p "$config_dir" "$data_dir"
-chmod 700 "$work" "$config_dir" "$data_dir"
+# phase_fail records why a phase stopped, prints it, and exits.
+# The EXIT trap still writes the report. exit does not return.
+phase_fail() {
+  printf '%s\n' "$2" > "$work/${1}.error" || true
+  rm -f "$work/${1}.summary" || true
+  echo "soak.sh: ${1}: ${2}" >&2
+  echo "soak.sh: phase ${1} failed" >&2
+  exit 1
+}
+
+# set -E runs this inside run_mode when a command fails outside an if.
+# Explicit phase_fail paths exit before this and already wrote the error.
+on_err() {
+  if [ "$phases_started" != 1 ] || [ -z "$mode" ] || [ -z "$work" ]; then
+    return 0
+  fi
+  if [ ! -e "$work/${mode}.error" ]; then
+    printf '%s\n' "phase failed" > "$work/${mode}.error" || true
+    echo "soak.sh: phase ${mode} failed" >&2
+  fi
+}
+
+json_escape() {
+  printf '%s' "$1" | awk '
+    BEGIN { ORS = "" }
+    {
+      gsub(/\\/, "\\\\")
+      gsub(/"/, "\\\"")
+      printf "%s", $0
+    }
+  '
+}
+
+write_report() {
+  mode=
+  if [ "$report_written" = 1 ]; then
+    return 0
+  fi
+  if [ -z "$out_dir" ]; then
+    if [ "$dry" = 1 ]; then
+      out_dir=$(mktemp -d)
+    else
+      out_dir=$ROOT/docs/soak
+    fi
+  fi
+  mkdir -p "$out_dir" || return 1
+
+  digest=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true)
+  repos=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" 2>/dev/null | awk 'NF { print; exit }' || true)
+  if [ -n "$repos" ]; then
+    digest=$repos
+  fi
+  if [ -z "$digest" ]; then
+    digest=unknown
+  fi
+  short=$(printf '%s\n' "$digest" | sed 's/.*sha256://' | cut -c1-12)
+  if [ -z "$short" ]; then
+    short=unknown
+  fi
+  date_stamp=$(date -u +%Y-%m-%d)
+  report="${out_dir}/${date_stamp}-${short}.md"
+
+  host_arch=$(uname -m)
+  host_kernel=$(uname -r)
+  host_os=$(awk -F= '$1 == "PRETTY_NAME" { gsub(/^"|"$/, "", $2); print $2; exit }' /etc/os-release 2>/dev/null || true)
+  if [ -z "$host_os" ]; then
+    host_os=$(uname -s)
+  fi
+  host_cpu=$(awk -F: '/^model name/ { sub(/^[[:space:]]+/, "", $2); print $2; exit }' /proc/cpuinfo 2>/dev/null || true)
+  if [ -z "$host_cpu" ]; then
+    host_cpu=unknown
+  fi
+  os_json=$(json_escape "$host_os")
+  cpu_json=$(json_escape "$host_cpu")
+  kernel_json=$(json_escape "$host_kernel")
+  arch_json=$(json_escape "$host_arch")
+  image_json=$(json_escape "$image")
+  digest_json=$(json_escape "$digest")
+  if [ "$dry" = 1 ]; then
+    dry_json=true
+  else
+    dry_json=false
+  fi
+
+  rows_file=$work/report.rows
+  fail_file=$work/report.fail
+  json_file=$work/report.modes
+  : > "$rows_file"
+  : > "$fail_file"
+  : > "$json_file"
+  result=ok
+  append_json() {
+    if [ -s "$json_file" ]; then
+      printf ',\n' >> "$json_file"
+    fi
+    printf '%s' "$1" >> "$json_file"
+  }
+  for phase in "${modes[@]}"; do
+    if [ -f "$work/${phase}.summary" ]; then
+      fields=$(awk '{ print NF; exit }' "$work/${phase}.summary")
+      if [ "$fields" != 9 ]; then
+        echo "soak.sh: bad summary for ${phase}" >&2
+        return 1
+      fi
+      read -r m_mode m_n m_rss m_cpu m_io m_src m_v0 m_v1 m_vd < "$work/${phase}.summary"
+      printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' \
+        "$m_mode" "$m_n" "$m_rss" "$m_cpu" "$m_io" "$m_src" "$m_v0" "$m_v1" "$m_vd" >> "$rows_file"
+      src_json=$(json_escape "$m_src")
+      mode_json=$(json_escape "$m_mode")
+      append_json "$(cat <<EOF
+    {
+      "mode": "${mode_json}",
+      "samples": ${m_n},
+      "rss_max_bytes": ${m_rss},
+      "cpu_max_percent": ${m_cpu},
+      "io_write_delta_bytes": ${m_io},
+      "io_source": "${src_json}",
+      "volume_start_bytes": ${m_v0},
+      "volume_end_bytes": ${m_v1},
+      "volume_delta_bytes": ${m_vd}
+    }
+EOF
+)"
+    else
+      result=failed
+      if [ -f "$work/${phase}.error" ]; then
+        err=$(head -n 1 "$work/${phase}.error")
+      else
+        err="not run"
+      fi
+      md_err=$(printf '%s' "$err" | tr '\n|' '  ')
+      printf '| %s | %s |\n' "$phase" "$md_err" >> "$fail_file"
+      err_json=$(json_escape "$err")
+      mode_json=$(json_escape "$phase")
+      append_json "$(cat <<EOF
+    {
+      "mode": "${mode_json}",
+      "error": "${err_json}"
+    }
+EOF
+)"
+    fi
+  done
+  if [ "$result" = ok ]; then
+    ok_json=true
+  else
+    ok_json=false
+  fi
+
+  fail_section=""
+  if [ -s "$fail_file" ]; then
+    fail_section=$(cat <<EOF
+
+| mode | error |
+| --- | --- |
+$(cat "$fail_file")
+EOF
+)
+  fi
+
+  cat > "$report" <<EOF
+# Soak ${date_stamp}
+
+| | |
+| --- | --- |
+| Image | \`${image}\` |
+| Digest | \`${digest}\` |
+| Digest short | \`${short}\` |
+| Arch | ${host_arch} |
+| OS | ${host_os} |
+| Kernel | ${host_kernel} |
+| CPU | ${host_cpu} |
+| Duration per mode | ${duration}s |
+| Sample interval | ${interval}s |
+| Dry run | ${dry} |
+| Modes | ${modes_text} |
+| Result | ${result} |
+
+| mode | samples | rss_max_bytes | cpu_max_percent | io_write_delta_bytes | io_source | volume_start_bytes | volume_end_bytes | volume_delta_bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+$(cat "$rows_file")
+${fail_section}
+
+\`\`\`json
+{
+  "image": "${image_json}",
+  "digest": "${digest_json}",
+  "digest_short": "${short}",
+  "arch": "${arch_json}",
+  "os": "${os_json}",
+  "kernel": "${kernel_json}",
+  "cpu": "${cpu_json}",
+  "duration_seconds": ${duration},
+  "interval_seconds": ${interval},
+  "dry": ${dry_json},
+  "ok": ${ok_json},
+  "modes": [
+$(cat "$json_file")
+  ]
+}
+\`\`\`
+EOF
+
+  report_written=1
+  echo "soak.sh: wrote ${report}"
+
+  for phase in "${modes[@]}"; do
+    if ! grep -F -q -- "$phase" "$report"; then
+      echo "soak.sh: report ${report} is missing ${phase}" >&2
+      return 1
+    fi
+    if [ -f "$work/${phase}.error" ]; then
+      err=$(head -n 1 "$work/${phase}.error")
+      if ! grep -F -q -- "$err" "$report"; then
+        echo "soak.sh: report ${report} is missing the ${phase} error" >&2
+        return 1
+      fi
+    fi
+  done
+  for needle in rss_max_bytes volume_delta_bytes '"arch"' '"ok"' "$short" "$host_kernel"; do
+    if ! grep -F -q -- "$needle" "$report"; then
+      echo "soak.sh: report ${report} is missing ${needle}" >&2
+      return 1
+    fi
+  done
+  if [ "$result" = ok ] && [ "$short" = unknown ]; then
+    echo "soak.sh: image ${image} has no digest" >&2
+    return 1
+  fi
+  return 0
+}
 
 cleanup() {
   status=$?
-  docker compose -p "$project" -f "$compose_file" -f "$work/override.yml" down --remove-orphans >/dev/null 2>&1 || true
-  if [ -d "$work" ]; then
+  set +e
+  if [ "$phases_started" = 1 ] && [ "$report_written" != 1 ]; then
+    if ! write_report; then
+      if [ "$report_written" != 1 ]; then
+        echo "soak.sh: could not write a report after a phase failure" >&2
+      fi
+    fi
+  fi
+  if [ "$status" -ne 0 ] && [ -n "$report" ] && [ -f "$report" ]; then
+    echo "soak.sh: failed; report is ${report}" >&2
+  fi
+  if [ -n "$work" ] && [ -f "$work/override.yml" ]; then
+    docker compose -p "$project" -f "$compose_file" -f "$work/override.yml" down --remove-orphans >/dev/null 2>&1 || true
+  fi
+  if [ -n "$work" ] && [ -d "$work" ]; then
     docker run --rm -v "$work":/w alpine:3.25 chmod -R a+rwx /w >/dev/null 2>&1 || true
     rm -rf "$work"
   fi
   exit "$status"
 }
+
+work=$(mktemp -d)
+config_dir=$work/config
+data_dir=$work/data
+mkdir -p "$config_dir" "$data_dir"
+chmod 700 "$work" "$config_dir" "$data_dir"
+trap on_err ERR
 trap cleanup EXIT
 
+# Barnacle runs as root (the image has no USER). Saving config replaces
+# config.json by rename, and the key directory is created mode 0700, so
+# the host user cannot truncate the file for the next phase. The exit
+# trap uses the same Alpine chmod so it can delete that tree. Do this
+# after compose down, before the next write, while nothing is recreating
+# the files. chown restores the invoking user; chmod is the fallback the
+# trap already relies on.
+relax_work() {
+  if docker run --rm -v "$work":/w alpine:3.25 \
+    sh -c 'chown -R "$1:$2" /w && chmod -R a+rwx /w' sh "$uid" "$gid"; then
+    return 0
+  fi
+  echo "soak.sh: could not chown ${work} to ${uid}:${gid}; trying chmod a+rwx" >&2
+  docker run --rm -v "$work":/w alpine:3.25 chmod -R a+rwx /w
+}
+
+# Replace config.json by rename. Truncating the existing inode fails when
+# the container left it owned by root. The directory must be writable;
+# relax_work provides that.
 write_config() {
-  mode=$1
+  config_mode=$1
   path_value=""
-  if [ "$mode" = disk ]; then
+  if [ "$config_mode" = disk ]; then
     path_value="/data"
   fi
-  cat > "$config_dir/config.json" <<EOF
+  tmp=$(mktemp "$config_dir/.config.XXXXXX") || return 1
+  if ! cat > "$tmp" <<EOF
 {
   "storagePath": "${path_value}",
   "interval": "1s",
@@ -208,6 +552,14 @@ write_config() {
   }
 }
 EOF
+  then
+    rm -f "$tmp"
+    return 1
+  fi
+  if ! mv -f "$tmp" "$config_dir/config.json"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 write_override() {
@@ -227,29 +579,12 @@ compose() {
   docker compose -p "$project" -f "$compose_file" -f "$work/override.yml" "$@"
 }
 
-if ! write_override; then
-  die "could not write the compose override"
-fi
-if ! compose config >/dev/null 2>"$work/compose.err"; then
-  echo "soak.sh: compose override was rejected, using a copy of ${compose_file}" >&2
-  cat "$work/compose.err" >&2 || true
-  awk -v image="$image" -v config="$config_dir" -v data="$data_dir" '
-    /^    ports:/ { skip = 1; next }
-    skip && /^      - / { next }
-    skip { skip = 0 }
-    /^    image:/ { print "    image: " image; next }
-    /^    container_name:/ { print "    container_name: barnacle-soak"; next }
-    /^      - barnacle-config:\/config/ {
-      print "      - " config ":/config"
-      print "      - " data ":/data"
-      next
-    }
-    { print }
-  ' "$compose_file" > "$work/copy.yml"
-  compose_file=$work/copy.yml
-  printf 'services: {}\n' > "$work/override.yml"
-  compose config >/dev/null
-fi
+stop_stack() {
+  if [ ! -f "$work/override.yml" ]; then
+    return 0
+  fi
+  compose down --remove-orphans
+}
 
 parse_mem() {
   printf '%s\n' "$1" | awk '
@@ -307,18 +642,34 @@ read_io() {
 
 volume_bytes() {
   # BusyBox du has no -b. -k is 1 KiB blocks; the byte count is that times 1024.
-  kb=$(docker run --rm -v "$data_dir":/data:ro alpine:3.25 du -sk /data | awk '{ print $1; exit }')
-  printf '%s\n' $((kb * 1024))
+  kb=$(docker run --rm -v "$data_dir":/data:ro alpine:3.25 du -sk /data | awk '{ print $1; exit }') || return 1
+  case $kb in
+    ''|*[!0-9]*)
+      return 1
+      ;;
+  esac
+  printf '%s\n' "$((kb * 1024))"
 }
 
 run_mode() {
   mode=$1
-  write_config "$mode"
+  if ! stop_stack >/dev/null; then
+    phase_fail "$mode" "docker compose down failed"
+  fi
+  if ! relax_work; then
+    phase_fail "$mode" "could not reset permissions on ${work}"
+  fi
+  if ! write_config "$mode"; then
+    ls -ld "$config_dir" "${config_dir}/config.json" >&2 || true
+    phase_fail "$mode" "could not write ${config_dir}/config.json"
+  fi
   if [ -d "$data_dir" ]; then
     docker run --rm -v "$data_dir":/data alpine:3.25 sh -c 'rm -rf /data/* /data/.[!.]* /data/..?*' >/dev/null 2>&1 || true
   fi
   echo "soak.sh: docker compose up -d (${mode})"
-  compose up -d --force-recreate --no-deps barnacle
+  if ! compose up -d --force-recreate --no-deps barnacle; then
+    phase_fail "$mode" "docker compose up failed"
+  fi
   ready=0
   i=0
   want="storage ephemeral"
@@ -338,22 +689,28 @@ run_mode() {
   if [ "$ready" != 1 ]; then
     echo "soak.sh: ${mode} container did not log ${want}" >&2
     docker logs barnacle-soak >&2 || true
-    exit 1
+    phase_fail "$mode" "container did not log ${want}"
   fi
-  vol0=$(volume_bytes)
+  if ! vol0=$(volume_bytes); then
+    phase_fail "$mode" "could not measure ${data_dir}"
+  fi
   deadline=$(($(date +%s) + duration))
   samples=$work/${mode}.samples
   : > "$samples"
   io_source=""
   while :; do
     now=$(date +%s)
-    line=$(docker stats --no-stream --format '{{.MemUsage}}|{{.CPUPerc}}|{{.BlockIO}}' barnacle-soak)
+    if ! line=$(docker stats --no-stream --format '{{.MemUsage}}|{{.CPUPerc}}|{{.BlockIO}}' barnacle-soak); then
+      phase_fail "$mode" "docker stats failed"
+    fi
     mem=${line%%|*}
     rest=${line#*|}
     cpu=${rest%%|*}
     rss=$(parse_mem "${mem%% *}")
     cpu_n=$(printf '%s\n' "$cpu" | tr -d '% ')
-    pid=$(docker inspect -f '{{.State.Pid}}' barnacle-soak)
+    if ! pid=$(docker inspect -f '{{.State.Pid}}' barnacle-soak); then
+      phase_fail "$mode" "could not inspect the container"
+    fi
     io_line=$(read_io "$pid")
     io_source=${io_line%% *}
     io_bytes=${io_line#* }
@@ -363,7 +720,9 @@ run_mode() {
       io_bytes=$(parse_mem "$write_side")
       io_source=docker-stats
     fi
-    vol=$(volume_bytes)
+    if ! vol=$(volume_bytes); then
+      phase_fail "$mode" "could not measure ${data_dir}"
+    fi
     printf '%s %s %s %s\n' "$rss" "$cpu_n" "$io_bytes" "$vol" >> "$samples"
     if [ "$now" -ge "$deadline" ]; then
       break
@@ -372,7 +731,7 @@ run_mode() {
   done
   count=$(awk 'END { print NR }' "$samples")
   if [ "$count" -lt 2 ]; then
-    die "${mode} recorded ${count} samples"
+    phase_fail "$mode" "recorded ${count} samples"
   fi
   rss_max=$(awk 'NR == 1 || $1 > max { max = $1 } END { printf "%.0f\n", max }' "$samples")
   cpu_max=$(awk 'NR == 1 || $2 > max { max = $2 } END { printf "%.2f\n", max }' "$samples")
@@ -388,131 +747,41 @@ run_mode() {
     vol_delta=0
   fi
   if [ "$rss_max" -le 0 ]; then
-    die "${mode} RSS was 0"
+    phase_fail "$mode" "RSS was 0"
   fi
+  rm -f "$work/${mode}.error"
   printf '%s\n' "$mode $count $rss_max $cpu_max $io_delta $io_source $vol0 $vol1 $vol_delta" > "$work/${mode}.summary"
   echo "soak.sh: ${mode} rss_max=${rss_max} cpu_max=${cpu_max} io_delta=${io_delta} volume_delta=${vol_delta}"
 }
 
-run_mode ephemeral
-run_mode disk
-
-digest=$(docker image inspect -f '{{.Id}}' "$image")
-repos=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | awk 'NF { print; exit }')
-if [ -n "$repos" ]; then
-  digest=$repos
+if ! write_override; then
+  die "could not write the compose override"
 fi
-short=$(printf '%s\n' "$digest" | sed 's/.*sha256://' | cut -c1-12)
-if [ -z "$short" ]; then
-  die "image ${image} has no digest"
-fi
-date_stamp=$(date -u +%Y-%m-%d)
-if [ -z "$out_dir" ]; then
-  if [ "$dry" = 1 ]; then
-    out_dir=$(mktemp -d)
-    # The report is the thing CI checks. Leave it outside the work dir,
-    # which the exit trap removes.
-  else
-    out_dir=$ROOT/docs/soak
-  fi
-fi
-mkdir -p "$out_dir"
-report="${out_dir}/${date_stamp}-${short}.md"
-
-host_arch=$(uname -m)
-host_kernel=$(uname -r)
-host_os=$(awk -F= '$1 == "PRETTY_NAME" { gsub(/^"|"$/, "", $2); print $2; exit }' /etc/os-release 2>/dev/null || true)
-if [ -z "$host_os" ]; then
-  host_os=$(uname -s)
-fi
-host_cpu=$(awk -F: '/^model name/ { sub(/^[[:space:]]+/, "", $2); print $2; exit }' /proc/cpuinfo 2>/dev/null || true)
-if [ -z "$host_cpu" ]; then
-  host_cpu=unknown
-fi
-json_escape() {
-  printf '%s' "$1" | awk '
-    BEGIN { ORS = "" }
-    {
-      gsub(/\\/, "\\\\")
-      gsub(/"/, "\\\"")
-      printf "%s", $0
+if ! compose config >/dev/null 2>"$work/compose.err"; then
+  echo "soak.sh: compose override was rejected, using a copy of ${compose_file}" >&2
+  cat "$work/compose.err" >&2 || true
+  awk -v image="$image" -v config="$config_dir" -v data="$data_dir" '
+    /^    ports:/ { skip = 1; next }
+    skip && /^      - / { next }
+    skip { skip = 0 }
+    /^    image:/ { print "    image: " image; next }
+    /^    container_name:/ { print "    container_name: barnacle-soak"; next }
+    /^      - barnacle-config:\/config/ {
+      print "      - " config ":/config"
+      print "      - " data ":/data"
+      next
     }
-  '
-}
-os_json=$(json_escape "$host_os")
-cpu_json=$(json_escape "$host_cpu")
-kernel_json=$(json_escape "$host_kernel")
-arch_json=$(json_escape "$host_arch")
-image_json=$(json_escape "$image")
-digest_json=$(json_escape "$digest")
+    { print }
+  ' "$compose_file" > "$work/copy.yml"
+  compose_file=$work/copy.yml
+  printf 'services: {}\n' > "$work/override.yml"
+  compose config >/dev/null
+fi
 
-read -r e_mode e_n e_rss e_cpu e_io e_src e_v0 e_v1 e_vd < "$work/ephemeral.summary"
-read -r d_mode d_n d_rss d_cpu d_io d_src d_v0 d_v1 d_vd < "$work/disk.summary"
-
-cat > "$report" <<EOF
-# Soak ${date_stamp}
-
-| | |
-| --- | --- |
-| Image | \`${image}\` |
-| Digest | \`${digest}\` |
-| Digest short | \`${short}\` |
-| Arch | ${host_arch} |
-| OS | ${host_os} |
-| Kernel | ${host_kernel} |
-| CPU | ${host_cpu} |
-| Duration per mode | ${duration}s |
-| Sample interval | ${interval}s |
-| Dry run | ${dry} |
-
-| mode | samples | rss_max_bytes | cpu_max_percent | io_write_delta_bytes | io_source | volume_start_bytes | volume_end_bytes | volume_delta_bytes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ${e_mode} | ${e_n} | ${e_rss} | ${e_cpu} | ${e_io} | ${e_src} | ${e_v0} | ${e_v1} | ${e_vd} |
-| ${d_mode} | ${d_n} | ${d_rss} | ${d_cpu} | ${d_io} | ${d_src} | ${d_v0} | ${d_v1} | ${d_vd} |
-
-\`\`\`json
-{
-  "image": "${image_json}",
-  "digest": "${digest_json}",
-  "digest_short": "${short}",
-  "arch": "${arch_json}",
-  "os": "${os_json}",
-  "kernel": "${kernel_json}",
-  "cpu": "${cpu_json}",
-  "duration_seconds": ${duration},
-  "interval_seconds": ${interval},
-  "dry": $([ "$dry" = 1 ] && printf true || printf false),
-  "modes": [
-    {
-      "mode": "${e_mode}",
-      "samples": ${e_n},
-      "rss_max_bytes": ${e_rss},
-      "cpu_max_percent": ${e_cpu},
-      "io_write_delta_bytes": ${e_io},
-      "io_source": "${e_src}",
-      "volume_start_bytes": ${e_v0},
-      "volume_end_bytes": ${e_v1},
-      "volume_delta_bytes": ${e_vd}
-    },
-    {
-      "mode": "${d_mode}",
-      "samples": ${d_n},
-      "rss_max_bytes": ${d_rss},
-      "cpu_max_percent": ${d_cpu},
-      "io_write_delta_bytes": ${d_io},
-      "io_source": "${d_src}",
-      "volume_start_bytes": ${d_v0},
-      "volume_end_bytes": ${d_v1},
-      "volume_delta_bytes": ${d_vd}
-    }
-  ]
-}
-\`\`\`
-EOF
-
-for needle in ephemeral disk rss_max_bytes volume_delta_bytes '"arch"' "$short" "$host_kernel"; do
-  if ! grep -F -q -- "$needle" "$report"; then
-    die "report ${report} is missing ${needle}"
-  fi
+phases_started=1
+for mode in "${modes[@]}"; do
+  echo "soak.sh: phase ${mode}"
+  run_mode "$mode"
 done
-echo "soak.sh: wrote ${report}"
+mode=
+write_report || exit 1
