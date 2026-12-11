@@ -17,9 +17,12 @@ services:
       - NET_RAW
     volumes:
       - integ-data:/data
-      # The directory, not config.json alone. A file mount cannot be
-      # replaced when a later save renames a new file into place.
-      - ./config:/config:ro
+      # Writable directory holding a copy of config.json. Barnacle
+      # creates /config/keys on boot. A read-only directory makes that
+      # mkdir fail and the process exit. A single-file mount cannot be
+      # replaced when a save renames config.json. The scripts set
+      # CI_CONFIG_DIR to a temp copy so the git fixture stays unchanged.
+      - ${CI_CONFIG_DIR:?set CI_CONFIG_DIR}:/config
     ports:
       - "127.0.0.1::8080"
     depends_on:

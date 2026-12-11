@@ -6,6 +6,8 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+. ./integration/config-dir.sh
+
 SSH_CONFIG_DIR="$(mktemp -d)"
 export SSH_CONFIG_DIR
 cp integration/ssh-config.json "$SSH_CONFIG_DIR/config.json"
@@ -20,7 +22,7 @@ compose up -d
 cleanup() {
   compose logs barnacle sshd || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$SSH_CONFIG_DIR"
+  remove_ci_dir "$SSH_CONFIG_DIR"
 }
 trap cleanup EXIT
 

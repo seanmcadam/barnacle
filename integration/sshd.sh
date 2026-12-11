@@ -15,6 +15,10 @@ fi
 if ! id barnacle >/dev/null 2>&1; then
   adduser -D -H -s /bin/sh barnacle
 fi
+# adduser locks the account (shadow password '!'). OpenSSH 10 refuses
+# public-key login for that lock. '*' disables the password and still
+# allows pubkey authentication. PasswordAuthentication stays off.
+sed -i 's/^barnacle:!:/barnacle:*:/' /etc/shadow
 mkdir -p /home/barnacle/.ssh
 chmod 700 /home/barnacle/.ssh
 if [ ! -f /home/barnacle/.ssh/authorized_keys ]; then
