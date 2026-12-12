@@ -9,5 +9,27 @@
 !cmd/**
 !internal
 !internal/**
+# Tests, docs, scripts, deploy, compose files, and git metadata stay out.
+
+.git
+.github
+docs
+integration
+scripts
+deploy
+*.md
+compose.yaml
+compose.dev*.yaml
+.editorconfig
+.gitignore
+.dockerignore
+**/.DS_Store
+**/*.log
+.env
+.env.*
+tmp
+temp
+bin
+coverage.out
 **/*_test.go
 **/testdata
