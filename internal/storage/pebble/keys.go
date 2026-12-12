@@ -365,16 +365,6 @@ func inRange(ts, start, end time.Time) bool {
 	return true
 }
 
-func bucketOverlaps(bucketStart, bucketEnd, start, end time.Time) bool {
-	if !end.IsZero() && !bucketStart.Before(end) {
-		return false
-	}
-	if !start.IsZero() && !bucketEnd.After(start) {
-		return false
-	}
-	return true
-}
-
 func fitInt32(n int) (int32, error) {
 	if int(int32(n)) != n {
 		return 0, fmt.Errorf("storage: integer %d out of range", n)
