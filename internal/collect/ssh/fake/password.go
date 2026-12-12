@@ -10,6 +10,7 @@ package fake
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	gossh "golang.org/x/crypto/ssh"
@@ -67,18 +68,5 @@ func (p *Password) Run(ctx context.Context, dial ssh.PasswordDial, commands []ss
 }
 
 func containsSudo(text string) bool {
-	return len(text) >= 8 && (text[:8] == "sudo -S " || contains(text, " sudo -S "))
-}
-
-func contains(s, sub string) bool {
-	return len(sub) > 0 && len(s) >= len(sub) && (s == sub || len(s) > len(sub) && (indexOf(s, sub) >= 0))
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
+	return len(text) >= 8 && (text[:8] == "sudo -S " || strings.Contains(text, " sudo -S "))
 }

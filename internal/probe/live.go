@@ -86,8 +86,7 @@ func (Live) TCPOpen(ctx context.Context, host string, port int) (bool, error) {
 	return true, nil
 }
 
-// UDPOpen reports whether SNMP or DNS answered. Other UDP ports are
-// closed unless a datagram gets a reply, so a timeout is not treated as open.
+// UDPOpen reports whether SNMP or DNS answered.
 func (l Live) UDPOpen(ctx context.Context, host string, port int) (bool, error) {
 	switch port {
 	case 161:
@@ -99,9 +98,8 @@ func (l Live) UDPOpen(ctx context.Context, host string, port int) (bool, error) 
 			return false, nil
 		}
 		return ok, nil
-	default:
-		return udpReply(ctx, host, port), nil
 	}
+	return false, nil
 }
 
 // SNMP reads sysDescr, sysObjectID, sysName, ifName, and hrSystemUptime.
@@ -327,24 +325,6 @@ func snmpOne(ctx context.Context, dialer snmp.Dialer, host string, port int, cre
 		}
 	}
 	return facts, nil
-}
-
-func udpReply(ctx context.Context, host string, port int) bool {
-	ctx, cancel := context.WithTimeout(ctx, dialBudget)
-	defer cancel()
-	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "udp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err != nil {
-		return false
-	}
-	defer func() { _ = conn.Close() }()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
-	_, _ = conn.Write([]byte{0})
-	buf := make([]byte, 1)
-	_, err = conn.Read(buf)
-	return err == nil
 }
 
 var errSNMP = errString("probe: snmp")

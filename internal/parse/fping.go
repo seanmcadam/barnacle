@@ -47,6 +47,9 @@ type Burst struct {
 // looks like a summary but has a bad RTT is an error, so a corrupt burst
 // is not stored as a success.
 func ParseFping(out []byte) ([]Burst, error) {
+	if err := limit(out); err != nil {
+		return nil, err
+	}
 	if len(out) == 0 {
 		return nil, nil
 	}

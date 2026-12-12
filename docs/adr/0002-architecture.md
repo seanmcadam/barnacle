@@ -94,8 +94,6 @@ internal/collect/smart/
 internal/collect/hoststat/
 internal/collect/syslog/
 internal/collect/trap/
-internal/collect/logs/        later local journald or file reader;
-                              not in the first milestones
 internal/parse/               pure parsers and golden files
 internal/alert/               pure warn/critical and rule evaluation
 internal/updown/              pure state machine
@@ -110,9 +108,7 @@ internal/auth/local/
 internal/web/                 handlers, templates, home page, config editor
 ```
 
-`internal/collect/logs/` is reserved for a later reader of local
-journald or files. Inbound syslog and traps are `syslog/` and `trap/`.
-That split matches the open decision on local log sources.
+Inbound syslog and traps are `syslog/` and `trap/`.
 
 SMART JSON is parsed in `internal/parse`, next to the other parsers.
 `internal/collect/smart/` only runs `smartctl` over SSH and hands the
