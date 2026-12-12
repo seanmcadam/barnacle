@@ -86,7 +86,7 @@ func (Live) TCPOpen(ctx context.Context, host string, port int) (bool, error) {
 	return true, nil
 }
 
-// UDPOpen reports whether SNMP or DNS answered.
+// UDPOpen reports whether SNMP (161) or DNS (53) answered.
 func (l Live) UDPOpen(ctx context.Context, host string, port int) (bool, error) {
 	switch port {
 	case 161:
