@@ -1,11 +1,15 @@
 # The image build copies go.mod, go.sum, cmd, internal, and LICENSE.
-# Tests, docs, and git metadata stay out of the context.
+# Tests, docs, scripts, deploy, compose files, and git metadata stay out.
 
 .git
 .github
 docs
+integration
+scripts
+deploy
 *.md
 compose.yaml
+compose.dev*.yaml
 .editorconfig
 .gitignore
 .dockerignore
