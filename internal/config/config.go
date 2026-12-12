@@ -694,7 +694,7 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 }
 
 // Validate checks cfg. Empty clock and mode take the defaults in memory
-// when the value was loaded through Unmarshal or Marshal. Validate accepts
+// when the value was loaded through Unmarshal or Marshal. It accepts
 // those empties.
 func (c Config) Validate() error {
 	cp := c
