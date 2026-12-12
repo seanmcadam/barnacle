@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	maxProcBytes = 1 << 20
 	maxProcLines = 10000
 	maxIfaceName = 32
 )
@@ -276,8 +275,8 @@ func ParseNetDev(in []byte) ([]Iface, error) {
 // ParseTemp parses a thermal zone temp file.
 // The file is millidegrees Celsius. The result is degrees Celsius.
 func ParseTemp(in []byte) (float64, error) {
-	if len(in) > maxProcBytes {
-		return 0, fmt.Errorf("parse: temp is %d bytes", len(in))
+	if err := limit(in); err != nil {
+		return 0, err
 	}
 	text := strings.TrimSpace(string(in))
 	if text == "" || strings.ContainsAny(text, "\n\r") {
@@ -294,8 +293,8 @@ func ParseTemp(in []byte) (float64, error) {
 }
 
 func procLines(in []byte, what string) ([][]byte, error) {
-	if len(in) > maxProcBytes {
-		return nil, fmt.Errorf("parse: %s is %d bytes", what, len(in))
+	if err := limit(in); err != nil {
+		return nil, err
 	}
 	lines := bytes.Split(in, []byte("\n"))
 	if len(lines) > maxProcLines {
