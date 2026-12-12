@@ -277,9 +277,9 @@ them. The rate function is the one they would call.
 
 **Integration tests.** Compose adds `snmpsim` with an IF-MIB walk.
 Barnacle polls it. `query_range` returns bandwidth. A Grafana container
-loads the provisioning files. The browser click-through of the
-dashboard is nightly; the provisioning load and `query_range` assertion
-run on every PR.
+loads the provisioning files. The provisioning load and `query_range`
+assertion run on every PR. The browser click-through of that dashboard
+is not built.
 
 **Exit.**
 
@@ -529,7 +529,7 @@ production compose file.
 | Barnacle under test | M3 | the image from this repo |
 | Ping target and a blackhole | M3 | up/down |
 | `snmpsim` | M5 | IF-MIB walk |
-| Grafana | M5 | load provisioning; UI smoke is nightly |
+| Grafana | M5 | load provisioning |
 | HTTP target with TLS | M6 | status, timings, certificate expiry |
 | `sshd` plus fake `/proc` and a smartctl script | M7 | preflight and one poll |
 | syslog sender | M8 | RFC 5424 to 514 |
@@ -560,8 +560,6 @@ used. The Go image tag is the `go` line in `go.mod`. `golangci-lint` is
   (`.github/workflows/nightly.yml`, `scripts/nightly.sh fuzz`)
 - `BenchmarkAppendSamples` on the arm64 runner
   (`scripts/nightly.sh bench` in that same workflow)
-- Grafana dashboard load in a browser, or a headless check that each
-  panel queries `query_range`
 - The v0.1.0 soak is one workstation run before the tag (M10), not a
   nightly GitHub job. The Raspberry Pi soak is a post-0.1.0 follow-up
 

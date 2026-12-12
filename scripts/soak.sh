@@ -758,24 +758,8 @@ if ! write_override; then
   die "could not write the compose override"
 fi
 if ! compose config >/dev/null 2>"$work/compose.err"; then
-  echo "soak.sh: compose override was rejected, using a copy of ${compose_file}" >&2
   cat "$work/compose.err" >&2 || true
-  awk -v image="$image" -v config="$config_dir" -v data="$data_dir" '
-    /^    ports:/ { skip = 1; next }
-    skip && /^      - / { next }
-    skip { skip = 0 }
-    /^    image:/ { print "    image: " image; next }
-    /^    container_name:/ { print "    container_name: barnacle-soak"; next }
-    /^      - barnacle-config:\/config/ {
-      print "      - " config ":/config"
-      print "      - " data ":/data"
-      next
-    }
-    { print }
-  ' "$compose_file" > "$work/copy.yml"
-  compose_file=$work/copy.yml
-  printf 'services: {}\n' > "$work/override.yml"
-  compose config >/dev/null
+  die "docker compose config rejected the soak override"
 fi
 
 phases_started=1
