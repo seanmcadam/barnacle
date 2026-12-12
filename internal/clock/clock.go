@@ -7,8 +7,7 @@
 
 // Package clock is the time source for Barnacle.
 //
-// Callers take a Clock. The real clock is the only place in this module
-// that calls time.Now. Tests use Fake, which stays put until Advance or Set.
+// Callers take a Clock. Tests use Fake, which stays put until Advance or Set.
 package clock
 
 import (

@@ -26,7 +26,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-// runtime applies a saved config to the collectors and receivers that are
+// engine applies a saved config to the collectors and receivers that are
 // already running. The HTTP listen address, the storage path, authentication,
 // and the syslog and trap sockets stay as they were at process start.
 // Targets, checks, rules, and trap credentials are used on the next poll

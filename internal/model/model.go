@@ -8,8 +8,7 @@
 // Package model holds the values collectors write and pages read.
 //
 // It imports no other Barnacle package. Storage, alert evaluation, and the
-// web UI are later milestones; they consume these types instead of defining
-// their own.
+// web UI consume these types instead of defining their own.
 package model
 
 import (
