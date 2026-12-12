@@ -139,9 +139,8 @@ func Install(ctx context.Context, runner PasswordRunner, req InstallRequest) (re
 }
 
 type installCommand struct {
-	Text  string
-	Stdin []byte
-	Sudo  bool
+	Text string
+	Sudo bool
 }
 
 func installCommandSpecs(login, monitor string, smart bool, line string) ([]installCommand, error) {
