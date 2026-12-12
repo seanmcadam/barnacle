@@ -1,0 +1,11 @@
+# source: Linux Mint workstation
+Filesystem     1024-blocks      Used Available Capacity Mounted on
+tmpfs              3251744      3272   3248472       1% /run
+/dev/nvme0n1p2   240668672  77776740 161116284      33% /
+tmpfs             16258712    110092  16148620       1% /dev/shm
+tmpfs                 5120        12      5108       1% /run/lock
+efivarfs               150        86        60      59% /sys/firmware/efi/efivars
+tmpfs             16258712       220  16258492       1% /run/qemu
+/dev/nvme0n1p1      998480      6288    992192       1% /boot/efi
+/dev/sda1        117219800 107888204   7696004      94% /home
+tmpfs              3251740    208156   3043584       7% /run/user/1000

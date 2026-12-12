@@ -1,0 +1,56 @@
+# source: Linux Mint workstation
+MemTotal:       32517424 kB
+MemFree:         1490560 kB
+MemAvailable:   19306368 kB
+Buffers:            2120 kB
+Cached:         19382744 kB
+SwapCached:        18456 kB
+Active:         13863532 kB
+Inactive:       12574572 kB
+Active(anon):    8373532 kB
+Inactive(anon):  1603532 kB
+Active(file):    5490000 kB
+Inactive(file): 10971040 kB
+Unevictable:     1723300 kB
+Mlocked:           27052 kB
+SwapTotal:       8388604 kB
+SwapFree:        8102908 kB
+Zswap:                 0 kB
+Zswapped:              0 kB
+Dirty:              2392 kB
+Writeback:             0 kB
+AnonPages:       8767772 kB
+Mapped:          2311952 kB
+Shmem:           2917856 kB
+KReclaimable:    1833356 kB
+Slab:            2480416 kB
+SReclaimable:    1833356 kB
+SUnreclaim:       647060 kB
+KernelStack:       34384 kB
+PageTables:       151956 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:    24647316 kB
+Committed_AS:   52878432 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:      128572 kB
+VmallocChunk:          0 kB
+Percpu:             9216 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:         0 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:         0 kB
+FilePmdMapped:         0 kB
+Unaccepted:            0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:      931428 kB
+DirectMap2M:    28076032 kB
+DirectMap1G:     5242880 kB

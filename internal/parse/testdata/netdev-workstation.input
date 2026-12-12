@@ -1,0 +1,6 @@
+# source: Linux Mint workstation
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 845421235 6417534    0    0    0     0          0         0 845421235 6417534    0    0    0     0       0          0
+  eno1: 396226863895 433491511    0 769337    0     0          0  10442359 43524768378 122257994    0    0    0     0       0          0
+docker0: 8453875  139672    0    0    0     0          0         0 525355420  291648    0    0    0     0       0          0

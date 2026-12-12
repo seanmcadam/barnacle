@@ -483,14 +483,15 @@ The Raspberry Pi soak is a post-0.1.0 follow-up.
 
 **Exit.**
 
-- [ ] Soak numbers are written down with the host arch, OS, kernel, CPU
+- [x] Soak numbers are written down with the host arch, OS, kernel, CPU
       model, and image digest they came from
 - [ ] The Raspberry Pi soak (requirement 1.3) is recorded as a post-0.1.0
       follow-up, deferred by the owner for this tag
-- [ ] Upgrade keeps config, on-disk samples, and keys
-- [ ] `v0.1.0` is the tag the owner pushes, and GHCR receives the semver
+      (still open: the hardware run has not happened)
+- [x] Upgrade keeps config, on-disk samples, and keys
+- [x] `v0.1.0` is the tag the owner pushes, and GHCR receives the semver
       tags from the existing workflow
-- [ ] Open decisions still listed in the requirements are either still
+- [x] Open decisions still listed in the requirements are either still
       open in the release notes or have been accepted and implemented
 
 ## Testing
