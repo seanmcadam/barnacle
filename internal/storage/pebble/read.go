@@ -123,9 +123,16 @@ func (d *DB) QuerySamples(ctx context.Context, series model.Series, start, end t
 	if err != nil || !found {
 		return nil, err
 	}
-	prefix := idPrefix(prefixSample, id)
+	lower := idPrefix(prefixSample, id)
+	upper := prefixSuccessor(lower)
+	if !start.IsZero() {
+		lower = sampleKey(id, chunkStart(start.UnixNano()))
+	}
+	if !end.IsZero() {
+		upper = sampleKey(id, end.UnixNano())
+	}
 	var out []model.Sample
-	err = d.forEach(prefix, prefixSuccessor(prefix), func(_, v []byte) error {
+	err = d.forEach(lower, upper, func(_, v []byte) error {
 		pts, err := decodeChunk(v)
 		if err != nil {
 			return err
@@ -163,18 +170,22 @@ func (d *DB) QueryRollup(ctx context.Context, series model.Series, start, end ti
 	if err != nil || !found {
 		return nil, err
 	}
-	prefix := idPrefix(kind, id)
+	lower := idPrefix(kind, id)
+	upper := prefixSuccessor(lower)
+	if !start.IsZero() {
+		lower = rollupKey(kind, id, alignDown(start.UnixNano(), widthNS))
+	}
+	if !end.IsZero() {
+		upper = rollupKey(kind, id, end.UnixNano())
+	}
 	var out []storage.Rollup
-	err = d.forEach(prefix, prefixSuccessor(prefix), func(k, v []byte) error {
+	err = d.forEach(lower, upper, func(k, v []byte) error {
 		_, _, bucket, err := parseRollupKey(k)
 		if err != nil {
 			return err
 		}
 		bStart := instant(bucket)
 		bEnd := bStart.Add(time.Duration(widthNS))
-		if !bucketOverlaps(bStart, bEnd, start, end) {
-			return nil
-		}
 		min, max, sum, count, err := decodeRollup(v)
 		if err != nil {
 			return err
@@ -344,14 +355,18 @@ func (d *DB) queryTimed(ctx context.Context, kind byte, start, end time.Time, fn
 	if !start.IsZero() && !end.IsZero() && !start.Before(end) {
 		return nil
 	}
-	prefix := []byte{kind}
-	return d.forEach(prefix, prefixSuccessor(prefix), func(k, v []byte) error {
+	lower := []byte{kind}
+	upper := prefixSuccessor(lower)
+	if !start.IsZero() {
+		lower = keyTimeSeq(kind, start.UnixNano(), 0)
+	}
+	if !end.IsZero() {
+		upper = keyTimeSeq(kind, end.UnixNano(), 0)
+	}
+	return d.forEach(lower, upper, func(k, v []byte) error {
 		ts, _, err := parseTimeSeq(kind, k)
 		if err != nil {
 			return err
-		}
-		if !inRange(instant(ts), start, end) {
-			return nil
 		}
 		return fn(ts, v)
 	})

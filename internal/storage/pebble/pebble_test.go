@@ -223,3 +223,88 @@ func TestCrashRestart(t *testing.T) {
 		}
 	})
 }
+
+func TestQueryRangeExcludesOutside(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	// 16:30 and 17:45 share the 16:00 chunk with the in-range points.
+	// 14:00 and 19:00 are the chunks on either side.
+	at := func(hour, min int) time.Time {
+		return time.Date(2026, 12, 10, hour, min, 0, 0, time.UTC)
+	}
+	start, end := at(17, 0), at(17, 40)
+	if chunkStart(at(16, 30).UnixNano()) != chunkStart(start.UnixNano()) ||
+		chunkStart(at(17, 45).UnixNano()) != chunkStart(start.UnixNano()) ||
+		chunkStart(at(14, 0).UnixNano()) == chunkStart(start.UnixNano()) ||
+		chunkStart(at(19, 0).UnixNano()) == chunkStart(end.UnixNano()) {
+		t.Fatal("sample times do not straddle the chunk that holds the range")
+	}
+	samples := []model.Sample{
+		{Series: series, Time: at(14, 0), Value: 1},
+		{Series: series, Time: at(16, 30), Value: 2},
+		{Series: series, Time: at(17, 0), Value: 3},
+		{Series: series, Time: at(17, 12), Value: 4},
+		{Series: series, Time: at(17, 30), Value: 5},
+		{Series: series, Time: at(17, 40), Value: 6},
+		{Series: series, Time: at(17, 45), Value: 7},
+		{Series: series, Time: at(19, 0), Value: 8},
+	}
+	if err := db.AppendSamples(ctx, samples); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.QuerySamples(ctx, series, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{3, 4, 5}
+	if len(got) != len(want) {
+		t.Fatalf("samples = %+v", got)
+	}
+	for i, value := range want {
+		if !got[i].Time.Equal(samples[i+2].Time) || got[i].Value != value {
+			t.Fatalf("sample %d = {%s %v}", i, got[i].Time, got[i].Value)
+		}
+	}
+	openEnded, err := db.QuerySamples(ctx, series, start, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openEnded) != 6 || !openEnded[0].Time.Equal(start) || !openEnded[5].Time.Equal(at(19, 0)) {
+		t.Fatalf("open end = %+v", openEnded)
+	}
+	rolls, err := db.QueryRollup(ctx, series, at(17, 13), at(17, 32), storage.Rollup5m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rolls) != 2 {
+		t.Fatalf("rollups = %+v", rolls)
+	}
+	if !rolls[0].Start.Equal(at(17, 10)) || rolls[0].Count != 1 || rolls[0].Min != 4 || !rolls[1].Start.Equal(at(17, 30)) || rolls[1].Count != 1 || rolls[1].Min != 5 {
+		t.Fatalf("rollups = %+v", rolls)
+	}
+	if err := db.AppendLogs(ctx, []model.LogEvent{
+		{Time: at(16, 0), Host: "pi", Severity: 3, Message: "old"},
+		{Time: start, Host: "pi", Severity: 3, Message: "start"},
+		{Time: at(17, 20), Host: "pi", Severity: 3, Message: "mid"},
+		{Time: end, Host: "pi", Severity: 3, Message: "end"},
+		{Time: at(18, 0), Host: "pi", Severity: 3, Message: "new"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := db.ListLogs(ctx, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 2 || logs[0].Message != "start" || logs[1].Message != "mid" {
+		t.Fatalf("logs = %+v", logs)
+	}
+}
