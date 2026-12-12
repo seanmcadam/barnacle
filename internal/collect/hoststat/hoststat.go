@@ -10,8 +10,7 @@
 // CPU, load, memory, and network come from /proc. Temperature comes from
 // thermal zones under /sys. Disk sizes come from statfs, not from /proc.
 // Both trees are fs.FS values, and statfs is a function, so tests pass
-// fixtures instead of the host. The /proc parsers live in internal/parse
-// and are the same ones SSH Linux collection will call.
+// fixtures instead of the host. The /proc parsers live in internal/parse.
 //
 // CPU percent and network rates need two reads. The first poll stores the
 // counters and emits no rate. A later poll emits the delta. A counter that
