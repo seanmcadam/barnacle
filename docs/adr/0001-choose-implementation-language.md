@@ -12,8 +12,8 @@ it with Docker Compose. A cron job on the Pi runs
 `docker compose pull && docker compose up -d`.
 
 Go is the implementation language. The comparison of Rust, Go, Python,
-and C++ below is kept as context for that choice. The workflow already
-publishes `linux/amd64` and `linux/arm64`.
+and C++ below is kept as context for that choice. The workflow publishes
+`linux/amd64` and `linux/arm64`.
 
 ## Decision drivers
 
@@ -139,8 +139,5 @@ Rust, Python, and C++ stay documented above. They were not selected.
 
 - Collectors, storage, the web UI, and `cmd/barnacle` are Go, built with
   `CGO_ENABLED=0`.
-- The Dockerfile is a BUILDPLATFORM Go build into alpine.
-- Compose, GHCR, and the publish workflow already match the image names
-  this language will publish.
 - Dependencies that need cgo are out of bounds for the image.
   `gosnmp`, `golang.org/x/crypto/ssh`, and Pebble fit.

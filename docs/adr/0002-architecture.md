@@ -267,10 +267,10 @@ come from those golden files.
 conformance suite runs against `mem` and `pebble`. HTTP handlers use
 `httptest`.
 
-CI runs `go vet` and `go test -race` on
-native amd64 and arm64 runners, and a separate Compose integration job.
-The development plan splits that job between every pull request and
-nightly runs. This record does not add the workflow.
+CI runs `go vet` and `go test -race` on native amd64 and arm64 runners,
+and a separate Compose integration job. The development plan splits
+that job between every pull request and nightly runs. This record does
+not add the workflow.
 
 ## Consequences
 
