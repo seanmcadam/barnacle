@@ -1,25 +1,13 @@
 # The image build copies go.mod, go.sum, cmd, internal, and LICENSE.
-# Tests, docs, scripts, deploy, compose files, and git metadata stay out.
+# Everything else, including tests inside those trees, stays out of the context.
 
-.git
-.github
-docs
-integration
-scripts
-deploy
-*.md
-compose.yaml
-compose.dev*.yaml
-.editorconfig
-.gitignore
-.dockerignore
-**/.DS_Store
-**/*.log
-.env
-.env.*
-tmp
-temp
-bin
-coverage.out
+*
+!go.mod
+!go.sum
+!LICENSE
+!cmd
+!cmd/**
+!internal
+!internal/**
 **/*_test.go
 **/testdata
