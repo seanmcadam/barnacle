@@ -8,11 +8,11 @@
 // Package web is the home page, device detail, downtime report, login,
 // and the Prometheus HTTP API subset.
 //
-// Handlers read Store. They do not import collectors and they do not call
-// them. Warn and critical colors come from alerts already stored by the
-// scheduler. Auth is the Authenticator passed in, so this package does not
-// import a concrete backend. Home graphs draw the series chosen in config.
-// native reads the Prometheus API in the page. grafana emits d-solo URLs.
+// Handlers read Store. Warn and critical colors come from alerts already
+// stored by the scheduler. Auth is the Authenticator passed in, so this
+// package does not import a concrete backend. Home graphs draw the series
+// chosen in config. native reads the Prometheus API in the page. grafana
+// emits d-solo URLs.
 package web
 
 import (

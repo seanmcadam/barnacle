@@ -12,12 +12,8 @@ it with Docker Compose. A cron job on the Pi runs
 `docker compose pull && docker compose up -d`.
 
 Go is the implementation language. The comparison of Rust, Go, Python,
-and C++ below is kept as context for that choice. The Dockerfile is still
-a placeholder Alpine image, and the workflow already publishes
-`linux/amd64` and `linux/arm64`. The Go build stage replaces the
-placeholder when implementation starts
-([ADR 0002](0002-architecture.md),
-[development plan](../development-plan.md)).
+and C++ below is kept as context for that choice. The workflow publishes
+`linux/amd64` and `linux/arm64`.
 
 ## Decision drivers
 
@@ -143,11 +139,5 @@ Rust, Python, and C++ stay documented above. They were not selected.
 
 - Collectors, storage, the web UI, and `cmd/barnacle` are Go, built with
   `CGO_ENABLED=0`.
-- The Dockerfile in the tree is still the placeholder Alpine image and
-  the commented build stage. The Go stage lands with the first
-  implementation milestone, not with this decision.
-- Compose, GHCR, and the publish workflow already match the image names
-  this language will publish. The build stage and the entrypoint change
-  when the binary exists.
 - Dependencies that need cgo are out of bounds for the image.
   `gosnmp`, `golang.org/x/crypto/ssh`, and Pebble fit.

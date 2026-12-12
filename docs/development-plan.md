@@ -277,9 +277,8 @@ them. The rate function is the one they would call.
 
 **Integration tests.** Compose adds `snmpsim` with an IF-MIB walk.
 Barnacle polls it. `query_range` returns bandwidth. A Grafana container
-loads the provisioning files. The browser click-through of the
-dashboard is nightly; the provisioning load and `query_range` assertion
-run on every PR.
+loads the provisioning files. The provisioning load and `query_range`
+assertion run on every PR.
 
 **Exit.**
 

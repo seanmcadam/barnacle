@@ -271,10 +271,10 @@ come from those golden files.
 conformance suite runs against `mem` and `pebble`. HTTP handlers use
 `httptest`.
 
-CI, once the Go tree exists, runs `go vet` and `go test -race` on
-native amd64 and arm64 runners, and a separate Compose integration job.
-The development plan splits that job between every pull request and
-nightly runs. This record does not add the workflow.
+CI runs `go vet` and `go test -race` on native amd64 and arm64 runners,
+and a separate Compose integration job. The development plan splits
+that job between every pull request and nightly runs. This record does
+not add the workflow.
 
 ## Consequences
 
@@ -287,10 +287,6 @@ nightly runs. This record does not add the workflow.
 - Ephemeral storage drops samples, logs, traps, and outage history on
   restart. Config and private keys stay, and the home page warns if
   `/config` is not a mount.
-- The Dockerfile, Compose file, and workflow in the skeleton stay as
-  they are until the milestones that replace them. Ports 514 and 162
-  (12.6) and the Go build stage are those later milestones.
-- `internal/collect/logs/`, full MIB loading, notification backends,
-  and local `smartctl` on the Pi wait on the open decisions. They have
-  no package behavior until then, other than the reserved `logs/`
-  directory name in this layout.
+- Full MIB loading, notification backends, and local `smartctl` on the
+  Pi wait on the open decisions. They have no package behavior until
+  then.

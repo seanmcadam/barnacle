@@ -1,7 +1,6 @@
 #!/bin/sh
 # SNMP poll plus Grafana provisioning. Barnacle polls snmpd. query_range
 # returns a bandwidth point. Grafana loads the datasource and dashboard.
-# The browser click-through of that dashboard is nightly, not this job.
 set -eu
 
 cd "$(dirname "$0")/.."

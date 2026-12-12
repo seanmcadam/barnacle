@@ -16,9 +16,6 @@ import "time"
 //
 // ifHCInOctets and ifHCOutOctets are 64-bit. ifInErrors and ifOutErrors
 // are 32-bit. Both call this function.
-//
-// Discards (ifInDiscards and ifOutDiscards) are an open decision and are
-// not collected. This is the function they would call.
 func CounterRate(prev, curr uint64, dt time.Duration, width int) (float64, bool) {
 	if dt <= 0 || (width != 32 && width != 64) {
 		return 0, false

@@ -11,8 +11,7 @@
 // json.MarshalIndent, field order from these struct definitions, and one
 // trailing newline. Open writes the blank default when the file is missing
 // and leaves an existing file untouched (requirement 4.3). An empty
-// storagePath means metric storage is ephemeral (requirement 3.2). Targets
-// and their warn and critical thresholds are the ping slice. An empty
+// storagePath means metric storage is ephemeral (requirement 3.2). An empty
 // notifier is null. An empty auth mode is none. An empty listen address
 // is :8080. An empty graphRenderer is native. An empty target display is
 // status, a bingo tile and not a home graph. Checks are DNS and HTTP
@@ -695,8 +694,8 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 }
 
 // Validate checks cfg. Empty clock and mode take the defaults in memory
-// when the value was loaded through Unmarshal or Marshal; Validate itself
-// does not rewrite the caller's struct, but it accepts those empties.
+// when the value was loaded through Unmarshal or Marshal. Validate accepts
+// those empties.
 func (c Config) Validate() error {
 	cp := c
 	cp.prepare()
