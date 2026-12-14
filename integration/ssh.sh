@@ -168,12 +168,13 @@ if doc.get("pin") != pin:
     sys.stderr.write("pin changed from %s to %s\n" % (pin, doc.get("pin")))
     sys.exit(1)
 PY
-python3 - <<'PY'
-import json, os
-cfg = json.load(open(os.environ["SSH_CONFIG_DIR"] + "/config.json"))
+# Save leaves the file mode 0600, owned by the container's root.
+docker run --rm -v "$SSH_CONFIG_DIR":/c:ro alpine:3.25 cat /c/config.json | python3 -c '
+import json, sys
+cfg = json.load(sys.stdin)
 pin = open("/tmp/barnacle-pin").read().strip()
 got = cfg["targets"][0]["ssh"]["hostKey"]
 if got != pin:
     raise SystemExit("config pin %s != %s" % (got, pin))
-PY
+'
 echo "changed host key refused and pin kept"

@@ -109,6 +109,13 @@ func TestSaveLoadSave(t *testing.T) {
 		if err := Save(path, cfg); err != nil {
 			t.Fatal(err)
 		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("file mode %o", info.Mode().Perm())
+		}
 		first, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

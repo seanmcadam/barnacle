@@ -629,7 +629,7 @@ func Save(path string, cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	return writeAtomic(path, data, 0o644)
+	return writeAtomic(path, data)
 }
 
 // SaveFile writes the file's config back to its path.
@@ -1582,7 +1582,10 @@ func decodeObject(data []byte, dest any) error {
 	return nil
 }
 
-func writeAtomic(path string, data []byte, mode os.FileMode) error {
+// Config JSON can hold SNMP v3 passwords and inline private keys.
+const fileMode = 0o600
+
+func writeAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
@@ -1595,7 +1598,7 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if err := tmp.Chmod(mode); err != nil {
+	if err := tmp.Chmod(fileMode); err != nil {
 		_ = tmp.Close()
 		return saveErr(path, err)
 	}
@@ -1610,7 +1613,7 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 		return saveErr(path, err)
 	}
 	done = true
-	if err := os.Chmod(path, mode); err != nil {
+	if err := os.Chmod(path, fileMode); err != nil {
 		return saveErr(path, err)
 	}
 	return nil
