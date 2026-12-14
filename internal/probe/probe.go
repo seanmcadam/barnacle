@@ -64,7 +64,6 @@ var ErrLimited = errors.New("probe: rate limited")
 // so a checked box can be saved.
 type SNMPFacts struct {
 	SysDescr      string
-	SysObjectID   string
 	SysName       string
 	Interfaces    []string
 	HostResources bool

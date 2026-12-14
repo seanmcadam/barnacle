@@ -9,7 +9,7 @@
 //
 // Keys are addressed by id. The config holds the id. None of these
 // functions take a metric Store: private keys are not written there
-// (requirement 5.5.3). fs, inline, and mem implement KeyStore. mem is a
+// (requirement 5.5.3). fs and mem implement KeyStore. mem is a
 // test fake and is not a config option.
 package keystore
 

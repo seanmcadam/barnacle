@@ -305,10 +305,6 @@ func snmpOne(ctx context.Context, dialer snmp.Dialer, host string, port int, cre
 		switch v.OID {
 		case "1.3.6.1.2.1.1.1.0":
 			facts.SysDescr = v.Text
-		case "1.3.6.1.2.1.1.2.0":
-			if v.IsText {
-				facts.SysObjectID = v.Text
-			}
 		case "1.3.6.1.2.1.1.5.0":
 			facts.SysName = v.Text
 		case "1.3.6.1.2.1.25.1.1.0":
