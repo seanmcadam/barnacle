@@ -81,6 +81,9 @@ func TestProbe(t *testing.T) {
 		if sug.Preflight == nil || len(sug.Preflight.Checks) == 0 {
 			t.Fatalf("%+v", sug)
 		}
+		if sug.Target.SSH == nil || sug.Target.SSH.User != "barnacle" || sug.Target.SSH.Port != config.DefaultSSHPort || sug.Target.SSH.KeyID != "pi" {
+			t.Fatalf("login %+v", sug.Target.SSH)
+		}
 		if sug.Blocked != "" {
 			t.Fatal(sug.Blocked)
 		}

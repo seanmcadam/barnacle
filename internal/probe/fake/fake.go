@@ -68,7 +68,7 @@ func (t *Transport) TCPOpen(ctx context.Context, host string, port int) (bool, e
 	return t.TCP[port], nil
 }
 
-func (t *Transport) UDPOpen(ctx context.Context, host string, port int) (bool, error) {
+func (t *Transport) UDPOpen(ctx context.Context, host string, port int, _ config.Config) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}

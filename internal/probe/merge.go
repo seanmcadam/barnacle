@@ -148,8 +148,37 @@ func mergeTarget(dst *config.Target, src config.Target) {
 		dst.SNMP = src.SNMP
 	}
 	if src.SSH != nil {
-		dst.SSH = src.SSH
+		mergeSSH(dst, src.SSH)
 	}
+}
+
+// mergeSSH keeps a saved login. User, port, key, and the fields the probe
+// does not rediscover (timeout, from, SMART, warn acknowledgement) stay.
+// An empty profile is filled from the banner. A host-key pin from
+// preflight replaces the saved pin.
+func mergeSSH(dst *config.Target, src *config.SSH) {
+	if dst.SSH == nil {
+		copied := *src
+		dst.SSH = &copied
+		return
+	}
+	kept := *dst.SSH
+	if kept.User == "" {
+		kept.User = src.User
+	}
+	if kept.Port == 0 {
+		kept.Port = src.Port
+	}
+	if kept.KeyID == "" {
+		kept.KeyID = src.KeyID
+	}
+	if kept.Profile == "" {
+		kept.Profile = src.Profile
+	}
+	if src.HostKey != "" {
+		kept.HostKey = src.HostKey
+	}
+	dst.SSH = &kept
 }
 
 func applyTargetThreshold(target *config.Target, kind string) {
