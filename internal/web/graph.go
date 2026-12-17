@@ -527,7 +527,7 @@ func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {
 			}
 			picks := r.PostForm["pick."+t.Name]
 			if kind == "uplink" {
-				t.UplinkMetrics = filterUplink(picks)
+				t.UplinkMetrics = uplinkFromSelection(cfg, *t, picks)
 				continue
 			}
 			if t.SNMP == nil {
@@ -556,6 +556,17 @@ func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/graph/"+kind+"?range="+span, http.StatusSeeOther)
+}
+
+// uplinkFromSelection stores one uplink choice from the graph page.
+// Checked boxes are kept. With nothing checked, status keeps the metrics
+// already stored for that target, and graph saves avg and loss. That is
+// the same choice as finishUplink. An empty slice is not stored: prepare
+// only fills a nil list, and it fills every metric, so the uplink would
+// have no series or a different default than the editor.
+func uplinkFromSelection(cfg *config.Config, target config.Target, picks []string) []string {
+	target.UplinkMetrics = filterUplink(picks)
+	return finishUplink(cfg, target)
 }
 
 func filterUplink(picks []string) []string {
