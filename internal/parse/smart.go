@@ -51,6 +51,9 @@ type Disk struct {
 	ErrorLogCount int64
 	ErrorLogKnown bool
 
+	// SelfTestKnown is false when the log has no completed self-test.
+	// An in-progress row is not a result. SelfTestPass is the newest
+	// completed self-test: true only when that test passed.
 	SelfTestKnown bool
 	SelfTestPass  bool
 
@@ -171,18 +174,18 @@ func ParseSmartctl(b []byte) (Disk, error) {
 	}
 	if doc.ATA != nil {
 		for _, attr := range doc.ATA.Table {
-			setATA(&disk, attr.ID, attr.Raw.N)
+			setATA(&disk, attr.ID, attr.Raw)
 		}
 	}
 	if doc.ATAError != nil && doc.ATAError.Summary != nil {
 		disk.ErrorLogCount = doc.ATAError.Summary.Count
 		disk.ErrorLogKnown = true
 	}
-	if doc.SelfTest != nil && doc.SelfTest.Standard != nil && len(doc.SelfTest.Standard.Table) > 0 {
-		row := doc.SelfTest.Standard.Table[0]
-		if pass, ok := selfTestPass(row.Status); ok {
-			disk.SelfTestKnown = true
-			disk.SelfTestPass = pass
+	if doc.SelfTest != nil && doc.SelfTest.Standard != nil {
+		for _, row := range doc.SelfTest.Standard.Table {
+			if takeSelfTest(&disk, row.Status) {
+				break
+			}
 		}
 	}
 	if doc.NVMe != nil {
@@ -208,11 +211,11 @@ func ParseSmartctl(b []byte) (Disk, error) {
 			disk.PowerOnKnown = true
 		}
 	}
-	if doc.NVMeSelf != nil && len(doc.NVMeSelf.Table) > 0 && !disk.SelfTestKnown {
-		row := doc.NVMeSelf.Table[0].Result
-		if pass, ok := selfTestPass(row); ok {
-			disk.SelfTestKnown = true
-			disk.SelfTestPass = pass
+	if doc.NVMeSelf != nil && !disk.SelfTestKnown {
+		for _, row := range doc.NVMeSelf.Table {
+			if takeSelfTest(&disk, row.Result) {
+				break
+			}
 		}
 	}
 	if disk.Name == "" && disk.Skipped == "" && !disk.HealthKnown && doc.ATA == nil && doc.NVMe == nil {
@@ -221,35 +224,94 @@ func ParseSmartctl(b []byte) (Disk, error) {
 	return disk, nil
 }
 
-func setATA(disk *Disk, id int, raw int64) {
+func setATA(disk *Disk, id int, raw rawCount) {
 	switch id {
 	case 5:
-		disk.Reallocated, disk.ReallocatedKnown = raw, true
+		disk.Reallocated, disk.ReallocatedKnown = raw.N, true
 	case 187:
-		disk.ReportedUncorrect, disk.ReportedUncorrectKnown = raw, true
+		disk.ReportedUncorrect, disk.ReportedUncorrectKnown = raw.N, true
 	case 188:
-		disk.CommandTimeout, disk.CommandTimeoutKnown = raw, true
+		disk.CommandTimeout, disk.CommandTimeoutKnown = raw.N, true
 	case 197:
-		disk.Pending, disk.PendingKnown = raw, true
+		disk.Pending, disk.PendingKnown = raw.N, true
 	case 198:
-		disk.OfflineUncorrectable, disk.OfflineUncorrectableKnown = raw, true
+		disk.OfflineUncorrectable, disk.OfflineUncorrectableKnown = raw.N, true
 	case 199:
-		disk.UDMACRC, disk.UDMACRCKnown = raw, true
+		disk.UDMACRC, disk.UDMACRCKnown = raw.N, true
 	case 9:
 		if !disk.PowerOnKnown {
-			disk.PowerOnHours = float64(raw)
+			disk.PowerOnHours = float64(raw.N)
 			disk.PowerOnKnown = true
 		}
 	case 194:
 		if !disk.TemperatureKnown {
-			disk.Temperature = float64(raw)
+			disk.Temperature = ataCelsius(raw.N, raw.String)
 			disk.TemperatureKnown = true
 		}
 	}
 }
 
+// ataCelsius reads attribute 194 when the document has no temperature object.
+// smartctl's tempminmax layout stores the current Celsius temperature in the
+// low byte of the 48-bit raw value and lifetime min/max in the upper bytes.
+// raw.string is smartctl's decoded reading when it has one ("35",
+// "35 (Min/Max 20/55)", or "35.0"). A raw value that already fits in a
+// byte is an unpacked Celsius temperature and is kept whole.
+func ataCelsius(raw int64, text string) float64 {
+	if n, ok := leadingCelsius(text); ok {
+		return float64(n)
+	}
+	if raw > 255 {
+		return float64(raw & 0xff)
+	}
+	if raw < 0 {
+		return 0
+	}
+	return float64(raw)
+}
+
+// leadingCelsius reads a decoded temperature from the start of raw.string.
+// A packed 48-bit integer does not fit in a Celsius byte, so it is rejected
+// and the caller falls back to the low byte.
+func leadingCelsius(text string) (int64, bool) {
+	text = strings.TrimSpace(text)
+	i := 0
+	for i < len(text) && text[i] >= '0' && text[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(text[:i], 10, 64)
+	if err != nil || n > 255 {
+		return 0, false
+	}
+	return n, true
+}
+
+// takeSelfTest records the newest completed self-test and reports whether
+// the search can stop. An in-progress row is skipped.
+func takeSelfTest(disk *Disk, st *selfStatus) bool {
+	if disk.SelfTestKnown {
+		return true
+	}
+	pass, ok := selfTestPass(st)
+	if !ok {
+		return false
+	}
+	disk.SelfTestKnown = true
+	disk.SelfTestPass = pass
+	return true
+}
+
+// selfTestPass reports whether one completed self-test passed.
+// The bools are (passed, known). An in-progress row is not a result,
+// so known is false and the caller can keep looking. ATA log status 15
+// is "Self-test routine in progress". The execution-status byte uses
+// 240-253 for the same state. A missing status is unknown. Any other
+// completed row fails unless smartctl says it passed.
 func selfTestPass(st *selfStatus) (bool, bool) {
-	if st == nil {
+	if st == nil || selfTestInProgress(st) {
 		return false, false
 	}
 	if st.Passed != nil {
@@ -263,6 +325,13 @@ func selfTestPass(st *selfStatus) (bool, bool) {
 		return false, true
 	}
 	return false, false
+}
+
+func selfTestInProgress(st *selfStatus) bool {
+	if st.Value == 15 || st.Value >= 240 {
+		return true
+	}
+	return strings.Contains(strings.ToLower(st.String), "in progress")
 }
 
 func skippedMode(doc smartDoc) string {
@@ -372,7 +441,8 @@ type selfStatus struct {
 }
 
 type rawCount struct {
-	N int64
+	N      int64
+	String string
 }
 
 func (r *rawCount) UnmarshalJSON(b []byte) error {
@@ -382,12 +452,14 @@ func (r *rawCount) UnmarshalJSON(b []byte) error {
 	}
 	if b[0] == '{' {
 		var obj struct {
-			Value int64 `json:"value"`
+			Value  int64  `json:"value"`
+			String string `json:"string"`
 		}
 		if err := json.Unmarshal(b, &obj); err != nil {
 			return err
 		}
 		r.N = obj.Value
+		r.String = obj.String
 		return nil
 	}
 	if b[0] == '"' {
@@ -395,6 +467,7 @@ func (r *rawCount) UnmarshalJSON(b []byte) error {
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
 		}
+		r.String = s
 		fields := strings.Fields(s)
 		if len(fields) == 0 {
 			return nil

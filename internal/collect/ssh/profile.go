@@ -139,15 +139,25 @@ func SmartScanCommand(profile string) string {
 }
 
 // SmartDiskCommand is `smartctl -j -a -n standby` for one device.
-// The argv includes -j and -n standby. dev must be a device path.
-func SmartDiskCommand(profile, dev string) (string, error) {
+// devType is the type from `smartctl --scan-open` (for example sat).
+// An empty devType omits -d, which is the command used when a scan row
+// has no type. dev must be a device path. devType, when set, must be a
+// safe smartctl device type so it cannot break out of the remote command.
+func SmartDiskCommand(profile, dev, devType string) (string, error) {
 	if err := ValidDevice(dev); err != nil {
 		return "", err
 	}
-	if profile == ProfileWindows {
-		return winSmartPrefix + dev, nil
+	if err := ValidDeviceType(devType); err != nil {
+		return "", err
 	}
-	return smartDiskPrefix + dev, nil
+	prefix := smartDiskPrefix
+	if profile == ProfileWindows {
+		prefix = winSmartPrefix
+	}
+	if devType == "" {
+		return prefix + dev, nil
+	}
+	return prefix + "-d " + devType + " " + dev, nil
 }
 
 // SudoersLine is the NOPASSWD entry for smartctl only.
@@ -183,6 +193,44 @@ func ValidDevice(dev string) error {
 		return nil
 	}
 	return fmt.Errorf("ssh: device %q", dev)
+}
+
+// ValidDeviceType accepts an empty type or a smartctl -d type.
+// Empty omits -d. A type may contain the commas, dots, and slashes
+// smartctl uses (sat,12, megaraid,0, hpt,1/2/3) and nothing a shell
+// would evaluate.
+func ValidDeviceType(devType string) error {
+	if devType == "" {
+		return nil
+	}
+	if len(devType) > 64 || strings.Contains(devType, "..") {
+		return fmt.Errorf("ssh: device type %q", devType)
+	}
+	for i, r := range devType {
+		if i == 0 {
+			if !alnumRune(r) {
+				return fmt.Errorf("ssh: device type %q", devType)
+			}
+			continue
+		}
+		if !deviceTypeRune(r) {
+			return fmt.Errorf("ssh: device type %q", devType)
+		}
+	}
+	return nil
+}
+
+func alnumRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	default:
+		return false
+	}
+}
+
+func deviceTypeRune(r rune) bool {
+	return alnumRune(r) || r == ',' || r == '.' || r == '/' || r == '_' || r == '+' || r == '-'
 }
 
 func devRune(r rune) bool {
@@ -286,6 +334,14 @@ func unixForce(profile string, smart bool) (string, error) {
 		b.WriteString(`'sudo -n /usr/sbin/smartctl -j -a -n standby '/dev/*) `)
 		b.WriteString(`dev=${SSH_ORIGINAL_COMMAND#sudo -n /usr/sbin/smartctl -j -a -n standby }; `)
 		b.WriteString(`case $dev in *[!A-Za-z0-9_./-]*) echo denied; exit 1 ;; /dev/?*) exec sudo -n /usr/sbin/smartctl -j -a -n standby $dev ;; *) echo denied; exit 1 ;; esac ;; `)
+		// -d <type> <dev> is the scan-open form. kind and dev are checked
+		// again here: the key can present any SSH_ORIGINAL_COMMAND.
+		b.WriteString(`'sudo -n /usr/sbin/smartctl -j -a -n standby -d '*) `)
+		b.WriteString(`rest=${SSH_ORIGINAL_COMMAND#sudo -n /usr/sbin/smartctl -j -a -n standby -d }; `)
+		b.WriteString(`kind=${rest%% *}; dev=${rest#* }; `)
+		b.WriteString(`case $kind in [!A-Za-z0-9]*|""|*[!A-Za-z0-9,./_+-]*|*..*) echo denied; exit 1 ;; esac; `)
+		b.WriteString(`if [ "${#kind}" -gt 64 ]; then echo denied; exit 1; fi; `)
+		b.WriteString(`case $dev in *' '*|*..*|*//*|*[!A-Za-z0-9_./-]*) echo denied; exit 1 ;; /dev/?*) exec sudo -n /usr/sbin/smartctl -j -a -n standby -d "$kind" "$dev" ;; *) echo denied; exit 1 ;; esac ;; `)
 	}
 	b.WriteString("*) echo denied; exit 1 ;; esac")
 	return b.String(), nil
@@ -342,6 +398,13 @@ func windowsForce(smart bool) (string, error) {
 		_, _ = fmt.Fprintf(&b, "'%s' { iex $c } ", cmd)
 	}
 	if smart {
+		b.WriteString(`{ $_ -like 'smartctl -j -a -n standby -d *' } { `)
+		b.WriteString(`$rest=$c.Substring('smartctl -j -a -n standby -d '.Length); `)
+		b.WriteString(`$i=$rest.IndexOf(' '); `)
+		b.WriteString(`if ($i -lt 1 -or $rest.LastIndexOf(' ') -ne $i) { Write-Output denied; exit 1 }; `)
+		b.WriteString(`$t=$rest.Substring(0,$i); $d=$rest.Substring($i+1); `)
+		b.WriteString(`if ($t -notmatch '^[A-Za-z0-9][A-Za-z0-9,./_+-]{0,63}$' -or $t.Contains('..') -or ($d -notmatch '^\\\\\.[\\]PhysicalDrive[0-9]+$' -and $d -notmatch '^/dev/[A-Za-z0-9_./-]+$') -or $d.Contains('..')) { Write-Output denied; exit 1 }; `)
+		b.WriteString(`iex $c } `)
 		b.WriteString(`{ $_ -like 'smartctl -j -a -n standby *' } { iex $c } `)
 	}
 	b.WriteString(`default { Write-Output denied; exit 1 } }`)

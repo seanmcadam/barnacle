@@ -333,7 +333,7 @@ func scanCheck(cmd ssh.CommandResult) (Check, []parse.SmartDevice) {
 func readDisks(ctx context.Context, runner ssh.Runner, dial ssh.Dial, req Request, devs []parse.SmartDevice) ([]Check, error) {
 	var checks []Check
 	for _, dev := range devs {
-		cmd, err := ssh.SmartDiskCommand(req.Profile, dev.Name)
+		cmd, err := ssh.SmartDiskCommand(req.Profile, dev.Name, dev.Type)
 		if err != nil {
 			checks = append(checks, Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: err.Error(), Hint: "The device path was not a /dev name."})
 			continue

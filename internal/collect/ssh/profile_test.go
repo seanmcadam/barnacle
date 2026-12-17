@@ -55,6 +55,9 @@ func TestForceCommandAllowsMonitoring(t *testing.T) {
 		cmdSmartVersion,
 		cmdSmartScan,
 		smartDiskPrefix + "/dev/sda",
+		smartDiskPrefix + "-d sat /dev/sdb",
+		smartDiskPrefix + "-d sat,12 /dev/sdb",
+		smartDiskPrefix + "-d nvme /dev/nvme0",
 	}
 	batch, sections, batched, err := PollCommand(ProfileLinux)
 	if err != nil || !batched {
@@ -75,10 +78,85 @@ func TestForceCommandAllowsMonitoring(t *testing.T) {
 	if !strings.Contains(out, "denied") {
 		t.Fatalf("injection was allowed: %s", out)
 	}
+	for _, cmd := range []string{
+		smartDiskPrefix + "-d sat;id /dev/sda",
+		smartDiskPrefix + "-d sat /dev/sda;id",
+		smartDiskPrefix + "-d $(id) /dev/sda",
+		smartDiskPrefix + "-d sat /dev/sda extra",
+		smartDiskPrefix + "-d sat /dev/../etc/passwd",
+		smartDiskPrefix + "-d -sat /dev/sda",
+	} {
+		out = runForce(t, script, cmd)
+		if !strings.Contains(out, "denied") {
+			t.Fatalf("device type injection was allowed: %q\n%s", cmd, out)
+		}
+	}
 	parts := Split([]byte(batchOutput(sections)), sections)
 	if err := ParseSection("loadavg", parts["loadavg"]); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestSmartDiskCommandKeepsScanType(t *testing.T) {
+	t.Run("an empty type omits -d and a scan type is passed through", func(t *testing.T) {
+		plain, err := SmartDiskCommand(ProfileLinux, "/dev/sda", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plain != smartDiskPrefix+"/dev/sda" || strings.Contains(plain, "-d ") {
+			t.Fatalf("plain %s", plain)
+		}
+		sat, err := SmartDiskCommand(ProfileLinux, "/dev/sdb", "sat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sat != smartDiskPrefix+"-d sat /dev/sdb" {
+			t.Fatalf("sat %s", sat)
+		}
+		layered, err := SmartDiskCommand(ProfileLinux, "/dev/sdb", "sat,12")
+		if err != nil || !strings.Contains(layered, "-d sat,12 ") {
+			t.Fatalf("layered %s %v", layered, err)
+		}
+		win, err := SmartDiskCommand(ProfileWindows, `\\.\PhysicalDrive0`, "sat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if win != winSmartPrefix+"-d sat "+`\\.\PhysicalDrive0` {
+			t.Fatalf("windows %s", win)
+		}
+		omitted, err := SmartDiskCommand(ProfileWindows, `\\.\PhysicalDrive1`, "")
+		if err != nil || strings.Contains(omitted, "-d ") {
+			t.Fatalf("windows plain %s %v", omitted, err)
+		}
+		for _, bad := range []string{"sat;id", "$(id)", "-sat", "sat id", "sat/../x", "`id`"} {
+			if _, err := SmartDiskCommand(ProfileLinux, "/dev/sda", bad); err == nil {
+				t.Fatalf("accepted %q", bad)
+			}
+		}
+	})
+
+	t.Run("the forced command allows -d on macOS and validates it on Windows", func(t *testing.T) {
+		for _, profile := range []string{ProfileLinux, ProfileMacOS} {
+			script, err := ForceCommand(profile, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(script, "-d ") || strings.Contains(script, "\n") {
+				t.Fatalf("%s script %s", profile, script)
+			}
+		}
+		script, err := ForceCommand(ProfileWindows, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(script, "smartctl -j -a -n standby -d ") || !strings.Contains(script, "smartctl -j -a -n standby *") {
+			t.Fatalf("windows %s", script)
+		}
+		plain, err := ForceCommand(ProfileLinux, false)
+		if err != nil || strings.Contains(plain, "smartctl") {
+			t.Fatalf("smart off %s %v", plain, err)
+		}
+	})
 }
 
 func batchOutput(sections []Section) string {
