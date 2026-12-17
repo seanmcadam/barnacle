@@ -255,13 +255,15 @@ func (s *Server) removeKey(id string) error {
 			return errors.New("web: key is used by " + target.Name)
 		}
 	}
-	if cfg.KeyStore.Mode != config.ModeInline {
-		if s.keys == nil {
-			return errors.New("web: no key store")
-		}
-		if err := s.keys.Delete(id); err != nil {
-			return err
-		}
+	// Drop the id from the config before deleting the key file. updateConfig
+	// writes with the same atomic replace as every other save. A failed
+	// save leaves the file in place, so the key stays recoverable. A failed
+	// delete afterward leaves only an unused file and returns that error.
+	// Once the id is gone, the live signer is cleared even when the
+	// delete fails.
+	onDisk := cfg.KeyStore.Mode != config.ModeInline
+	if onDisk && s.keys == nil {
+		return errors.New("web: no key store")
 	}
 	if err := s.updateConfig(func(cfg *config.Config) error {
 		out := cfg.KeyStore.Keys[:0]
@@ -281,10 +283,14 @@ func (s *Server) removeKey(id string) error {
 	}); err != nil {
 		return err
 	}
+	var deleteErr error
+	if onDisk {
+		deleteErr = s.keys.Delete(id)
+	}
 	if s.sshSlots != nil {
 		s.sshSlots.ClearKey(id)
 	}
-	return nil
+	return deleteErr
 }
 
 func wantsJSON(r *http.Request) bool {

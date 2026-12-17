@@ -8,21 +8,27 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/seanmcadam/barnacle/internal/auth/local"
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
+	"github.com/seanmcadam/barnacle/internal/keystore/fs"
 	"github.com/seanmcadam/barnacle/internal/keystore/mem"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"golang.org/x/crypto/bcrypt"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 func TestKeysHTTP(t *testing.T) {
@@ -148,6 +154,180 @@ func postKey(t *testing.T, h http.Handler, form url.Values) string {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 	return string(body)
+}
+
+func TestRemoveKey(t *testing.T) {
+	mat, err := keystore.Generate("barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("removeKey: a failed config save leaves the private key file", func(t *testing.T) {
+		srv, ks, path, slots := keyFileServer(t, "edge", mat.PrivatePEM)
+		// SaveKeeping keeps the previous file under history/ before it
+		// replaces config.json. A file at that path makes the save fail
+		// first, which is the failure that used to delete the key.
+		if err := os.WriteFile(config.HistoryDir(path), []byte("not a directory"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := srv.removeKey("edge")
+		if err == nil || !strings.Contains(err.Error(), "config:") {
+			t.Fatalf("save error = %v", err)
+		}
+		assertKeyFile(t, ks, path, "edge", mat.PrivatePEM)
+		if !diskListed(t, path, "edge") || !listed("edge", srv.config().KeyStore.Keys) {
+			t.Fatal("config dropped the key id")
+		}
+		assertSigner(t, slots, true)
+	})
+
+	t.Run("removeKey: the key file is deleted after the config write", func(t *testing.T) {
+		srv, ks, path, slots := keyFileServer(t, "edge", mat.PrivatePEM)
+		if err := srv.removeKey("edge"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ks.Get("edge"); !errors.Is(err, keystore.ErrNotFound) {
+			t.Fatalf("get = %v", err)
+		}
+		if _, err := os.Stat(keyPath(path, "edge")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("key file = %v", err)
+		}
+		if diskListed(t, path, "edge") || listed("edge", srv.config().KeyStore.Keys) {
+			t.Fatal("config still lists the key")
+		}
+		if !diskListed(t, path, "other") {
+			t.Fatal("config dropped an unrelated key")
+		}
+		assertSigner(t, slots, false)
+	})
+
+	t.Run("removeKey: no key store is rejected before the config changes", func(t *testing.T) {
+		srv, ks, path, slots := keyFileServer(t, "edge", mat.PrivatePEM)
+		srv.keys = nil
+		err := srv.removeKey("edge")
+		if err == nil || err.Error() != "web: no key store" {
+			t.Fatalf("err = %v", err)
+		}
+		assertKeyFile(t, ks, path, "edge", mat.PrivatePEM)
+		if !diskListed(t, path, "edge") {
+			t.Fatal("config dropped the key id")
+		}
+		assertSigner(t, slots, true)
+	})
+
+	t.Run("removeKey: a failed file delete leaves the key file and drops the config id", func(t *testing.T) {
+		srv, ks, path, slots := keyFileServer(t, "edge", mat.PrivatePEM)
+		srv.keys = deleteErrStore{KeyStore: ks, err: errors.New("keystore: disk full")}
+		err := srv.removeKey("edge")
+		if err == nil || err.Error() != "keystore: disk full" {
+			t.Fatalf("err = %v", err)
+		}
+		assertKeyFile(t, ks, path, "edge", mat.PrivatePEM)
+		if diskListed(t, path, "edge") || listed("edge", srv.config().KeyStore.Keys) {
+			t.Fatal("config still lists the removed key")
+		}
+		if !diskListed(t, path, "other") {
+			t.Fatal("config dropped an unrelated key")
+		}
+		assertSigner(t, slots, false)
+	})
+}
+
+// deleteErrStore fails Delete and leaves every other call to the inner store.
+type deleteErrStore struct {
+	keystore.KeyStore
+	err error
+}
+
+func (s deleteErrStore) Delete(string) error { return s.err }
+
+func keyFileServer(t *testing.T, id string, pem []byte) (*Server, *fs.FS, string, *ssh.Slots) {
+	t.Helper()
+	f := newFixture(t, wireNow())
+	f.cfg.KeyStore.Mode = config.ModeKeystore
+	f.cfg.KeyStore.Keys = []config.KeyRef{{ID: id}, {ID: "other"}}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := config.Save(path, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	ks, err := fs.Open(filepath.Join(dir, "keys"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ks.Put(id, pem); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := gossh.ParsePrivateKey(pem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := ssh.NewSlots()
+	slots.Put(ssh.Slot{Target: "spare", KeyID: id, Signer: signer, Pinned: "pin"})
+	loc, err := timefmt.LoadZone(f.cfg.Timezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{
+		Store: f.store, Config: f.cfg, Clock: f.clk, Location: loc,
+		Auth: f.authn, ConfigPath: path, Keys: ks, SSH: slots,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, ks, path, slots
+}
+
+func keyPath(configPath, id string) string {
+	return filepath.Join(filepath.Dir(configPath), "keys", id)
+}
+
+func assertKeyFile(t *testing.T, ks keystore.KeyStore, path, id string, pem []byte) {
+	t.Helper()
+	got, err := ks.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, pem) {
+		t.Fatal("private key bytes changed")
+	}
+	info, err := os.Stat(keyPath(path, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.IsDir() || info.Size() == 0 {
+		t.Fatalf("key file mode %s size %d", info.Mode(), info.Size())
+	}
+}
+
+func diskListed(t *testing.T, path, id string) bool {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return listed(id, cfg.KeyStore.Keys)
+}
+
+func listed(id string, keys []config.KeyRef) bool {
+	for _, key := range keys {
+		if key.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func assertSigner(t *testing.T, slots *ssh.Slots, kept bool) {
+	t.Helper()
+	slot, ok := slots.Get("spare")
+	if !ok || slot.Pinned != "pin" || (slot.Signer != nil) != kept {
+		t.Fatalf("signer kept=%v slot=%+v ok=%v", kept, slot, ok)
+	}
 }
 
 func formReq(method, path string, form url.Values) *http.Request {
