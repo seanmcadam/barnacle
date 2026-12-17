@@ -172,6 +172,68 @@ func TestMissingInterface(t *testing.T) {
 	}
 }
 
+func TestPartialInterface(t *testing.T) {
+	t.Run("snmp: one missing interface name still rates the interface that resolved", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		clk := clock.NewFake(now)
+		d := fake.New(
+			fake.Snapshot{
+				IfName:    map[int]string{1: "eth0"},
+				InOctets:  map[int]uint64{1: 1000},
+				OutOctets: map[int]uint64{1: 0},
+				InErrors:  map[int]uint64{1: 0},
+				OutErrors: map[int]uint64{1: 0},
+			},
+			fake.Snapshot{
+				IfName:    map[int]string{1: "eth0"},
+				InOctets:  map[int]uint64{1: 2500},
+				OutOctets: map[int]uint64{1: 0},
+				InErrors:  map[int]uint64{1: 0},
+				OutErrors: map[int]uint64{1: 0},
+			},
+		)
+		col, err := snmp.New(snmp.Options{
+			Name: "router",
+			Target: snmp.Target{
+				Address:   "192.0.2.10",
+				Port:      161,
+				Version:   "2c",
+				Community: "public",
+				Timeout:   time.Second,
+				Retries:   1,
+			},
+			Interfaces: []snmp.Iface{{Name: "eth0"}, {Name: "wan0"}},
+			Dialer:     d,
+			Clock:      clk,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, err := col.Collect(context.Background())
+		if err != nil || !first.Success || len(first.Samples) != 0 {
+			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if first.Problem == nil || !strings.Contains(first.Problem.Error(), "wan0") {
+			t.Fatalf("problem = %v", first.Problem)
+		}
+		clk.Advance(10 * time.Second)
+		second, err := col.Collect(context.Background())
+		if err != nil || !second.Success {
+			t.Fatalf("second = %+v err=%v", second, err)
+		}
+		if second.Problem == nil || !strings.Contains(second.Problem.Error(), "wan0") {
+			t.Fatalf("problem = %v", second.Problem)
+		}
+		if strings.Contains(second.Problem.Error(), "eth0") {
+			t.Fatalf("resolved interface reported missing: %v", second.Problem)
+		}
+		got := sample(t, second.Samples, model.MetricIfInOctets)
+		if got.Value != 150 || got.Series.Labels[1].Value != "eth0" {
+			t.Fatalf("inbound = %+v", got)
+		}
+	})
+}
+
 func newCol(t *testing.T, clk clock.Clock, iface string, d snmp.Dialer) *snmp.Collector {
 	t.Helper()
 	col, err := snmp.New(snmp.Options{
