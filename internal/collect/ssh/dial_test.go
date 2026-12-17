@@ -14,6 +14,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,9 +45,9 @@ func TestPinHostKey(t *testing.T) {
 		}
 
 		userPub, userSigner := testUser(t)
-		good, stopGood := testServer(t, first, userPub, func(string) (string, int) { return "hi\n", 0 })
+		good, stopGood := testServer(t, first, userPub, func(string) (string, string, int) { return "hi\n", "", 0 })
 		defer stopGood()
-		bad, stopBad := testServer(t, second, userPub, func(string) (string, int) { return "no\n", 0 })
+		bad, stopBad := testServer(t, second, userPub, func(string) (string, string, int) { return "no\n", "", 0 })
 		defer stopBad()
 
 		host, port := splitHost(t, good)
@@ -86,6 +87,63 @@ func TestPinHostKey(t *testing.T) {
 	})
 }
 
+func TestRunSeparatesStderr(t *testing.T) {
+	t.Run("ssh: a df warning on stderr stays out of stdout and is returned with the command", func(t *testing.T) {
+		host := testKey(t)
+		userPub, userSigner := testUser(t)
+		const stdout = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 400 500 45% /\n"
+		const stderr = "df: /run/user/1000/gvfs: Transport endpoint is not connected\n"
+		addr, stop := testServer(t, host, userPub, func(string) (string, string, int) {
+			return stdout, stderr, 1
+		})
+		defer stop()
+		hostName, port := splitHost(t, addr)
+		res, err := ClientRunner{}.Run(context.Background(), Dial{
+			Address: hostName,
+			Port:    port,
+			User:    "barnacle",
+			Signer:  userSigner,
+			Timeout: 5 * time.Second,
+		}, []string{"df -P"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Commands) != 1 {
+			t.Fatalf("commands %d", len(res.Commands))
+		}
+		cmd := res.Commands[0]
+		if string(cmd.Output) != stdout {
+			t.Fatalf("stdout %q", cmd.Output)
+		}
+		if strings.Contains(string(cmd.Output), "Transport endpoint") {
+			t.Fatalf("warning leaked into stdout %q", cmd.Output)
+		}
+		if cmd.Err == nil || !strings.Contains(cmd.Err.Error(), "Transport endpoint is not connected") {
+			t.Fatalf("err %v", cmd.Err)
+		}
+		zero, stopZero := testServer(t, host, userPub, func(string) (string, string, int) {
+			return stdout, stderr, 0
+		})
+		defer stopZero()
+		hostName, port = splitHost(t, zero)
+		res, err = ClientRunner{}.Run(context.Background(), Dial{
+			Address: hostName,
+			Port:    port,
+			User:    "barnacle",
+			Signer:  userSigner,
+			Timeout: 5 * time.Second,
+			Pinned:  gossh.FingerprintSHA256(host.PublicKey()),
+		}, []string{"df -P"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd = res.Commands[0]
+		if string(cmd.Output) != stdout || cmd.Err == nil || !strings.Contains(cmd.Err.Error(), "Transport endpoint") {
+			t.Fatalf("exit 0 output %q err %v", cmd.Output, cmd.Err)
+		}
+	})
+}
+
 func testKey(t *testing.T) gossh.Signer {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -118,7 +176,7 @@ func splitHost(t *testing.T, addr string) (string, int) {
 	return host, n
 }
 
-func testServer(t *testing.T, host gossh.Signer, user gossh.PublicKey, fn func(string) (string, int)) (string, func()) {
+func testServer(t *testing.T, host gossh.Signer, user gossh.PublicKey, fn func(string) (string, string, int)) (string, func()) {
 	t.Helper()
 	cfg := &gossh.ServerConfig{
 		PublicKeyCallback: func(meta gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
@@ -145,7 +203,7 @@ func testServer(t *testing.T, host gossh.Signer, user gossh.PublicKey, fn func(s
 	return ln.Addr().String(), func() { _ = ln.Close() }
 }
 
-func serveConn(conn net.Conn, cfg *gossh.ServerConfig, fn func(string) (string, int)) {
+func serveConn(conn net.Conn, cfg *gossh.ServerConfig, fn func(string) (string, string, int)) {
 	sconn, chans, reqs, err := gossh.NewServerConn(conn, cfg)
 	if err != nil {
 		_ = conn.Close()
@@ -181,7 +239,10 @@ func serveConn(conn net.Conn, cfg *gossh.ServerConfig, fn func(string) (string, 
 				if req.WantReply {
 					_ = req.Reply(true, nil)
 				}
-				out, code := fn(msg.Command)
+				out, errOut, code := fn(msg.Command)
+				if errOut != "" {
+					_, _ = channel.Stderr().Write([]byte(errOut))
+				}
 				_, _ = channel.Write([]byte(out))
 				_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(struct{ Status uint32 }{uint32(code)}))
 				return
