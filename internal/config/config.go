@@ -439,9 +439,48 @@ type Threshold struct {
 
 // KeyRef is one SSH key address. The private key bytes live in the keystore
 // unless Mode is inline.
+//
+// Profile, From, and SMART are the authorized_keys settings chosen when the
+// key was generated, so the keys page can rebuild that line. A legacy key
+// omits them. ProfileOrDefault is then Linux, From is empty, and
+// SMARTOrDefault is true, which is the line the keys page used to build
+// for every stored key.
 type KeyRef struct {
 	ID         string `json:"id"`
 	PrivateKey string `json:"privateKey,omitempty"`
+	Profile    string `json:"profile,omitempty"`
+	From       string `json:"from,omitempty"`
+	SMART      *bool  `json:"smart,omitempty"`
+}
+
+// ProfileOrDefault is the profile for an authorized_keys line.
+// An empty profile is a legacy key and means Linux.
+func (k KeyRef) ProfileOrDefault() string {
+	if k.Profile == "" {
+		return ProfileLinux
+	}
+	return k.Profile
+}
+
+// SMARTOrDefault reports whether the authorized_keys line includes SMART.
+// A nil flag is a legacy key and means SMART is included.
+func (k KeyRef) SMARTOrDefault() bool {
+	if k.SMART == nil {
+		return true
+	}
+	return *k.SMART
+}
+
+func (k KeyRef) validate() error {
+	switch k.Profile {
+	case "", ProfileLinux, ProfileMacOS, ProfileWindows:
+	default:
+		return fmt.Errorf("config: key %s profile %q", k.ID, k.Profile)
+	}
+	if err := validFrom(k.From); err != nil {
+		return fmt.Errorf("config: key %s %w", k.ID, err)
+	}
+	return nil
 }
 
 // Envelope is the include-keys object: a versioned argon2id and
@@ -900,6 +939,9 @@ func (c Config) validate() error {
 		seen[key.ID] = struct{}{}
 		if key.PrivateKey != "" && c.KeyStore.Mode != ModeInline {
 			return fmt.Errorf("config: private key %q is not stored in the config in keystore mode", key.ID)
+		}
+		if err := key.validate(); err != nil {
+			return err
 		}
 	}
 	if c.Notifier != NotifierNull {

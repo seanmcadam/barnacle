@@ -9,6 +9,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -195,6 +196,8 @@ func TestRejects(t *testing.T) {
 		{name: "private key in keystore mode", body: "{\"keyStore\":{\"mode\":\"keystore\",\"keys\":[{\"id\":\"a\",\"privateKey\":\"secret\"}]}}\n"},
 		{name: "bad id", body: "{\"keyStore\":{\"keys\":[{\"id\":\"../x\"}]}}\n"},
 		{name: "duplicate id", body: "{\"keyStore\":{\"keys\":[{\"id\":\"a\"},{\"id\":\"a\"}]}}\n"},
+		{name: "bad key profile", body: "{\"keyStore\":{\"keys\":[{\"id\":\"a\",\"profile\":\"bsd\"}]}}\n"},
+		{name: "bad key from", body: "{\"keyStore\":{\"keys\":[{\"id\":\"a\",\"from\":\"has space\"}]}}\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -202,6 +205,52 @@ func TestRejects(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+func TestKeyRefLineSettings(t *testing.T) {
+	cfg := Default()
+	cfg.KeyStore.Keys = []KeyRef{
+		{ID: "old"},
+		{ID: "mac", Profile: ProfileMacOS, From: "192.0.2.10", SMART: flag(false)},
+		{ID: "win", Profile: ProfileWindows, SMART: flag(true)},
+	}
+	data, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPretty(t, data)
+	if !bytes.Contains(data, []byte("\"profile\": \"macos\"")) || !bytes.Contains(data, []byte("\"from\": \"192.0.2.10\"")) || !bytes.Contains(data, []byte("\"smart\": false")) || !bytes.Contains(data, []byte("\"smart\": true")) {
+		t.Fatalf("settings were not pretty-printed\n%s", data)
+	}
+	loaded, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := json.Marshal(loaded.KeyStore.Keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(old) != `{"id":"old"}` {
+		t.Fatalf("legacy key json %s", old)
+	}
+	if loaded.KeyStore.Keys[0].ProfileOrDefault() != ProfileLinux || !loaded.KeyStore.Keys[0].SMARTOrDefault() || loaded.KeyStore.Keys[0].From != "" {
+		t.Fatalf("legacy defaults %+v", loaded.KeyStore.Keys[0])
+	}
+	mac := loaded.KeyStore.Keys[1]
+	if mac.ProfileOrDefault() != ProfileMacOS || mac.From != "192.0.2.10" || mac.SMARTOrDefault() || mac.SMART == nil {
+		t.Fatalf("mac %+v", mac)
+	}
+	win := loaded.KeyStore.Keys[2]
+	if win.ProfileOrDefault() != ProfileWindows || win.From != "" || !win.SMARTOrDefault() || win.SMART == nil || !*win.SMART {
+		t.Fatalf("win %+v", win)
+	}
+	again, err := Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, again) {
+		t.Fatalf("resave changed bytes\n%s", again)
 	}
 }
 
