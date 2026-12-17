@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -154,6 +155,190 @@ func postKey(t *testing.T, h http.Handler, form url.Values) string {
 		t.Fatalf("%d %s", res.StatusCode, body)
 	}
 	return string(body)
+}
+
+func TestKeysTablePreservesLine(t *testing.T) {
+	legacy, err := keystore.Generate("legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, wireNow())
+	f.cfg.KeyStore.Mode = config.ModeKeystore
+	f.cfg.KeyStore.Keys = []config.KeyRef{{ID: "old"}}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	if err := config.Save(path, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	ks := mem.New()
+	if err := ks.Put("old", legacy.PrivatePEM); err != nil {
+		t.Fatal(err)
+	}
+	h := newKeyHandler(t, f, path, ks)
+	macBody := postKey(t, h, url.Values{
+		"id": {"mac"}, "profile": {"macos"}, "from": {"192.0.2.10"},
+	})
+	linBody := postKey(t, h, url.Values{
+		"id": {"lin"}, "profile": {"linux"},
+	})
+	winBody := postKey(t, h, url.Values{
+		"id": {"win"}, "profile": {"windows"}, "smart": {"1"},
+	})
+	mac := mustKeyJSON(t, macBody)
+	lin := mustKeyJSON(t, linBody)
+	win := mustKeyJSON(t, winBody)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pretty, err := config.Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, pretty) {
+		t.Fatal("saved config is not canonical pretty JSON")
+	}
+	byID := map[string]config.KeyRef{}
+	for _, key := range loaded.KeyStore.Keys {
+		byID[key.ID] = key
+	}
+	if byID["old"].Profile != "" || byID["old"].SMART != nil || byID["old"].From != "" {
+		t.Fatalf("legacy key rewritten: %+v", byID["old"])
+	}
+	if byID["mac"].Profile != ssh.ProfileMacOS || byID["mac"].From != "192.0.2.10" || byID["mac"].SMART == nil || *byID["mac"].SMART {
+		t.Fatalf("mac settings %+v", byID["mac"])
+	}
+	if byID["lin"].Profile != ssh.ProfileLinux || byID["lin"].From != "" || byID["lin"].SMART == nil || *byID["lin"].SMART {
+		t.Fatalf("linux smart-off settings %+v", byID["lin"])
+	}
+	if byID["win"].Profile != ssh.ProfileWindows || byID["win"].From != "" || byID["win"].SMART == nil || !*byID["win"].SMART {
+		t.Fatalf("windows settings %+v", byID["win"])
+	}
+	if !bytes.Contains(data, []byte("\"smart\": false")) || !bytes.Contains(data, []byte("\"profile\": \"macos\"")) || !bytes.Contains(data, []byte("\"from\": \"192.0.2.10\"")) {
+		t.Fatalf("pretty settings missing\n%s", data)
+	}
+
+	oldPub, err := keystore.PublicLine(legacy.PrivatePEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldLine, err := ssh.AuthorizedLine(oldPub, ssh.ProfileLinux, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"old": oldLine,
+		"mac": mac.AuthorizedKeys,
+		"lin": lin.AuthorizedKeys,
+		"win": win.AuthorizedKeys,
+	}
+	assertKeyLines(t, mustOK(t, h, "/keys"), want)
+
+	reloaded, err := config.Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cfg = reloaded
+	again := newKeyHandler(t, f, path, ks)
+	assertKeyLines(t, mustOK(t, again, "/keys"), want)
+
+	wrong, err := ssh.AuthorizedLine(mac.PublicKey, ssh.ProfileLinux, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(mac.AuthorizedKeys) == strings.TrimSpace(wrong) || !strings.Contains(mac.AuthorizedKeys, "vm_stat") || strings.Contains(mac.AuthorizedKeys, "smartctl") || !strings.Contains(mac.AuthorizedKeys, `from="192.0.2.10"`) {
+		t.Fatalf("mac line\n%s", mac.AuthorizedKeys)
+	}
+	if strings.Contains(lin.AuthorizedKeys, "smartctl") || strings.Contains(lin.AuthorizedKeys, "from=") || !strings.Contains(lin.AuthorizedKeys, "cat /proc/loadavg") {
+		t.Fatalf("linux line\n%s", lin.AuthorizedKeys)
+	}
+	if !strings.Contains(win.AuthorizedKeys, "powershell.exe -NoProfile -NonInteractive -Command") || !strings.Contains(win.AuthorizedKeys, "smartctl") || strings.Contains(win.AuthorizedKeys, "case $SSH_ORIGINAL_COMMAND") {
+		t.Fatalf("windows line\n%s", win.AuthorizedKeys)
+	}
+}
+
+func newKeyHandler(t *testing.T, f *fixture, path string, ks keystore.KeyStore) http.Handler {
+	t.Helper()
+	loc, err := timefmt.LoadZone(f.cfg.Timezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{
+		Store: f.store, Config: f.cfg, Clock: f.clk, Location: loc,
+		Auth: f.authn, ConfigPath: path, Keys: ks,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv.Handler()
+}
+
+func mustKeyJSON(t *testing.T, body string) keyJSON {
+	t.Helper()
+	var doc keyJSON
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func assertKeyLines(t *testing.T, page string, want map[string]string) {
+	t.Helper()
+	if strings.Contains(page, "PRIVATE KEY") {
+		t.Fatal("private key on the keys page")
+	}
+	for id, line := range want {
+		got := textareaByID(t, page, id)
+		// The stored public key has no comment. The line generated at
+		// creation may. Profile, from, and SMART are what the table must keep.
+		if commandOf(t, got) != commandOf(t, line) || fromOf(got) != fromOf(line) {
+			t.Fatalf("%s line\n got %s\nwant %s", id, got, line)
+		}
+	}
+}
+
+func commandOf(t *testing.T, line string) string {
+	t.Helper()
+	cmd, err := ssh.CommandOf(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
+
+func fromOf(line string) string {
+	const key = `from="`
+	i := strings.Index(line, key)
+	if i < 0 {
+		return ""
+	}
+	rest := line[i+len(key):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		return rest
+	}
+	return rest[:j]
+}
+
+func textareaByID(t *testing.T, page, id string) string {
+	t.Helper()
+	mark := `id="line-` + id + `"`
+	i := strings.Index(page, mark)
+	if i < 0 {
+		t.Fatalf("missing line for %s", id)
+	}
+	rest := page[i+len(mark):]
+	gt := strings.Index(rest, ">")
+	end := strings.Index(rest, "</textarea>")
+	if gt < 0 || end < 0 || end < gt {
+		t.Fatalf("textarea %s", id)
+	}
+	return html.UnescapeString(rest[gt+1 : end])
 }
 
 func TestRemoveKey(t *testing.T) {

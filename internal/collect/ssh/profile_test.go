@@ -8,6 +8,7 @@
 package ssh
 
 import (
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -149,8 +150,11 @@ func TestSmartDiskCommandKeepsScanType(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(script, "smartctl -j -a -n standby -d ") || !strings.Contains(script, "smartctl -j -a -n standby *") {
+		if !strings.Contains(script, "smartctl -j -a -n standby -d ") || strings.Contains(script, "iex") {
 			t.Fatalf("windows %s", script)
+		}
+		if !strings.HasPrefix(script, `powershell.exe -NoProfile -NonInteractive -Command "`) {
+			t.Fatalf("windows shell %s", script)
 		}
 		plain, err := ForceCommand(ProfileLinux, false)
 		if err != nil || strings.Contains(plain, "smartctl") {
@@ -194,9 +198,214 @@ func batchOutput(sections []Section) string {
 	return b.String()
 }
 
+func TestUnixForceRejectsDeviceTraversal(t *testing.T) {
+	denied := []string{
+		"/dev/../etc/hostname",
+		"/dev/../../etc/passwd",
+		"/dev/foo/../../etc/shadow",
+		"/dev//etc/hostname",
+		"/dev/sda//extra",
+		"/dev/./../../etc/hostname",
+	}
+	allowed := []string{
+		"/dev/sda",
+		"/dev/nvme0n1",
+		"/dev/disk/by-id/wwn-0x1",
+		"/dev/./sda",
+	}
+	for _, profile := range []string{ProfileLinux, ProfileMacOS} {
+		script, err := ForceCommand(profile, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dev := range denied {
+			if err := ValidDevice(dev); err == nil {
+				t.Fatalf("ValidDevice accepted %s", dev)
+			}
+			out := runForce(t, script, smartDiskPrefix+dev)
+			if !strings.Contains(out, "denied") {
+				t.Fatalf("%s allowed %s\n%s", profile, dev, out)
+			}
+		}
+		for _, dev := range allowed {
+			if err := ValidDevice(dev); err != nil {
+				t.Fatalf("ValidDevice rejected %s: %v", dev, err)
+			}
+			out := runForce(t, script, smartDiskPrefix+dev)
+			if strings.Contains(out, "denied") {
+				t.Fatalf("%s denied %s\n%s", profile, dev, out)
+			}
+		}
+	}
+}
+
+func TestWindowsForceRejectsInjection(t *testing.T) {
+	pub := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForTheLineOnly barnacle"
+	force, err := ForceCommand(ProfileWindows, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = `powershell.exe -NoProfile -NonInteractive -Command "`
+	if !strings.HasPrefix(force, prefix) || !strings.HasSuffix(force, `"`) || strings.Count(force, `"`) != 2 {
+		t.Fatalf("cmd wrapper %s", force)
+	}
+	if strings.HasSuffix(force, `\""`) || strings.Contains(force, "iex") || strings.Contains(force, "Invoke-Expression") {
+		t.Fatalf("unsafe wrapper %s", force)
+	}
+	if len(force) > 7500 {
+		t.Fatalf("command= is %d bytes", len(force))
+	}
+	inner := force[len(prefix) : len(force)-1]
+	if strings.ContainsAny(inner, "\"\r\n%") {
+		t.Fatal("cmd.exe would split or expand the script")
+	}
+	if !strings.Contains(inner, "& smartctl -j -a -n standby $rest") || !strings.Contains(inner, "& smartctl -j -a -n standby -d $t $d") {
+		t.Fatal("smartctl is not invoked with validated arguments")
+	}
+	if !strings.Contains(inner, ".Contains('..')") || !strings.Contains(inner, ".Contains('//')") {
+		t.Fatal("device traversal checks missing")
+	}
+	line, err := AuthorizedLine(pub, ProfileWindows, "192.0.2.10", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CommandOf(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != force || !strings.Contains(line, `from="192.0.2.10"`) {
+		t.Fatal("authorized_keys round trip changed the forced command")
+	}
+	plain, err := ForceCommand(ProfileWindows, false)
+	if err != nil || strings.Contains(plain, "smartctl") || strings.Contains(plain, "iex") {
+		t.Fatalf("smart off %s %v", plain, err)
+	}
+
+	cmds, err := allowedExact(ProfileWindows, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, cmd := range cmds {
+		expr := psExpr(cmd)
+		if strings.Contains(expr, `"`) {
+			t.Fatalf("psExpr quoted %q", cmd)
+		}
+		if back, err := evalPSExpr(expr); err != nil || back != cmd {
+			t.Fatalf("psExpr %q -> %q %v", cmd, back, err)
+		}
+		assign, clause, err := windowsClause(i, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(assign, `"`) || strings.Contains(clause, "iex") || strings.Contains(clause, "$c") {
+			t.Fatalf("clause uses the raw command\n%s\n%s", assign, clause)
+		}
+	}
+}
+
+func TestWindowsForceScript(t *testing.T) {
+	bin, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not installed; Windows forced-command execution not run")
+	}
+	const prefix = `powershell.exe -NoProfile -NonInteractive -Command "`
+	force, err := ForceCommand(ProfileWindows, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := force[len(prefix) : len(force)-1]
+	plain, err := ForceCommand(ProfileWindows, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll, _, _, err := PollCommand(ProfileWindows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		poll,
+		`smartctl --version`,
+		`smartctl --scan-open -j`,
+		`smartctl -j -a -n standby \\.\PhysicalDrive0`,
+		`smartctl -j -a -n standby /dev/sda`,
+		`smartctl -j -a -n standby -d sat \\.\PhysicalDrive0`,
+		`smartctl -j -a -n standby -d sat,12 /dev/nvme0`,
+	} {
+		out := runWindows(t, bin, inner, cmd)
+		if strings.Contains(out, "denied") || strings.Contains(out, "ParserError") || strings.Contains(out, "ParseException") {
+			t.Fatalf("allowed command rejected: %q\n%s", cmd, out)
+		}
+	}
+	for _, cmd := range []string{
+		`smartctl -j -a -n standby \\.\PhysicalDrive0; Write-Output pwned`,
+		`smartctl -j -a -n standby \\.\PhysicalDrive0 | Write-Output pwned`,
+		`smartctl -j -a -n standby \\.\PhysicalDrive0 & Write-Output pwned`,
+		`smartctl -j -a -n standby $(Write-Output pwned)`,
+		`smartctl -j -a -n standby /dev/../etc/hostname`,
+		`smartctl -j -a -n standby /dev//sda`,
+		`smartctl -j -a -n standby /dev/`,
+		`smartctl -j -a -n standby \\.\PhysicalDrive0 extra`,
+		`smartctl -j -a -n standby -d sat;id \\.\PhysicalDrive0`,
+		`smartctl -j -a -n standby -d $(id) \\.\PhysicalDrive0`,
+		`smartctl -j -a -n standby -d sat /dev/../etc/passwd`,
+		`smartctl -j -a -n standby -d .. \\.\PhysicalDrive0`,
+		`id`,
+	} {
+		out := runWindows(t, bin, inner, cmd)
+		if strings.TrimSpace(out) != "denied" || strings.Contains(out, "pwned") {
+			t.Fatalf("injection was not denied: %q\n%s", cmd, out)
+		}
+	}
+	off := runWindows(t, bin, plain[len(prefix):len(plain)-1], `smartctl -j -a -n standby \\.\PhysicalDrive0`)
+	if strings.TrimSpace(off) != "denied" {
+		t.Fatalf("smart off allowed a disk command: %s", off)
+	}
+}
+
+func evalPSExpr(expr string) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(expr); {
+		if strings.HasPrefix(expr[i:], "[char]34") {
+			b.WriteByte('"')
+			i += len("[char]34")
+			continue
+		}
+		if expr[i] == '+' {
+			i++
+			continue
+		}
+		if expr[i] != '\'' {
+			return "", fmt.Errorf("ps expr at %q", expr[i:])
+		}
+		i++
+		for i < len(expr) {
+			if expr[i] == '\'' {
+				if i+1 < len(expr) && expr[i+1] == '\'' {
+					b.WriteByte('\'')
+					i += 2
+					continue
+				}
+				i++
+				break
+			}
+			b.WriteByte(expr[i])
+			i++
+		}
+	}
+	return b.String(), nil
+}
+
 func runForce(t *testing.T, script, command string) string {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(cmd.Environ(), "SSH_ORIGINAL_COMMAND="+command)
+	out, _ := cmd.CombinedOutput()
+	return string(out)
+}
+
+func runWindows(t *testing.T, bin, script, command string) string {
+	t.Helper()
+	cmd := exec.Command(bin, "-NoProfile", "-NonInteractive", "-Command", script)
 	cmd.Env = append(cmd.Environ(), "SSH_ORIGINAL_COMMAND="+command)
 	out, _ := cmd.CombinedOutput()
 	return string(out)

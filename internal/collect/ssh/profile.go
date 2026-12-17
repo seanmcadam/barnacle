@@ -171,10 +171,12 @@ func SudoersLine(user string) string {
 }
 
 // ValidDevice accepts /dev names and Windows \\.\PhysicalDriveN paths.
+// ".." and "//" are rejected anywhere in a Unix path, including the
+// double slash in /dev//etc that sits on the /dev/ prefix boundary.
 func ValidDevice(dev string) error {
 	if strings.HasPrefix(dev, "/dev/") {
 		rest := strings.TrimPrefix(dev, "/dev/")
-		if rest == "" || strings.Contains(rest, "..") || strings.Contains(rest, "//") {
+		if rest == "" || strings.Contains(dev, "..") || strings.Contains(dev, "//") {
 			return fmt.Errorf("ssh: device %q", dev)
 		}
 		for _, r := range rest {
@@ -354,9 +356,12 @@ func unixForce(profile string, smart bool) (string, error) {
 		_, _ = fmt.Fprintf(&b, "'%s') %s ;; ", cmd, execOf(cmd))
 	}
 	if smart {
+		// Both device arms apply the same checks as ValidDevice. A path
+		// of [A-Za-z0-9_./-] is not enough: ".." and "//" must be denied,
+		// and the device is quoted so it cannot expand into more words.
 		b.WriteString(`'sudo -n /usr/sbin/smartctl -j -a -n standby '/dev/*) `)
 		b.WriteString(`dev=${SSH_ORIGINAL_COMMAND#sudo -n /usr/sbin/smartctl -j -a -n standby }; `)
-		b.WriteString(`case $dev in *[!A-Za-z0-9_./-]*) echo denied; exit 1 ;; /dev/?*) exec sudo -n /usr/sbin/smartctl -j -a -n standby $dev ;; *) echo denied; exit 1 ;; esac ;; `)
+		b.WriteString(`case "$dev" in *' '*|*..*|*//*|*[!A-Za-z0-9_./-]*) echo denied; exit 1 ;; /dev/?*) exec sudo -n /usr/sbin/smartctl -j -a -n standby "$dev" ;; *) echo denied; exit 1 ;; esac ;; `)
 		// -d <type> <dev> is the scan-open form. kind and dev are checked
 		// again here: the key can present any SSH_ORIGINAL_COMMAND.
 		b.WriteString(`'sudo -n /usr/sbin/smartctl -j -a -n standby -d '*) `)
@@ -364,7 +369,7 @@ func unixForce(profile string, smart bool) (string, error) {
 		b.WriteString(`kind=${rest%% *}; dev=${rest#* }; `)
 		b.WriteString(`case $kind in [!A-Za-z0-9]*|""|*[!A-Za-z0-9,./_+-]*|*..*) echo denied; exit 1 ;; esac; `)
 		b.WriteString(`if [ "${#kind}" -gt 64 ]; then echo denied; exit 1; fi; `)
-		b.WriteString(`case $dev in *' '*|*..*|*//*|*[!A-Za-z0-9_./-]*) echo denied; exit 1 ;; /dev/?*) exec sudo -n /usr/sbin/smartctl -j -a -n standby -d "$kind" "$dev" ;; *) echo denied; exit 1 ;; esac ;; `)
+		b.WriteString(`case "$dev" in *' '*|*..*|*//*|*[!A-Za-z0-9_./-]*) echo denied; exit 1 ;; /dev/?*) exec sudo -n /usr/sbin/smartctl -j -a -n standby -d "$kind" "$dev" ;; *) echo denied; exit 1 ;; esac ;; `)
 	}
 	b.WriteString("*) echo denied; exit 1 ;; esac")
 	return b.String(), nil
@@ -412,26 +417,113 @@ func windowsForce(smart bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var b strings.Builder
-	b.WriteString(`$c=$env:SSH_ORIGINAL_COMMAND; switch ($c) { `)
-	for _, cmd := range cmds {
-		if strings.Contains(cmd, "'") {
-			return "", fmt.Errorf("ssh: command %q", cmd)
+	// Windows OpenSSH runs command= with cmd.exe unless DefaultShell is
+	// changed. The wrapper is one powershell.exe -Command argument with
+	// no nested quotes, so cmd.exe does not split it. The script never
+	// evaluates SSH_ORIGINAL_COMMAND: exact commands run as literals, and
+	// a SMART invocation runs smartctl with arguments that already matched
+	// ValidDevice and ValidDeviceType.
+	var assigns, clauses strings.Builder
+	for i, cmd := range cmds {
+		assign, clause, err := windowsClause(i, cmd)
+		if err != nil {
+			return "", err
 		}
-		_, _ = fmt.Fprintf(&b, "'%s' { iex $c } ", cmd)
+		assigns.WriteString(assign)
+		clauses.WriteString(clause)
 	}
+	var b strings.Builder
+	b.WriteString(`$c=$env:SSH_ORIGINAL_COMMAND; `)
+	b.WriteString(assigns.String())
+	b.WriteString(`switch -CaseSensitive ($c) { `)
+	b.WriteString(clauses.String())
 	if smart {
-		b.WriteString(`{ $_ -like 'smartctl -j -a -n standby -d *' } { `)
-		b.WriteString(`$rest=$c.Substring('smartctl -j -a -n standby -d '.Length); `)
-		b.WriteString(`$i=$rest.IndexOf(' '); `)
-		b.WriteString(`if ($i -lt 1 -or $rest.LastIndexOf(' ') -ne $i) { Write-Output denied; exit 1 }; `)
-		b.WriteString(`$t=$rest.Substring(0,$i); $d=$rest.Substring($i+1); `)
-		b.WriteString(`if ($t -notmatch '^[A-Za-z0-9][A-Za-z0-9,./_+-]{0,63}$' -or $t.Contains('..') -or ($d -notmatch '^\\\\\.[\\]PhysicalDrive[0-9]+$' -and $d -notmatch '^/dev/[A-Za-z0-9_./-]+$') -or $d.Contains('..')) { Write-Output denied; exit 1 }; `)
-		b.WriteString(`iex $c } `)
-		b.WriteString(`{ $_ -like 'smartctl -j -a -n standby *' } { iex $c } `)
+		b.WriteString(windowsSmartDefault())
+	} else {
+		b.WriteString(`default { Write-Output denied; exit 1 } `)
 	}
-	b.WriteString(`default { Write-Output denied; exit 1 } }`)
-	return b.String(), nil
+	b.WriteString(`}`)
+	script := b.String()
+	if i := strings.IndexAny(script, "\"\r\n%"); i >= 0 {
+		lo := i - 30
+		if lo < 0 {
+			lo = 0
+		}
+		hi := i + 30
+		if hi > len(script) {
+			hi = len(script)
+		}
+		return "", fmt.Errorf("ssh: windows force command contains %q near %q", script[i:i+1], script[lo:hi])
+	}
+	return `powershell.exe -NoProfile -NonInteractive -Command "` + script + `"`, nil
+}
+
+// windowsClause builds one exact-match arm. assign defines the comparison
+// value. clause runs that known command. Neither one calls iex on
+// SSH_ORIGINAL_COMMAND, and neither one contains a double quote.
+func windowsClause(i int, cmd string) (assign, clause string, err error) {
+	n := strconv.Itoa(i)
+	const pfx = `powershell.exe -NoProfile -NonInteractive -Command "`
+	if strings.HasPrefix(cmd, pfx) && strings.HasSuffix(cmd, `"`) {
+		inner := cmd[len(pfx) : len(cmd)-1]
+		expr := psExpr(inner)
+		if strings.Contains(expr, `"`) {
+			return "", "", fmt.Errorf("ssh: command %q", cmd)
+		}
+		assign = "$i" + n + "=" + expr + "; $m" + n + "='powershell.exe -NoProfile -NonInteractive -Command '+[char]34+$i" + n + "+[char]34; "
+		clause = "$m" + n + " { & powershell.exe -NoProfile -NonInteractive -Command $i" + n + "; break } "
+		return assign, clause, nil
+	}
+	if cmd == "" || strings.Join(strings.Fields(cmd), " ") != cmd || strings.ContainsAny(cmd, "\"'`$&|;<>(){}%\r\n") {
+		return "", "", fmt.Errorf("ssh: command %q", cmd)
+	}
+	assign = "$m" + n + "=" + psExpr(cmd) + "; "
+	clause = "$m" + n + " { & " + cmd + "; break } "
+	return assign, clause, nil
+}
+
+// psExpr is a PowerShell expression equal to s. It uses only single quotes
+// and [char]34, so the result can sit inside cmd.exe /c "...".
+func psExpr(s string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		switch r {
+		case '\'':
+			b.WriteString("''")
+		case '"':
+			b.WriteString("'+[char]34+'")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// psDeviceOK is a PowerShell expression that is true when $name is a
+// device path ValidDevice would accept.
+func psDeviceOK(name string) string {
+	return strings.ReplaceAll(
+		`(($v -cmatch '^\\\\\.[\\]PhysicalDrive[0-9]+\z') -or (($v -cmatch '^/dev/[A-Za-z0-9_./-]+\z') -and (-not $v.Contains('..')) -and (-not $v.Contains('//'))))`,
+		"$v", "$"+name,
+	)
+}
+
+func windowsSmartDefault() string {
+	return `default { ` +
+		`$p='smartctl -j -a -n standby '; ` +
+		`if (-not $c.StartsWith($p)) { Write-Output denied; exit 1 }; ` +
+		`$rest=$c.Substring($p.Length); ` +
+		`if ($rest.StartsWith('-d ')) { ` +
+		`$rest=$rest.Substring(3); ` +
+		`$i=$rest.IndexOf(' '); ` +
+		`if ($i -lt 1 -or $rest.LastIndexOf(' ') -ne $i) { Write-Output denied; exit 1 }; ` +
+		`$t=$rest.Substring(0,$i); $d=$rest.Substring($i+1); ` +
+		`if (($t -cnotmatch '^[A-Za-z0-9][A-Za-z0-9,./_+-]{0,63}\z') -or $t.Contains('..') -or (-not ` + psDeviceOK("d") + `)) { Write-Output denied; exit 1 }; ` +
+		`& smartctl -j -a -n standby -d $t $d ` +
+		`} elseif (-not ` + psDeviceOK("rest") + `) { Write-Output denied; exit 1 } ` +
+		`else { & smartctl -j -a -n standby $rest } } `
 }
 
 // AuthorizedLine is a ready-to-paste authorized_keys line.
