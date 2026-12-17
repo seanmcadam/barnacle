@@ -8,7 +8,10 @@
 package web
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -118,6 +121,67 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 			t.Fatal("rejected edit wrote through to the live config")
 		}
 	})
+}
+
+func TestCommitRollsBackWhenApplyFails(t *testing.T) {
+	f := newFixture(t, time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC))
+	loc, err := timefmt.LoadZone("UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := config.Save(path, f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	srv, err := New(Options{
+		Store: f.store, Config: f.cfg, Clock: f.clk, Location: loc,
+		Auth: f.authn, ConfigPath: path,
+		Apply: func(_ context.Context, cfg config.Config) (ApplyResult, error) {
+			calls++
+			if calls == 1 {
+				if len(cfg.Targets) != 1 || cfg.Targets[0].Name != "gw" || cfg.Targets[0].DownAfter != config.DefaultDownAfter || cfg.Targets[0].Display != config.DisplayStatus {
+					t.Fatalf("apply saw %+v", cfg.Targets)
+				}
+				return ApplyResult{}, errors.New("apply failed")
+			}
+			if len(cfg.Targets) != 0 {
+				t.Fatalf("rollback saw %+v", cfg.Targets)
+			}
+			if calls == 2 {
+				return ApplyResult{}, errors.New("rollback failed")
+			}
+			t.Fatalf("apply calls = %d", calls)
+			return ApplyResult{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = srv.updateConfig(func(cfg *config.Config) error {
+		cfg.Targets = append(cfg.Targets, config.Target{Name: "gw", Address: "192.0.2.1"})
+		return nil
+	})
+	if err == nil || err.Error() != "apply failed" {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("apply calls = %d", calls)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, before) {
+		t.Fatal("failed apply wrote the config file")
+	}
+	if len(srv.cfg.Targets) != 0 {
+		t.Fatalf("live config = %+v", srv.cfg.Targets)
+	}
 }
 
 func richConfig(t *testing.T) config.Config {

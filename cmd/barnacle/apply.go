@@ -46,21 +46,37 @@ type engine struct {
 	listen string
 }
 
-func (rt *engine) Apply(ctx context.Context, cfg config.Config) (web.ApplyResult, error) {
-	if err := ctx.Err(); err != nil {
+func (rt *engine) Apply(ctx context.Context, cfg config.Config) (result web.ApplyResult, err error) {
+	if err = ctx.Err(); err != nil {
 		return web.ApplyResult{}, err
 	}
-	if err := refreshSlots(cfg, rt.keys, rt.slots, rt.logger); err != nil {
+	// Parse every SSH target before any live slot changes. planCollectors
+	// can still fail after that parse; slots stay as they were until the
+	// rest of the install succeeds.
+	var prepared []ssh.Slot
+	if rt.slots != nil {
+		prepared, err = prepareSlots(cfg, rt.keys, rt.logger)
+		if err != nil {
+			return web.ApplyResult{}, err
+		}
+	}
+	interval, cols, policies, n, planErr := planCollectors(cfg, rt.store, rt.clk, rt.logger, rt.pinger, rt.dialer, rt.slots, rt.runner)
+	if planErr != nil {
+		return web.ApplyResult{}, planErr
+	}
+	if rt.slots != nil {
+		saved := captureSlots(rt.slots, prepared)
+		publishSlots(rt.slots, prepared)
+		defer func() {
+			if err != nil {
+				restoreSlots(rt.slots, saved)
+			}
+		}()
+	}
+	if err = rt.sched.Replace(cols, policies, interval, n); err != nil {
 		return web.ApplyResult{}, err
 	}
-	interval, cols, policies, n, err := planCollectors(cfg, rt.store, rt.clk, rt.logger, rt.pinger, rt.dialer, rt.slots, rt.runner)
-	if err != nil {
-		return web.ApplyResult{}, err
-	}
-	if err := rt.sched.Replace(cols, policies, interval, n); err != nil {
-		return web.ApplyResult{}, err
-	}
-	if err := rt.retune(cfg); err != nil {
+	if err = rt.retune(cfg); err != nil {
 		return web.ApplyResult{}, err
 	}
 	return restartNotes(rt.bound, rt.listen, cfg), nil
@@ -86,10 +102,10 @@ func (rt *engine) retune(cfg config.Config) error {
 	return nil
 }
 
-func refreshSlots(cfg config.Config, ks keystore.KeyStore, slots *ssh.Slots, logger *log.Logger) error {
-	if slots == nil {
-		return nil
-	}
+// prepareSlots reads and parses every SSH target. It does not touch slots.
+// A later target that fails leaves the caller free to keep the previous set.
+func prepareSlots(cfg config.Config, ks keystore.KeyStore, logger *log.Logger) ([]ssh.Slot, error) {
+	next := make([]ssh.Slot, 0, len(cfg.Targets))
 	for _, target := range cfg.Targets {
 		if target.SSH == nil {
 			continue
@@ -99,21 +115,52 @@ func refreshSlots(cfg config.Config, ks keystore.KeyStore, slots *ssh.Slots, log
 		if err == nil {
 			signer, err = gossh.ParsePrivateKey(pem)
 			if err != nil {
-				return err
+				return nil, err
 			}
 		} else if !errors.Is(err, keystore.ErrNotFound) {
-			return err
+			return nil, err
 		} else if logger != nil {
 			logger.Printf("ssh key %s not loaded", target.SSH.KeyID)
 		}
-		slots.Put(ssh.Slot{
+		next = append(next, ssh.Slot{
 			Target: target.Name,
 			KeyID:  target.SSH.KeyID,
 			Signer: signer,
 			Pinned: target.SSH.HostKey,
 		})
 	}
-	return nil
+	return next, nil
+}
+
+func publishSlots(slots *ssh.Slots, next []ssh.Slot) {
+	for _, slot := range next {
+		slots.Put(slot)
+	}
+}
+
+type priorSlot struct {
+	target string
+	slot   ssh.Slot
+	ok     bool
+}
+
+func captureSlots(slots *ssh.Slots, next []ssh.Slot) []priorSlot {
+	saved := make([]priorSlot, len(next))
+	for i, slot := range next {
+		old, ok := slots.Get(slot.Target)
+		saved[i] = priorSlot{target: slot.Target, slot: old, ok: ok}
+	}
+	return saved
+}
+
+func restoreSlots(slots *ssh.Slots, saved []priorSlot) {
+	for _, item := range saved {
+		if item.ok {
+			slots.Put(item.slot)
+			continue
+		}
+		slots.Delete(item.target)
+	}
 }
 
 func restartNotes(bound config.Config, listen string, cfg config.Config) web.ApplyResult {

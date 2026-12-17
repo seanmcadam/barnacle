@@ -89,6 +89,16 @@ func (s *Slots) SetPinned(target, pinned string) {
 	s.byTarget[target] = slot
 }
 
+// Delete removes the slot for target. A missing target stays absent.
+func (s *Slots) Delete(target string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.byTarget, target)
+}
+
 // ClearKey drops the signer for every target that uses keyID.
 // The pin is kept.
 func (s *Slots) ClearKey(keyID string) {
