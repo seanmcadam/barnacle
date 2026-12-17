@@ -470,11 +470,15 @@ func (s *Server) postRenderer(w http.ResponseWriter, r *http.Request) {
 		if choice == "" {
 			choice = r.PostFormValue("renderer")
 		}
-		if choice != config.RendererGrafana {
+		// Save as default posts no renderer. With no session cookie either,
+		// keep the graphRenderer already stored in the loaded config.
+		if choice != "" && choice != config.RendererGrafana {
 			choice = config.RendererNative
 		}
 		if err := s.updateConfig(func(cfg *config.Config) error {
-			cfg.GraphRenderer = choice
+			if choice != "" {
+				cfg.GraphRenderer = choice
+			}
 			return nil
 		}); err != nil {
 			s.fail(w, "renderer", err)
