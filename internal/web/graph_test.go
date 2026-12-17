@@ -182,6 +182,29 @@ func TestRendererSession(t *testing.T) {
 		}
 	})
 
+	t.Run("home: save-as-default with no renderer cookie keeps a saved grafana graphRenderer", func(t *testing.T) {
+		f := graphFixture(t, now)
+		f.cfg.GraphRenderer = config.RendererGrafana
+		path := saveConfig(t, f.cfg)
+		h := f.handlerAt(t, path, readyProbe{})
+		res := postForm(t, h, "/graph/renderer", url.Values{"save": {"1"}, "next": {"/"}})
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		kept, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := config.Unmarshal(kept)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.GraphRenderer != config.RendererGrafana {
+			t.Fatalf("graphRenderer = %q\n%s", loaded.GraphRenderer, kept)
+		}
+	})
+
 	t.Run("detail: the graph detail page uses the same session renderer as the home page", func(t *testing.T) {
 		f := graphFixture(t, now)
 		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{})
