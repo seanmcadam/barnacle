@@ -22,7 +22,9 @@ import (
 // critical_warning, spare below its threshold, a failed self-test, and a
 // temperature outside its bound all fire. Counter increases fire only when
 // prev is present and the raw value rose. A skipped (standby) disk fires
-// nothing.
+// nothing. An in-progress self-test is not a failure: the parser reports
+// the newest completed self-test, and only that result raises or clears
+// the smart-self-test alert.
 func Alerts(prev *parse.Disk, cur parse.Disk, now time.Time, target string, temp *alert.Threshold) []model.Alert {
 	if cur.Skipped != "" {
 		return nil
