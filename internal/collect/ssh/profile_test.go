@@ -159,6 +159,26 @@ func TestSmartDiskCommandKeepsScanType(t *testing.T) {
 	})
 }
 
+func TestSplitDropsDFWarningKeepsInterface(t *testing.T) {
+	sections := []Section{{Name: "netdev", Command: cmdNet}, {Name: "df", Command: cmdDF}}
+	out := []byte(Marker("netdev") + "\n" +
+		"  df: 1000 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\n" +
+		"df: /run/user/1000/gvfs: Transport endpoint is not connected\n" +
+		Marker("df") + "\n" +
+		"Filesystem 1024-blocks Used Available Capacity Mounted on\n" +
+		"/dev/sda1 1000 400 500 45% /\n" +
+		"df: /run/user/1000/gvfs: Transport endpoint is not connected\n")
+	parts := Split(out, sections)
+	netdev := string(parts["netdev"])
+	if !strings.Contains(netdev, "df: 1000") || strings.Contains(netdev, "Transport endpoint") {
+		t.Fatalf("netdev %q", netdev)
+	}
+	df := string(parts["df"])
+	if !strings.Contains(df, "/dev/sda1") || strings.Contains(df, "Transport endpoint") {
+		t.Fatalf("df %q", df)
+	}
+}
+
 func batchOutput(sections []Section) string {
 	var b strings.Builder
 	for _, s := range sections {

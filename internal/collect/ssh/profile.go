@@ -10,6 +10,7 @@ package ssh
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -21,13 +22,17 @@ const (
 	// ProfileWindows reads PowerShell Get-CimInstance.
 	ProfileWindows = "windows"
 
-	cmdUname        = "uname -s"
-	cmdID           = "id -u"
-	cmdProbe        = "barnacle-shell-probe"
-	cmdLoad         = "cat /proc/loadavg"
-	cmdStat         = "cat /proc/stat"
-	cmdMem          = "cat /proc/meminfo"
-	cmdNet          = "cat /proc/net/dev"
+	cmdUname = "uname -s"
+	cmdID    = "id -u"
+	cmdProbe = "barnacle-shell-probe"
+	cmdLoad  = "cat /proc/loadavg"
+	cmdStat  = "cat /proc/stat"
+	cmdMem   = "cat /proc/meminfo"
+	cmdNet   = "cat /proc/net/dev"
+	// cmdDF stays `df -P`. The authorized_keys command= restriction matches
+	// that string exactly, so adding -k would reject keys already installed.
+	// GNU df -P counts 1024-byte blocks and BSD df -P counts 512-byte blocks.
+	// ParseDF reads the block size from the header.
 	cmdDF           = "df -P"
 	cmdSysctl       = "sysctl -n hw.ncpu hw.memsize hw.pagesize vm.loadavg"
 	cmdVM           = "vm_stat"
@@ -290,7 +295,7 @@ func Split(out []byte, sections []Section) map[string][]byte {
 			cur = name
 			continue
 		}
-		if cur == "" {
+		if cur == "" || dfWarningLine(line) {
 			continue
 		}
 		if buf.Len() > 0 {
@@ -304,6 +309,24 @@ func Split(out []byte, sections []Section) map[string][]byte {
 
 // Marker is the line a batched poll prints before a section.
 func Marker(name string) string { return "---barnacle-" + name + "---" }
+
+// dfWarningLine reports a GNU df diagnostic. stderr is kept off the poll
+// buffer, and Split also drops these lines so one that still lands in a
+// section does not fail meminfo, netdev, or df.
+// "df:" followed by an integer stays: that is /proc/net/dev for an
+// interface named df.
+func dfWarningLine(line []byte) bool {
+	rest, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("df:"))
+	if !ok {
+		return false
+	}
+	fields := bytes.Fields(rest)
+	if len(fields) == 0 {
+		return true
+	}
+	_, err := strconv.ParseUint(string(fields[0]), 10, 64)
+	return err != nil
+}
 
 // ForceCommand is the authorized_keys command= script for a profile.
 func ForceCommand(profile string, smart bool) (string, error) {
@@ -460,6 +483,11 @@ func CommandOf(line string) (string, error) {
 	return "", fmt.Errorf("ssh: command quote")
 }
 
+// cimCommand prints one labeled line per CIM value. Each Win32_Processor
+// adds a cpu.load line. A null LoadPercentage is `cpu.load=` with no
+// digits, and two processors are two lines. ParseCIM averages the numeric
+// readings and keeps the rest of the poll. The command text is part of
+// the command= restriction, so it stays stable.
 func cimCommand() string {
 	return `powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance -ClassName Win32_Processor | ForEach-Object { Write-Output ("cpu.load=" + $_.LoadPercentage) }; Get-CimInstance -ClassName Win32_OperatingSystem | ForEach-Object { Write-Output ("mem.total_kb=" + $_.TotalVisibleMemorySize); Write-Output ("mem.free_kb=" + $_.FreePhysicalMemory) }; Get-CimInstance -ClassName Win32_LogicalDisk | Where-Object { $_.DriveType -eq 3 } | ForEach-Object { Write-Output ("disk.id=" + $_.DeviceID + " disk.size=" + $_.Size + " disk.free=" + $_.FreeSpace) }; Get-CimInstance -ClassName Win32_PerfFormattedData_Tcpip_NetworkInterface | ForEach-Object { Write-Output ("net.id=" + $_.Name + " net.in=" + $_.BytesReceivedPersec + " net.out=" + $_.BytesSentPersec) }"`
 }

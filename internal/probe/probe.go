@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -94,7 +95,7 @@ type Transport interface {
 	Ping(ctx context.Context, host string) (parse.Burst, error)
 	Reverse(ctx context.Context, host string) (string, error)
 	TCPOpen(ctx context.Context, host string, port int) (bool, error)
-	UDPOpen(ctx context.Context, host string, port int) (bool, error)
+	UDPOpen(ctx context.Context, host string, port int, cfg config.Config) (bool, error)
 	SNMP(ctx context.Context, host string, port int, cfg config.Config) (SNMPFacts, error)
 	Banner(ctx context.Context, host string, port int) (string, error)
 	HTTP(ctx context.Context, rawURL string) (HTTPFacts, error)
@@ -207,7 +208,7 @@ func Run(ctx context.Context, opt Options) (Report, error) {
 	udp := map[int]bool{}
 	var udpDetail []string
 	for _, port := range UDPPorts {
-		open, openErr := opt.Transport.UDPOpen(ctx, opt.Host, port)
+		open, openErr := opt.Transport.UDPOpen(ctx, opt.Host, port, opt.Config)
 		if openErr != nil {
 			report.step(fmt.Sprintf("udp/%d", port), "", openErr)
 			continue
@@ -279,18 +280,27 @@ func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) {
 }
 
 func (r *Report) ssh(ctx context.Context, opt Options, open bool) {
+	user, port, keyID := sshLogin(opt, r.Device)
+	if !open && port != config.DefaultSSHPort {
+		opened, err := opt.Transport.TCPOpen(ctx, opt.Host, port)
+		if err != nil {
+			r.step("ssh", "", err)
+			return
+		}
+		open = opened
+	}
 	if !open {
 		r.step("ssh", "port closed", nil)
 		return
 	}
-	banner, err := opt.Transport.Banner(ctx, opt.Host, config.DefaultSSHPort)
+	banner, err := opt.Transport.Banner(ctx, opt.Host, port)
 	if err != nil {
 		r.step("ssh", "port open", err)
 		banner = ""
 	} else {
 		r.step("ssh", strings.TrimSpace(banner), nil)
 	}
-	sug := sshSuggestion(r.Device, opt.Host, banner, opt)
+	sug := sshSuggestion(r.Device, opt.Host, banner, user, port, keyID)
 	if opt.Signer != nil && opt.Runner != nil {
 		timeout := 8 * time.Second
 		if deadline, ok := ctx.Deadline(); ok {
@@ -303,8 +313,8 @@ func (r *Report) ssh(ctx context.Context, opt Options, open bool) {
 		}
 		pf, pfErr := preflight.Run(ctx, opt.Runner, preflight.Request{
 			Address: opt.Host,
-			Port:    config.DefaultSSHPort,
-			User:    sug.Target.SSH.User,
+			Port:    port,
+			User:    user,
 			Profile: sug.Target.SSH.Profile,
 			Signer:  opt.Signer,
 			Public:  opt.Public,
@@ -334,11 +344,11 @@ func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) {
 		name string
 	}
 	sites := []site{
-		{80, "http://" + opt.Host + "/", "http"},
-		{443, "https://" + opt.Host + "/", "https"},
-		{8080, "http://" + opt.Host + ":8080/", "http-8080"},
-		{8443, "https://" + opt.Host + ":8443/", "https-8443"},
-		{9100, "http://" + opt.Host + ":9100/metrics", "metrics"},
+		{80, httpURL("http", opt.Host, 80, "/"), "http"},
+		{443, httpURL("https", opt.Host, 443, "/"), "https"},
+		{8080, httpURL("http", opt.Host, 8080, "/"), "http-8080"},
+		{8443, httpURL("https", opt.Host, 8443, "/"), "https-8443"},
+		{9100, httpURL("http", opt.Host, 9100, "/metrics"), "metrics"},
 	}
 	var found []string
 	for _, site := range sites {
@@ -376,12 +386,13 @@ func (r *Report) dns(ctx context.Context, opt Options, open bool) {
 	ok, err := opt.Transport.DNS(ctx, opt.Host)
 	if err != nil {
 		r.step("dns", "", err)
-	} else if ok {
-		r.step("dns", "resolver answered", nil)
-	} else {
+		return
+	}
+	if !ok {
 		r.step("dns", "no answer", nil)
 		return
 	}
+	r.step("dns", "resolver answered", nil)
 	r.Suggestions = append(r.Suggestions, dnsSuggestion(r.Device, opt.Host))
 }
 
@@ -517,7 +528,33 @@ func snmpSuggestion(device, host string, facts SNMPFacts) Suggestion {
 	}
 }
 
-func sshSuggestion(device, host, banner string, opt Options) Suggestion {
+// sshLogin is the login the probe should try. A target already named for
+// this device keeps its saved user, port, and key. A new host uses the
+// barnacle account on port 22 and the key the caller supplied.
+func sshLogin(opt Options, device string) (user string, port int, keyID string) {
+	user = "barnacle"
+	port = config.DefaultSSHPort
+	keyID = opt.KeyID
+	for i := range opt.Config.Targets {
+		target := opt.Config.Targets[i]
+		if target.Name != device || target.SSH == nil {
+			continue
+		}
+		if target.SSH.User != "" {
+			user = target.SSH.User
+		}
+		if target.SSH.Port != 0 {
+			port = target.SSH.Port
+		}
+		if target.SSH.KeyID != "" {
+			keyID = target.SSH.KeyID
+		}
+		break
+	}
+	return user, port, keyID
+}
+
+func sshSuggestion(device, host, banner, user string, port int, keyID string) Suggestion {
 	profile := config.ProfileLinux
 	low := strings.ToLower(banner)
 	switch {
@@ -526,7 +563,9 @@ func sshSuggestion(device, host, banner string, opt Options) Suggestion {
 	case strings.Contains(low, "darwin"):
 		profile = config.ProfileMacOS
 	}
-	user := "barnacle"
+	if port == 0 {
+		port = config.DefaultSSHPort
+	}
 	return Suggestion{
 		ID:     "ssh",
 		Kind:   "ssh",
@@ -536,10 +575,27 @@ func sshSuggestion(device, host, banner string, opt Options) Suggestion {
 		Target: config.Target{
 			Name: device, Address: host,
 			SSH: &config.SSH{
-				User: user, Port: config.DefaultSSHPort, KeyID: opt.KeyID, Profile: profile,
+				User: user, Port: port, KeyID: keyID, Profile: profile,
 			},
 		},
 	}
+}
+
+// httpURL builds an HTTP or HTTPS URL. IPv6 literals are bracketed so
+// url.Parse and validateHTTP accept them. Default ports are left off.
+func httpURL(scheme, host string, port int, path string) string {
+	authority := bracketHost(host)
+	if (scheme == "http" && port != 80) || (scheme == "https" && port != 443) {
+		authority = net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	}
+	return scheme + "://" + authority + path
+}
+
+func bracketHost(host string) string {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		return "[" + host + "]"
+	}
+	return host
 }
 
 func httpSuggestion(device, name, rawURL string, facts HTTPFacts) Suggestion {
