@@ -57,7 +57,8 @@ type Trap struct {
 
 // Security is the credential set used to decode a packet.
 // An empty Community accepts any v1 or v2c community. User, when set,
-// enables SNMPv3 with those USM parameters.
+// enables SNMPv3 with those USM parameters. Community and User may both
+// be set: v1 and v2c packets use Community, and v3 packets use User.
 type Security struct {
 	Community    string
 	User         string
@@ -106,8 +107,10 @@ func (t Trap) IfIndex() (int, bool) {
 }
 
 // ParseTrap decodes one SNMP trap PDU.
-// v1 and v2c are accepted. v3 is accepted when sec holds a user. Informs
-// are decoded the same way as traps. Other PDU types are rejected.
+// v1 and v2c are accepted. v3 is accepted when sec holds a user. A user
+// configured beside a community does not change v1 or v2c decoding: those
+// packets are not passed through USM. Informs are decoded the same way as
+// traps. Other PDU types are rejected.
 func ParseTrap(packet []byte, sec Security) (Trap, error) {
 	if len(packet) == 0 {
 		return Trap{}, fmt.Errorf("parse: trap: empty")
@@ -115,13 +118,9 @@ func ParseTrap(packet []byte, sec Security) (Trap, error) {
 	if len(packet) > maxTrapPacket {
 		return Trap{}, fmt.Errorf("parse: trap: %d bytes", len(packet))
 	}
-	g, err := sec.goSNMP()
+	decoded, err := sec.decode(packet)
 	if err != nil {
 		return Trap{}, err
-	}
-	decoded, err := g.UnmarshalTrap(packet, false)
-	if err != nil || decoded == nil {
-		return Trap{}, fmt.Errorf("parse: trap: malformed")
 	}
 	switch decoded.Version {
 	case gosnmp.Version1, gosnmp.Version2c:
@@ -146,14 +145,56 @@ func ParseTrap(packet []byte, sec Security) (Trap, error) {
 	return trapV2(decoded), nil
 }
 
-func (s Security) goSNMP() (*gosnmp.GoSNMP, error) {
-	g := &gosnmp.GoSNMP{
-		Version:   gosnmp.Version2c,
+// decode unmarshals packet with the security model that matches its version.
+// v1 and v2c use the community session even when User is set. USM is
+// applied only after that attempt does not yield a community packet, and
+// only when a user is configured.
+func (s Security) decode(packet []byte) (*gosnmp.SnmpPacket, error) {
+	decoded, err := unmarshalTrap(packet, s.communitySession(gosnmp.Version2c))
+	if err == nil && communityPacket(decoded) {
+		return decoded, nil
+	}
+	if s.User == "" {
+		if err == nil && decoded != nil && decoded.Version == gosnmp.Version3 {
+			return nil, fmt.Errorf("parse: trap: v3 requires credentials")
+		}
+		return nil, fmt.Errorf("parse: trap: malformed")
+	}
+	g, err := s.goSNMP()
+	if err != nil {
+		return nil, err
+	}
+	decoded, err = unmarshalTrap(packet, g)
+	if err != nil || decoded == nil {
+		return nil, fmt.Errorf("parse: trap: malformed")
+	}
+	return decoded, nil
+}
+
+func communityPacket(pkt *gosnmp.SnmpPacket) bool {
+	return pkt != nil && (pkt.Version == gosnmp.Version1 || pkt.Version == gosnmp.Version2c)
+}
+
+func unmarshalTrap(packet []byte, g *gosnmp.GoSNMP) (*gosnmp.SnmpPacket, error) {
+	decoded, err := g.UnmarshalTrap(packet, false)
+	if err != nil || decoded == nil {
+		return nil, err
+	}
+	return decoded, nil
+}
+
+func (s Security) communitySession(version gosnmp.SnmpVersion) *gosnmp.GoSNMP {
+	return &gosnmp.GoSNMP{
+		Version:   version,
 		Community: s.Community,
 		Timeout:   0,
 		Retries:   0,
 		Logger:    gosnmp.NewLogger(log.New(io.Discard, "", 0)),
 	}
+}
+
+func (s Security) goSNMP() (*gosnmp.GoSNMP, error) {
+	g := s.communitySession(gosnmp.Version2c)
 	if s.User == "" {
 		return g, nil
 	}

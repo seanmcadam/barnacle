@@ -9,7 +9,8 @@
 //
 // linkDown and linkUp for a known interface are handed to a Linker, which
 // is the scheduler: it owns the up/down state and is allowed to read the
-// store. This package only writes traps.
+// store. This package only writes traps. Device names are resolved off
+// the UDP read loop, so a slow resolver cannot stall the socket.
 package trap
 
 import (
@@ -28,7 +29,18 @@ import (
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
 
-const readWait = 500 * time.Millisecond
+const (
+	readWait = 500 * time.Millisecond
+	// trapQueue is how many datagrams may wait while one trap is stored
+	// or its device name is resolved. The read loop hands the copy off
+	// and reads again; it does not wait for DNS.
+	trapQueue = 256
+)
+
+type datagram struct {
+	payload []byte
+	addr    net.Addr
+}
 
 // TrapWriter is the storage write the receiver is allowed to call.
 type TrapWriter interface {
@@ -181,6 +193,34 @@ func (r *Receiver) security() parse.Security {
 }
 
 func (r *Receiver) serve(ctx context.Context, conn listen.PacketConn) error {
+	packets := make(chan datagram, trapQueue)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.consume(ctx, packets)
+	}()
+	err := r.read(ctx, conn, packets)
+	close(packets)
+	wg.Wait()
+	return err
+}
+
+func (r *Receiver) consume(ctx context.Context, packets <-chan datagram) {
+	// A datagram already taken from the socket is stored even when the
+	// listener is stopping. Lookup keeps its own timeout. Packets still
+	// queued are left unread so shutdown does not wait on every name.
+	for pkt := range packets {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := r.ingest(context.WithoutCancel(ctx), pkt.payload, pkt.addr); err != nil {
+			r.logf("trap: %v", err)
+		}
+	}
+}
+
+func (r *Receiver) read(ctx context.Context, conn listen.PacketConn, packets chan<- datagram) error {
 	buf := make([]byte, parse.MaxSyslog)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -200,11 +240,29 @@ func (r *Receiver) serve(ctx context.Context, conn listen.PacketConn) error {
 		if n == 0 {
 			continue
 		}
-		payload := append([]byte(nil), buf[:n]...)
-		if err := r.ingest(ctx, payload, addr); err != nil {
-			r.logf("trap: %v", err)
+		pkt := datagram{
+			payload: append([]byte(nil), buf[:n]...),
+			addr:    cloneAddr(addr),
+		}
+		select {
+		case packets <- pkt:
+		case <-ctx.Done():
+			return nil
 		}
 	}
+}
+
+func cloneAddr(addr net.Addr) net.Addr {
+	if addr == nil {
+		return nil
+	}
+	udp, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return addr
+	}
+	ip := make(net.IP, len(udp.IP))
+	copy(ip, udp.IP)
+	return &net.UDPAddr{IP: ip, Port: udp.Port, Zone: udp.Zone}
 }
 
 func (r *Receiver) ingest(ctx context.Context, payload []byte, addr net.Addr) error {

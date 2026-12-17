@@ -9,8 +9,11 @@ package trap
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
+	"github.com/seanmcadam/barnacle/internal/collect/listen"
 	"github.com/seanmcadam/barnacle/internal/collect/listen/fake"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/notify/recording"
@@ -71,6 +75,7 @@ func TestLinkDownUp(t *testing.T) {
 		errCh := make(chan error, 1)
 		go func() { errCh <- rec.Serve(ctx) }()
 		waitOutage(t, store, model.LinkTarget("switch", "lo"), false)
+		waitAlerts(t, note, 1)
 		cancel()
 		if err := <-errCh; err != nil {
 			t.Fatal(err)
@@ -87,6 +92,7 @@ func TestLinkDownUp(t *testing.T) {
 		defer cancel()
 		go func() { errCh <- rec.Serve(ctx) }()
 		waitOutage(t, store, model.LinkTarget("switch", "lo"), true)
+		waitAlerts(t, note, 2)
 		cancel()
 		if err := <-errCh; err != nil {
 			t.Fatal(err)
@@ -165,9 +171,124 @@ func TestResolveMatch(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = rec.Serve(ctx) }()
+	errCh := make(chan error, 1)
+	go func() { errCh <- rec.Serve(ctx) }()
 	waitOutage(t, store, "switch/eth0", false)
 	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stallResolver blocks each lookup until release or for two seconds.
+type stallResolver struct {
+	release <-chan struct{}
+	done    atomic.Bool
+}
+
+func (s *stallResolver) Lookup(ctx context.Context, host string) ([]net.IP, error) {
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		s.done.Store(true)
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	s.done.Store(true)
+	return []net.IP{net.ParseIP("192.0.2.9")}, nil
+}
+
+type countingConn struct {
+	listen.PacketConn
+	reads atomic.Int32
+}
+
+func (c *countingConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	n, addr, err := c.PacketConn.ReadFrom(p)
+	if err == nil && n > 0 {
+		c.reads.Add(1)
+	}
+	return n, addr, err
+}
+
+type countingNet struct {
+	inner *fake.Network
+	conn  *countingConn
+}
+
+func (n *countingNet) ListenPacket(network, address string) (listen.PacketConn, error) {
+	c, err := n.inner.ListenPacket(network, address)
+	if err != nil {
+		return nil, err
+	}
+	n.conn = &countingConn{PacketConn: c}
+	return n.conn, nil
+}
+
+func (n *countingNet) Listen(network, address string) (listen.Listener, error) {
+	return nil, errors.New("trap test: no stream")
+}
+
+func TestReadLoopSkipsSlowResolve(t *testing.T) {
+	t.Run("the next datagram is read while hostname resolution is still blocked", func(t *testing.T) {
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		release := make(chan struct{})
+		var once sync.Once
+		unlatch := func() { once.Do(func() { close(release) }) }
+		defer unlatch()
+		resolver := &stallResolver{release: release}
+		inner := fake.New()
+		pkt := linkPacket(t, "1.3.6.1.6.3.1.1.5.3", 1)
+		from := mustUDP(t, "192.0.2.9:4000")
+		inner.QueuePacket("udp", "127.0.0.1:0", fake.Packet{Data: pkt, From: from})
+		inner.QueuePacket("udp", "127.0.0.1:0", fake.Packet{Data: append([]byte(nil), pkt...), From: from})
+		netw := &countingNet{inner: inner}
+		rec := &Receiver{
+			Listen: "127.0.0.1:0",
+			Store:  store,
+			Clock:  clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
+			Net:    netw,
+			Links:  recordingLink{store: store},
+			Devices: []Device{
+				{Name: "switch", Address: "switch.example", Ifaces: []Iface{{Name: "eth0", Index: 1}}},
+				{Name: "router", Address: "router.example", Ifaces: []Iface{{Name: "eth0", Index: 1}}},
+			},
+			Resolver: resolver,
+		}
+		if err := rec.Bind(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- rec.Serve(ctx) }()
+		deadline := time.Now().Add(1500 * time.Millisecond)
+		for netw.conn.reads.Load() < 2 {
+			if resolver.done.Load() {
+				t.Fatal("DNS returned before the next datagram was read")
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("reads=%d while DNS was still blocked", netw.conn.reads.Load())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if resolver.done.Load() {
+			t.Fatal("DNS returned before the next datagram was read")
+		}
+		unlatch()
+		waitTraps(t, store, 2)
+		waitOutage(t, store, "switch/eth0", false)
+		cancel()
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 type recordingLink struct {
@@ -201,6 +322,41 @@ func linkPacket(t *testing.T, oid string, index int) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+func waitTraps(t *testing.T, store interface {
+	QueryTraps(context.Context, time.Time, time.Time) ([]model.TrapEvent, error)
+}, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		traps, err := store.QueryTraps(context.Background(), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(traps) >= n {
+			for _, trap := range traps {
+				if trap.Name != "linkDown" {
+					t.Fatalf("%+v", traps)
+				}
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("traps did not reach %d", n)
+}
+
+func waitAlerts(t *testing.T, note *recording.Recording, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(note.Alerts()) >= n {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("got %d alerts, want %d: %+v", len(note.Alerts()), n, note.Alerts())
 }
 
 func waitOutage(t *testing.T, store interface {
