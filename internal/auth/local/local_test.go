@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,6 +182,105 @@ func TestLogout(t *testing.T) {
 	if _, ok := a.User(req); ok {
 		t.Fatal("logout left the session")
 	}
+}
+
+func TestAPIAuth(t *testing.T) {
+	hash := hashPassword(t, "secret")
+	a := newAuth(t, hash, clock.NewFake(time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)), time.Hour)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := a.User(r)
+		if user != "" && user != "ada" {
+			t.Errorf("user %q", user)
+		}
+		w.WriteHeader(http.StatusOK)
+		if _, err := io.WriteString(w, "ok"); err != nil {
+			t.Errorf("write: %v", err)
+		}
+	})
+	wrapped := a.Wrap(next)
+
+	t.Run("auth local: an api request with no session is 401, not a redirect to login", func(t *testing.T) {
+		for _, path := range []string{"/api/v1/query", "/api/v1/query_range", "/api/config"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			wrapped.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("%s status %d", path, rec.Code)
+			}
+			if rec.Header().Get("Location") != "" {
+				t.Fatalf("%s location %q", path, rec.Header().Get("Location"))
+			}
+			authn := rec.Header().Get("WWW-Authenticate")
+			if !strings.Contains(authn, "Basic") || !strings.Contains(authn, `realm="barnacle"`) {
+				t.Fatalf("%s www-authenticate %q", path, authn)
+			}
+			if rec.Body.String() == "ok" {
+				t.Fatalf("%s ran the handler", path)
+			}
+		}
+	})
+
+	t.Run("auth local: basic auth allows an api request", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/query?query=1%2B1", nil)
+		req.SetBasicAuth("ada", "secret")
+		wrapped.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
+			t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("auth local: a wrong basic password on the api is 401", func(t *testing.T) {
+		for _, cred := range [][2]string{{"ada", "nope"}, {"no-such-user", "secret"}} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/query_range", nil)
+			req.SetBasicAuth(cred[0], cred[1])
+			wrapped.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized || rec.Body.String() == "ok" {
+				t.Fatalf("%s status %d body %q", cred[0], rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Location") != "" {
+				t.Fatalf("location %q", rec.Header().Get("Location"))
+			}
+		}
+	})
+
+	t.Run("auth local: a page with basic auth and no session still redirects to login", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.SetBasicAuth("ada", "secret")
+		wrapped.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("status %d", rec.Code)
+		}
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loc.Path != "/login" || rec.Body.String() == "ok" {
+			t.Fatalf("location %q body %q", rec.Header().Get("Location"), rec.Body.String())
+		}
+	})
+
+	t.Run("auth local: a session cookie still allows the api", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		if err := a.Login(rec, req, "ada", "secret"); err != nil {
+			t.Fatal(err)
+		}
+		cookie := findCookie(rec.Result(), auth.SessionCookie)
+		_ = rec.Result().Body.Close()
+		if cookie == nil {
+			t.Fatal("no cookie")
+		}
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/query", nil)
+		req.AddCookie(cookie)
+		wrapped.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
+			t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 func TestNewRejects(t *testing.T) {

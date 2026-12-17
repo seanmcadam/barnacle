@@ -95,11 +95,21 @@ does not send them anywhere. `auth` defaults to `none`. `listen`
 defaults to `:8080`. `BARNACLE_LISTEN` overrides that address. Open
 `http://127.0.0.1:8080/` for the status bar, the graphs, and the device
 board. Grafana can use `http://127.0.0.1:8080` as a Prometheus data
-source (`/api/v1/query_range` and `/api/v1/labels`). The native charts
-read that same API. `deploy/grafana` provisions a traffic dashboard
-for 1 day, 7 days, 30 days, and 1 year. Set
-`auth.mode` to `local` and add bcrypt `passwordHash` values before
-exposing the port beyond localhost. `docker stop` sends SIGTERM; the
+source (`/api/v1/query`, `/api/v1/query_range`, and `/api/v1/labels`).
+The native charts read that same API. `deploy/grafana` provisions a
+traffic dashboard for 1 day, 7 days, 30 days, and 1 year. Its data
+source sets `timeInterval` to `30s`, the default poll interval, so the
+one-day panel is not floored at five minutes. Set `auth.mode` to
+`local` and add bcrypt `passwordHash` values before exposing the port
+beyond localhost. Pages with no session redirect to `/login`. Requests
+under `/api/`, including the Prometheus API, do not: they return
+`401 Unauthorized` and `WWW-Authenticate: Basic` unless the caller
+sends the session cookie or HTTP Basic credentials for a configured
+user. Point Grafana's Prometheus data source at Basic auth with that
+user and password (`basicAuth`, `basicAuthUser`, and
+`secureJsonData.basicAuthPassword` in the provisioning file). The API
+is not left open when `auth.mode` is `local`. `docker stop` sends
+SIGTERM; the
 HTTP server shuts down, the scheduler stops, the store closes, the
 process logs `stopping`, and exits.
 
