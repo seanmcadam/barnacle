@@ -112,18 +112,25 @@ func applyHost(cfg *config.Config, v url.Values) error {
 	if sys := strings.TrimSpace(v.Get("sys")); sys != "" {
 		cfg.Host.Sys = sys
 	}
-	if disks := strings.TrimSpace(v.Get("disks")); disks != "" {
-		parts := strings.Split(disks, ",")
-		cfg.Host.Disks = cfg.Host.Disks[:0]
-		for _, part := range parts {
-			part = strings.TrimSpace(part)
-			if part != "" {
-				cfg.Host.Disks = append(cfg.Host.Disks, part)
-			}
-		}
+	// An omitted disks field leaves the stored list. A present field replaces
+	// it, including an empty field, which clears the list. Nil would be
+	// filled back to "/" when the config is prepared.
+	if formHas(v, "disks") {
+		cfg.Host.Disks = splitList(v.Get("disks"))
 	}
 	cfg.Host.SkipNet = flagOn(v.Get("skipNet"))
 	return cfg.Validate()
+}
+
+func splitList(raw string) []string {
+	out := []string{}
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func applySyslog(cfg *config.Config, v url.Values) error {
@@ -445,66 +452,157 @@ func deleteTarget(cfg *config.Config, name string) error {
 }
 
 func applyCheck(cfg *config.Config, v url.Values) error {
-	check := config.Check{
-		Name:            strings.TrimSpace(v.Get("name")),
-		Kind:            strings.TrimSpace(v.Get("kind")),
-		Display:         strings.TrimSpace(v.Get("display")),
-		Liveness:        flagOn(v.Get("liveness")),
-		Server:          strings.TrimSpace(v.Get("server")),
-		Query:           strings.TrimSpace(v.Get("query")),
-		Type:            strings.TrimSpace(v.Get("type")),
-		Expected:        strings.TrimSpace(v.Get("expected")),
-		URL:             strings.TrimSpace(v.Get("url")),
-		Method:          strings.TrimSpace(v.Get("method")),
-		FollowRedirects: flagOn(v.Get("follow")),
-		SkipVerify:      flagOn(v.Get("skipVerify")),
-	}
-	down, err := optInt(v.Get("downAfter"))
-	if err != nil {
-		return err
-	}
-	up, err := optInt(v.Get("upAfter"))
-	if err != nil {
-		return err
-	}
-	if down > 0 {
-		check.DownAfter = down
-	}
-	if up > 0 {
-		check.UpAfter = up
-	}
-	if timeout := strings.TrimSpace(v.Get("timeout")); timeout != "" {
-		check.Timeout = timeout
-	}
-	if raw := strings.TrimSpace(v.Get("status")); raw != "" {
-		for _, part := range strings.Split(raw, ",") {
-			n, err := strconv.Atoi(strings.TrimSpace(part))
-			if err != nil {
-				return fmt.Errorf("config: status")
-			}
-			check.Status = append(check.Status, n)
-		}
-	}
-	if kind := strings.TrimSpace(v.Get("matchKind")); kind != "" {
-		check.Match = &config.Match{Kind: kind, Expr: v.Get("matchExpr")}
-	}
-	check.Slow, err = pair(v, "slow")
-	if err != nil {
-		return err
-	}
-	if warn, crit, ok, err := certPair(v); err != nil {
-		return err
-	} else if ok {
-		check.CertDays = &config.CertDays{Warn: warn, Critical: crit}
-	}
+	name := strings.TrimSpace(v.Get("name"))
+	check := config.Check{Name: name}
+	index := -1
 	for i := range cfg.Checks {
-		if cfg.Checks[i].Name == check.Name {
-			cfg.Checks[i] = check
-			return cfg.Validate()
+		if cfg.Checks[i].Name == name {
+			check = cfg.Checks[i]
+			index = i
+			break
 		}
 	}
-	cfg.Checks = append(cfg.Checks, check)
+	kind := strings.TrimSpace(v.Get("kind"))
+	if index >= 0 && formHas(v, "kind") && kind != check.Kind {
+		// Drop fields that belong only to the previous kind. A DNS check
+		// cannot keep a URL, and an HTTP check cannot keep a query.
+		clearCheckKind(&check, check.Kind)
+	}
+	if err := patchCheck(&check, v); err != nil {
+		return err
+	}
+	if index >= 0 {
+		cfg.Checks[index] = check
+	} else {
+		cfg.Checks = append(cfg.Checks, check)
+	}
 	return cfg.Validate()
+}
+
+// patchCheck writes the fields that this submission includes.
+// A missing key keeps the value already on check, so an edit does not
+// zero timeout, down/up, certDays, redirects, or any other input the
+// form did not send. A present key is applied, and an empty text field
+// clears that text. Blank numbers and blank optional pairs are left as
+// they are, because an empty timeout or cert pair is not a stored value.
+func patchCheck(check *config.Check, v url.Values) error {
+	if formHas(v, "kind") {
+		check.Kind = strings.TrimSpace(v.Get("kind"))
+	}
+	if formHas(v, "display") {
+		check.Display = strings.TrimSpace(v.Get("display"))
+	}
+	if formHas(v, "liveness") {
+		check.Liveness = flagOn(v.Get("liveness"))
+	}
+	if formHas(v, "server") {
+		check.Server = strings.TrimSpace(v.Get("server"))
+	}
+	if formHas(v, "query") {
+		check.Query = strings.TrimSpace(v.Get("query"))
+	}
+	if formHas(v, "type") {
+		check.Type = strings.TrimSpace(v.Get("type"))
+	}
+	if formHas(v, "expected") {
+		check.Expected = strings.TrimSpace(v.Get("expected"))
+	}
+	if formHas(v, "url") {
+		check.URL = strings.TrimSpace(v.Get("url"))
+	}
+	if formHas(v, "method") {
+		check.Method = strings.TrimSpace(v.Get("method"))
+	}
+	if formHas(v, "follow") {
+		check.FollowRedirects = flagOn(v.Get("follow"))
+	}
+	if formHas(v, "skipVerify") {
+		check.SkipVerify = flagOn(v.Get("skipVerify"))
+	}
+	if formHas(v, "downAfter") {
+		down, err := optInt(v.Get("downAfter"))
+		if err != nil {
+			return err
+		}
+		if down > 0 {
+			check.DownAfter = down
+		}
+	}
+	if formHas(v, "upAfter") {
+		up, err := optInt(v.Get("upAfter"))
+		if err != nil {
+			return err
+		}
+		if up > 0 {
+			check.UpAfter = up
+		}
+	}
+	if formHas(v, "timeout") {
+		if timeout := strings.TrimSpace(v.Get("timeout")); timeout != "" {
+			check.Timeout = timeout
+		}
+	}
+	if formHas(v, "status") {
+		if raw := strings.TrimSpace(v.Get("status")); raw != "" {
+			var codes []int
+			for _, part := range strings.Split(raw, ",") {
+				n, err := strconv.Atoi(strings.TrimSpace(part))
+				if err != nil {
+					return fmt.Errorf("config: status")
+				}
+				codes = append(codes, n)
+			}
+			check.Status = codes
+		}
+	}
+	if formHas(v, "matchKind") {
+		if kind := strings.TrimSpace(v.Get("matchKind")); kind != "" {
+			check.Match = &config.Match{Kind: kind, Expr: v.Get("matchExpr")}
+		}
+	}
+	if formHas(v, "slowWarn") || formHas(v, "slowCritical") {
+		slow, err := pair(v, "slow")
+		if err != nil {
+			return err
+		}
+		if slow != nil {
+			check.Slow = slow
+		}
+	}
+	if formHas(v, "certWarn") || formHas(v, "certCritical") {
+		warn, crit, ok, err := certPair(v)
+		if err != nil {
+			return err
+		}
+		if ok {
+			check.CertDays = &config.CertDays{Warn: warn, Critical: crit}
+		}
+	}
+	return nil
+}
+
+func clearCheckKind(check *config.Check, kind string) {
+	switch kind {
+	case config.KindHTTP:
+		check.URL = ""
+		check.Method = ""
+		check.Status = nil
+		check.FollowRedirects = false
+		check.Match = nil
+		check.SkipVerify = false
+		check.Slow = nil
+		check.CertDays = nil
+	case config.KindDNS:
+		check.Server = ""
+		check.Query = ""
+		check.Type = ""
+		check.Expected = ""
+	}
+}
+
+func formHas(v url.Values, key string) bool {
+	_, ok := v[key]
+	return ok
 }
 
 func deleteCheck(cfg *config.Config, name string) error {

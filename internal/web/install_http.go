@@ -137,6 +137,8 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 		Name: form.Name, Address: form.Address, Port: form.Port, User: form.User,
 		KeyID: form.KeyID, Profile: form.Profile, From: form.From, SMART: form.SMART,
 		Save: form.Save, Acknowledge: form.Acknowledge,
+		// Install has no from field. A non-empty value was sent on purpose.
+		fromSet: form.From != "",
 	}
 	saved := false
 	refused := ""

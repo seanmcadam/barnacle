@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -442,6 +443,252 @@ func TestEditorUplink(t *testing.T) {
 		}
 		assertUplink(t, got, "192.0.2.10 avg", "192.0.2.10 loss", "starlink avg", "starlink loss")
 	})
+}
+
+func TestCheckPartialUpdate(t *testing.T) {
+	router := config.Check{
+		Name: "router", Kind: config.KindHTTP, Display: config.DisplayStatus, Liveness: true,
+		DownAfter: 4, UpAfter: 3, Timeout: "12s",
+		URL: "https://203.0.113.5/health", Method: "POST", Status: []int{200, 204},
+		FollowRedirects: true, SkipVerify: true,
+		Match:    &config.Match{Kind: config.MatchSubstring, Expr: "ok"},
+		Slow:     &config.Threshold{Warn: 400, Critical: 900},
+		CertDays: &config.CertDays{Warn: 30, Critical: 7},
+	}
+	resolver := config.Check{
+		Name: "resolver", Kind: config.KindDNS, Display: config.DisplayStatus, Liveness: true,
+		DownAfter: 5, UpAfter: 4, Timeout: "8s",
+		Server: "192.0.2.53", Query: "example.com", Type: "AAAA", Expected: "2001:db8::1",
+	}
+
+	t.Run("check: editing with name, kind, and url keeps fields the form did not send", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Checks = []config.Check{router, resolver}
+		if err := applyCheck(&cfg, url.Values{
+			"name": {"router"}, "kind": {config.KindHTTP}, "url": {"https://203.0.113.5/status"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.Checks[0]
+		if got.URL != "https://203.0.113.5/status" || got.Timeout != "12s" || got.DownAfter != 4 || got.UpAfter != 3 {
+			t.Fatalf("shared fields %+v", got)
+		}
+		if !got.FollowRedirects || !got.Liveness || !got.SkipVerify || got.Method != "POST" {
+			t.Fatalf("flags %+v", got)
+		}
+		if got.CertDays == nil || got.CertDays.Warn != 30 || got.CertDays.Critical != 7 {
+			t.Fatalf("certDays %+v", got.CertDays)
+		}
+		if got.Slow == nil || got.Slow.Warn != 400 || got.Match == nil || got.Match.Expr != "ok" {
+			t.Fatalf("slow or match %+v", got)
+		}
+		if strings.Join(ints(got.Status), ",") != "200,204" {
+			t.Fatalf("status %v", got.Status)
+		}
+		if cfg.Checks[1].Name != "resolver" || cfg.Checks[1].Timeout != "8s" || cfg.Checks[1].Expected != "2001:db8::1" {
+			t.Fatalf("other check %+v", cfg.Checks[1])
+		}
+	})
+
+	t.Run("check: a posted field updates, and a blank number does not wipe the stored one", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Checks = []config.Check{router}
+		if err := applyCheck(&cfg, url.Values{
+			"name": {"router"}, "kind": {config.KindHTTP},
+			"timeout": {"9s"}, "downAfter": {"6"}, "upAfter": {""},
+			"follow": {"0"}, "liveness": {""},
+			"certWarn": {"14"}, "certCritical": {"3"},
+			"status": {""}, "method": {""},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.Checks[0]
+		if got.Timeout != "9s" || got.DownAfter != 6 || got.UpAfter != 3 {
+			t.Fatalf("counts %+v timeout %s", got, got.Timeout)
+		}
+		if got.FollowRedirects || got.Liveness || got.Method != config.DefaultHTTPMethod {
+			t.Fatalf("cleared %+v", got)
+		}
+		if got.CertDays == nil || got.CertDays.Warn != 14 || got.CertDays.Critical != 3 {
+			t.Fatalf("cert %+v", got.CertDays)
+		}
+		if strings.Join(ints(got.Status), ",") != "200,204" || got.URL != router.URL {
+			t.Fatalf("kept %+v", got)
+		}
+	})
+
+	t.Run("check: changing kind drops the other kind's fields and keeps the shared ones", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Checks = []config.Check{router}
+		if err := applyCheck(&cfg, url.Values{
+			"name": {"router"}, "kind": {config.KindDNS},
+			"server": {"192.0.2.53"}, "query": {"example.com"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.Checks[0]
+		if got.Kind != config.KindDNS || got.Server != "192.0.2.53" || got.Query != "example.com" || got.Type != config.DefaultDNSType {
+			t.Fatalf("dns %+v", got)
+		}
+		if got.URL != "" || got.FollowRedirects || got.CertDays != nil || got.Slow != nil || got.Match != nil || got.SkipVerify || len(got.Status) != 0 {
+			t.Fatalf("http fields left %+v", got)
+		}
+		if got.Timeout != "12s" || got.DownAfter != 4 || got.UpAfter != 3 || !got.Liveness {
+			t.Fatalf("shared %+v", got)
+		}
+		cfg.Checks = []config.Check{resolver}
+		if err := applyCheck(&cfg, url.Values{
+			"name": {"resolver"}, "kind": {config.KindHTTP}, "url": {"https://203.0.113.5/"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got = cfg.Checks[0]
+		if got.Kind != config.KindHTTP || got.URL != "https://203.0.113.5/" || got.Server != "" || got.Query != "" || got.Expected != "" || got.Type != "" {
+			t.Fatalf("http %+v", got)
+		}
+		if got.Timeout != "8s" || got.DownAfter != 5 || got.Method != config.DefaultHTTPMethod || strings.Join(ints(got.Status), ",") != "200" {
+			t.Fatalf("prepared %+v", got)
+		}
+	})
+
+	t.Run("check: a new check still fills defaults, and a bad kind change is not saved over HTTP", func(t *testing.T) {
+		cfg := config.Default()
+		if err := applyCheck(&cfg, url.Values{
+			"name": {"resolver"}, "kind": {config.KindDNS}, "server": {"192.0.2.1"}, "query": {"example.com"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.Checks[0]
+		if got.Timeout != config.DefaultCheckTimeout || got.DownAfter != config.DefaultDownAfter || got.UpAfter != config.DefaultUpAfter || got.Type != config.DefaultDNSType {
+			t.Fatalf("defaults %+v", got)
+		}
+		h, path := editorHandler(t, config.Config{Timezone: "UTC", Checks: []config.Check{router}})
+		before := readFile(t, path)
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		res := postFormCookie(t, h, "/config/check", token, url.Values{
+			"csrf": {token}, "name": {"router"}, "kind": {config.KindDNS},
+		})
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status %d %s", res.StatusCode, readBody(t, res))
+		}
+		if !bytes.Equal(before, readFile(t, path)) {
+			t.Fatal("rejected kind change was written")
+		}
+	})
+
+	t.Run("check: POST /config/check with name, kind, and url keeps certDays and timeout", func(t *testing.T) {
+		h, path := editorHandler(t, config.Config{Timezone: "UTC", Checks: []config.Check{router, resolver}})
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		res := postFormCookie(t, h, "/config/check", token, url.Values{
+			"csrf": {token}, "name": {"router"}, "kind": {config.KindHTTP},
+			"url": {"https://203.0.113.5/live"},
+		})
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("save %d %s", res.StatusCode, readBody(t, res))
+		}
+		saved := mustConfig(t, readFile(t, path))
+		if len(saved.Checks) != 2 {
+			t.Fatalf("%+v", saved.Checks)
+		}
+		got := saved.Checks[0]
+		if got.URL != "https://203.0.113.5/live" || got.Timeout != "12s" || got.DownAfter != 4 || got.UpAfter != 3 {
+			t.Fatalf("%+v", got)
+		}
+		if got.CertDays == nil || got.CertDays.Warn != 30 || got.CertDays.Critical != 7 || !got.FollowRedirects {
+			t.Fatalf("cert or redirects %+v", got)
+		}
+		if !got.Liveness || got.Method != "POST" || got.Slow == nil || got.Slow.Critical != 900 {
+			t.Fatalf("other fields %+v", got)
+		}
+		if saved.Checks[1].Expected != "2001:db8::1" || saved.Checks[1].Timeout != "8s" {
+			t.Fatalf("resolver %+v", saved.Checks[1])
+		}
+		again, err := config.Marshal(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(again) != string(readFile(t, path)) {
+			t.Fatal("check file is not stable pretty JSON")
+		}
+	})
+}
+
+func TestHostDiskClear(t *testing.T) {
+	t.Run("host: an omitted disks field keeps the list and an empty field clears it", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Host.Disks = []string{"/", "/data"}
+		cfg.Host.Enabled = true
+		if err := applyHost(&cfg, url.Values{"enabled": {"1"}, "proc": {"/proc"}, "sys": {"/sys"}}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(cfg.Host.Disks, ",") != "/,/data" || !cfg.Host.Enabled {
+			t.Fatalf("omitted %+v", cfg.Host)
+		}
+		if err := applyHost(&cfg, url.Values{"enabled": {"1"}, "disks": {""}}); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Host.Disks == nil || len(cfg.Host.Disks) != 0 {
+			t.Fatalf("cleared %#v", cfg.Host.Disks)
+		}
+		if err := applyHost(&cfg, url.Values{"enabled": {"1"}, "disks": {" /var , /data "}}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(cfg.Host.Disks, ",") != "/var,/data" {
+			t.Fatalf("trimmed %v", cfg.Host.Disks)
+		}
+		if err := applyHost(&cfg, url.Values{"enabled": {"1"}, "disks": {" , "}}); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Host.Disks == nil || len(cfg.Host.Disks) != 0 {
+			t.Fatalf("blank parts %#v", cfg.Host.Disks)
+		}
+	})
+
+	t.Run("host: POST /config/host with an empty disks field clears the saved list", func(t *testing.T) {
+		start := config.Default()
+		start.Timezone = "UTC"
+		start.Host.Enabled = true
+		start.Host.Disks = []string{"/", "/data"}
+		start.Host.SkipNet = true
+		h, path := editorHandler(t, start)
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		keep := postFormCookie(t, h, "/config/host", token, url.Values{
+			"csrf": {token}, "enabled": {"1"}, "skipNet": {"1"},
+		})
+		if keep.StatusCode != http.StatusOK {
+			t.Fatalf("keep %d %s", keep.StatusCode, readBody(t, keep))
+		}
+		kept := mustConfig(t, readFile(t, path))
+		if strings.Join(kept.Host.Disks, ",") != "/,/data" || !kept.Host.SkipNet {
+			t.Fatalf("omitted %+v", kept.Host)
+		}
+		clear := postFormCookie(t, h, "/config/host", token, url.Values{
+			"csrf": {token}, "enabled": {"1"}, "skipNet": {"1"}, "disks": {""},
+		})
+		if clear.StatusCode != http.StatusOK {
+			t.Fatalf("clear %d %s", clear.StatusCode, readBody(t, clear))
+		}
+		cleared := mustConfig(t, readFile(t, path))
+		if cleared.Host.Disks == nil || len(cleared.Host.Disks) != 0 || !cleared.Host.Enabled || !cleared.Host.SkipNet {
+			t.Fatalf("cleared %+v", cleared.Host)
+		}
+		raw := readFile(t, path)
+		again, err := config.Marshal(cleared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(again) != string(raw) {
+			t.Fatal("host file is not stable pretty JSON")
+		}
+	})
+}
+
+func ints(values []int) []string {
+	out := make([]string, len(values))
+	for i, n := range values {
+		out[i] = strconv.Itoa(n)
+	}
+	return out
 }
 
 func saveTarget(t *testing.T, h http.Handler, token string, form url.Values) {

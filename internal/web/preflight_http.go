@@ -33,6 +33,10 @@ type preflightForm struct {
 	SMART       bool   `json:"smart"`
 	Save        bool   `json:"save"`
 	Acknowledge bool   `json:"acknowledge"`
+	// fromSet is true when the request included from, even if the value
+	// was empty. The HTML forms have no from input, so a normal save leaves
+	// the stored restriction in place.
+	fromSet bool
 }
 
 type preflightPage struct {
@@ -183,46 +187,74 @@ func (s *Server) blankPreflight() preflightPage {
 
 func (s *Server) saveSSH(form preflightForm, pin string) error {
 	return s.updateConfig(func(cfg *config.Config) error {
-		sshCfg := config.SSH{
-			User: form.User, Port: form.Port, KeyID: form.KeyID, Profile: form.Profile,
-			HostKey: pin, Timeout: config.DefaultSSHTimeout, From: form.From,
-			WarnAck: form.Acknowledge,
-		}
-		if form.SMART {
-			sshCfg.SMART = &config.SMART{Enabled: true, Interval: config.DefaultSMARTInterval}
-		}
 		for i := range cfg.Targets {
 			if cfg.Targets[i].Name != form.Name {
 				continue
 			}
-			if cfg.Targets[i].SSH != nil && cfg.Targets[i].SSH.SMART != nil && cfg.Targets[i].SSH.SMART.Temperature != nil {
-				temp := *cfg.Targets[i].SSH.SMART.Temperature
-				if sshCfg.SMART == nil {
-					sshCfg.SMART = &config.SMART{Enabled: form.SMART, Interval: cfg.Targets[i].SSH.SMART.Interval}
-				}
-				sshCfg.SMART.Temperature = &temp
-				if cfg.Targets[i].SSH.SMART.Interval != "" {
-					sshCfg.SMART.Interval = cfg.Targets[i].SSH.SMART.Interval
-				}
-			}
 			cfg.Targets[i].Address = form.Address
-			cfg.Targets[i].SSH = &sshCfg
+			cfg.Targets[i].SSH = mergePreflightSSH(cfg.Targets[i].SSH, form, pin)
 			return nil
 		}
 		cfg.Targets = append(cfg.Targets, config.Target{
-			Name: form.Name, Address: form.Address, SSH: &sshCfg,
+			Name: form.Name, Address: form.Address, SSH: mergePreflightSSH(nil, form, pin),
 		})
 		return nil
 	})
 }
 
+// mergePreflightSSH copies the target's SSH block and writes the fields
+// the preflight and install forms actually post. Timeout, from, and SMART
+// interval and temperature are not on those forms. They stay as stored
+// unless from itself was submitted. A new monitor still gets the default
+// timeout, and SMART turned on for the first time gets the default interval.
+func mergePreflightSSH(prev *config.SSH, form preflightForm, pin string) *config.SSH {
+	sshCfg := config.SSH{
+		User: form.User, Port: form.Port, KeyID: form.KeyID, Profile: form.Profile,
+		HostKey: pin, Timeout: config.DefaultSSHTimeout, WarnAck: form.Acknowledge,
+	}
+	if prev != nil {
+		if prev.Timeout != "" {
+			sshCfg.Timeout = prev.Timeout
+		}
+		sshCfg.From = prev.From
+		if prev.SMART != nil {
+			smart := *prev.SMART
+			if prev.SMART.Temperature != nil {
+				temp := *prev.SMART.Temperature
+				smart.Temperature = &temp
+			}
+			sshCfg.SMART = &smart
+		}
+	}
+	if form.fromSet {
+		sshCfg.From = form.From
+	}
+	if form.SMART {
+		if sshCfg.SMART == nil {
+			sshCfg.SMART = &config.SMART{Interval: config.DefaultSMARTInterval}
+		}
+		sshCfg.SMART.Enabled = true
+	} else if sshCfg.SMART != nil {
+		sshCfg.SMART.Enabled = false
+	}
+	return &sshCfg
+}
+
 func decodePreflight(r *http.Request) (preflightForm, error) {
 	var form preflightForm
 	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
-		dec := json.NewDecoder(io.LimitReader(r.Body, maxFormBytes))
-		if err := dec.Decode(&form); err != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxFormBytes))
+		if err != nil {
 			return form, err
 		}
+		if err := json.Unmarshal(body, &form); err != nil {
+			return form, err
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(body, &raw); err != nil {
+			return form, err
+		}
+		_, form.fromSet = raw["from"]
 	} else {
 		if err := r.ParseForm(); err != nil {
 			return form, err
@@ -232,7 +264,10 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 		form.User = r.FormValue("user")
 		form.KeyID = r.FormValue("keyId")
 		form.Profile = r.FormValue("profile")
-		form.From = r.FormValue("from")
+		if _, ok := r.Form["from"]; ok {
+			form.fromSet = true
+			form.From = r.FormValue("from")
+		}
 		if raw := r.FormValue("port"); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil {
