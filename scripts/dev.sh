@@ -505,6 +505,11 @@ datasources:
     url: http://${host}:${PORT}
     isDefault: true
     editable: false
+    # timeInterval matches config.DefaultInterval and
+    # deploy/grafana/provisioning/datasources/barnacle.yaml.
+    # For auth.mode local, add basicAuth, basicAuthUser, and
+    # secureJsonData.basicAuthPassword. /api/v1/ expects HTTP Basic
+    # auth and returns 401 instead of redirecting to /login.
     jsonData:
       timeInterval: 30s
       httpMethod: GET

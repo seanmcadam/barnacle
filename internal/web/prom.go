@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/version"
@@ -109,14 +110,6 @@ func (s *Server) promQueryRange(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) promQuery(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("query")
-	if q == "1" || q == "1+1" {
-		now := s.now()
-		promOK(w, map[string]any{
-			"resultType": "scalar",
-			"result":     promPoint{time: now, value: 1},
-		})
-		return
-	}
 	at := s.now()
 	if raw := r.URL.Query().Get("time"); raw != "" {
 		parsed, err := parsePromTime(raw, time.Time{})
@@ -125,6 +118,19 @@ func (s *Server) promQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		at = parsed
+	}
+	// Grafana's Prometheus health check queries 1+1 and expects the scalar 2.
+	// A literal or an arithmetic expression is a scalar, not a series selector.
+	if value, ok, err := evalScalar(q); ok {
+		if err != nil {
+			promFail(w, err)
+			return
+		}
+		promOK(w, map[string]any{
+			"resultType": "scalar",
+			"result":     promPoint{time: at, value: value},
+		})
+		return
 	}
 	sel, err := parseSelector(q)
 	if err != nil {
@@ -141,7 +147,7 @@ func (s *Server) promQuery(w http.ResponseWriter, r *http.Request) {
 		if !sel.matches(item) {
 			continue
 		}
-		samples, err := s.store.QuerySamples(r.Context(), item, at.Add(-5*time.Minute), at.Add(time.Second))
+		samples, err := s.store.QuerySamples(r.Context(), item, at.Add(-s.instantQueryLookback()), at.Add(time.Second))
 		if err != nil {
 			s.fail(w, "query", err)
 			return
@@ -245,6 +251,39 @@ func (s *Server) promBuildInfo(w http.ResponseWriter, r *http.Request) {
 		"revision":    version.Commit,
 		"application": "barnacle",
 	})
+}
+
+// instantLookback is how far behind the evaluation time an instant query
+// still returns a sample when no SMART collector runs slower than the
+// default. Prometheus's five-minute lookback hides hourly series such as
+// smart_health_ok. Two default SMART periods keep the latest sample
+// visible across one late or missed poll.
+func instantLookback() time.Duration {
+	period, err := time.ParseDuration(config.DefaultSMARTInterval)
+	if err != nil || period <= 0 {
+		return 2 * time.Hour
+	}
+	return 2 * period
+}
+
+// instantQueryLookback widens instantLookback to two periods of the
+// slowest enabled SMART collector. A configured interval longer than the
+// one-hour default would otherwise go stale before the next poll.
+func (s *Server) instantQueryLookback() time.Duration {
+	lookback := instantLookback()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, target := range s.cfg.Targets {
+		if target.SSH == nil || target.SSH.SMART == nil || !target.SSH.SMART.Enabled {
+			continue
+		}
+		period, err := time.ParseDuration(target.SSH.SMART.Interval)
+		if err != nil || period <= 0 || 2*period <= lookback {
+			continue
+		}
+		lookback = 2 * period
+	}
+	return lookback
 }
 
 func rollupWidth(start, end time.Time, step time.Duration) (time.Duration, bool) {

@@ -11,6 +11,13 @@
 // SameSite=Lax, and Secure when the request is HTTPS. Sessions are not
 // written to disk: a restart signs everyone out. The cookie value is a
 // random id. The username stays on the server.
+//
+// Browser pages without a session redirect to /login. Paths under /api/
+// do not: Grafana's Prometheus data source cannot follow that redirect.
+// Those requests are allowed when the session cookie is live or when the
+// request carries HTTP Basic credentials for a configured user. Anything
+// else is 401 Unauthorized with a Basic challenge. The API is not served
+// anonymously.
 package local
 
 import (
@@ -19,6 +26,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,9 +37,10 @@ import (
 )
 
 const (
-	defaultTTL   = 24 * time.Hour
-	maxPassword  = 72 // bcrypt ignores bytes past this
-	sessionBytes = 32
+	defaultTTL     = 24 * time.Hour
+	maxPassword    = 72 // bcrypt ignores bytes past this
+	sessionBytes   = 32
+	basicChallenge = `Basic realm="barnacle", charset="UTF-8"`
 )
 
 var (
@@ -124,15 +133,40 @@ func New(opt Options) (*Authenticator, error) {
 	}, nil
 }
 
-// Wrap redirects to /login when r has no live session.
+// Wrap allows a live session cookie through. An /api/ request may instead
+// present HTTP Basic auth for a configured user, which is what Grafana's
+// Prometheus data source sends. A browser page with neither is redirected
+// to /login. An API request with neither is 401 and is not redirected, so
+// the Prometheus API stays closed without breaking a non-browser client.
 func (a *Authenticator) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := a.User(r); !ok {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+		if _, ok := a.User(r); ok {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		if apiRequest(r) {
+			if a.basicOK(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("WWW-Authenticate", basicChallenge)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
 	})
+}
+
+func apiRequest(r *http.Request) bool {
+	return r != nil && r.URL != nil && strings.HasPrefix(r.URL.Path, "/api/")
+}
+
+func (a *Authenticator) basicOK(r *http.Request) bool {
+	name, password, ok := r.BasicAuth()
+	if !ok {
+		return false
+	}
+	return a.match(name, password)
 }
 
 // Login sets a session cookie when the password matches.

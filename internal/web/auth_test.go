@@ -160,6 +160,105 @@ func TestAuth(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("auth local: prometheus query APIs without a session are 401, and basic auth is accepted", func(t *testing.T) {
+		_, h := localAuth(t)
+		paths := []string{
+			"/api/v1/query?query=1%2B1",
+			"/api/v1/query_range?query=up&start=0&end=60&step=30",
+			"/api/config",
+		}
+		for _, path := range paths {
+			res := do(t, h, httptest.NewRequest(http.MethodGet, path, nil))
+			body := mustRead(t, res)
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("%s status %d body %s", path, res.StatusCode, body)
+			}
+			if res.Header.Get("Location") != "" {
+				t.Fatalf("%s location %q", path, res.Header.Get("Location"))
+			}
+			www := res.Header.Get("WWW-Authenticate")
+			if !strings.Contains(www, "Basic") || !strings.Contains(www, `realm="barnacle"`) {
+				t.Fatalf("%s www-authenticate %q", path, www)
+			}
+			if strings.Contains(body, `"resultType"`) || strings.Contains(body, `"passwordHash"`) {
+				t.Fatalf("%s leaked a payload\n%s", path, body)
+			}
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/query?query=1%2B1", nil)
+		req.SetBasicAuth("ada", "secret")
+		okRes := do(t, h, req)
+		okBody := mustRead(t, okRes)
+		_ = okRes.Body.Close()
+		if okRes.StatusCode != http.StatusOK {
+			t.Fatalf("basic query %d %s", okRes.StatusCode, okBody)
+		}
+		kind, value := scalarResult(t, okBody)
+		if kind != "scalar" || value != "2" {
+			t.Fatalf("basic query %s %s\n%s", kind, value, okBody)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/query_range?query=up&start=0&end=60&step=30", nil)
+		req.SetBasicAuth("ada", "nope")
+		bad := do(t, h, req)
+		badBody := mustRead(t, bad)
+		_ = bad.Body.Close()
+		if bad.StatusCode != http.StatusUnauthorized || bad.Header.Get("Location") != "" || strings.Contains(badBody, `"resultType"`) {
+			t.Fatalf("wrong password %d location %q body %s", bad.StatusCode, bad.Header.Get("Location"), badBody)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/query_range?query=up&start=0&end=60&step=30", nil)
+		req.SetBasicAuth("ada", "secret")
+		rangeRes := do(t, h, req)
+		rangeBody := mustRead(t, rangeRes)
+		_ = rangeRes.Body.Close()
+		if rangeRes.StatusCode != http.StatusOK || !strings.Contains(rangeBody, `"resultType": "matrix"`) {
+			t.Fatalf("basic query_range %d %s", rangeRes.StatusCode, rangeBody)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		req.SetBasicAuth("ada", "secret")
+		req.Header.Set("X-Barnacle-Request", "1")
+		cfgRes := do(t, h, req)
+		cfgBody := mustRead(t, cfgRes)
+		_ = cfgRes.Body.Close()
+		if cfgRes.StatusCode != http.StatusOK || !strings.Contains(cfgBody, `"local"`) {
+			t.Fatalf("basic config %d %s", cfgRes.StatusCode, cfgBody)
+		}
+
+		signedIn := postLogin(t, h, "ada", "secret")
+		cookie := sessionCookie(signedIn)
+		_ = signedIn.Body.Close()
+		if cookie == nil {
+			t.Fatal("no session cookie")
+		}
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/query?query=1%2B1", nil)
+		req.AddCookie(cookie)
+		withCookie := do(t, h, req)
+		cookieBody := mustRead(t, withCookie)
+		_ = withCookie.Body.Close()
+		if withCookie.StatusCode != http.StatusOK {
+			t.Fatalf("cookie query %d %s", withCookie.StatusCode, cookieBody)
+		}
+		kind, value = scalarResult(t, cookieBody)
+		if kind != "scalar" || value != "2" {
+			t.Fatalf("cookie query %s %s", kind, value)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		req.SetBasicAuth("ada", "secret")
+		page := do(t, h, req)
+		_ = page.Body.Close()
+		if page.StatusCode != http.StatusSeeOther {
+			t.Fatalf("page with basic auth: %d", page.StatusCode)
+		}
+		loc, err := url.Parse(page.Header.Get("Location"))
+		if err != nil || loc.Path != "/login" {
+			t.Fatalf("location %q", page.Header.Get("Location"))
+		}
+	})
 }
 
 func postLogin(t *testing.T, h http.Handler, user, password string) *http.Response {

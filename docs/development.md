@@ -187,9 +187,13 @@ scripts/dev.sh config new workstation --host --ping 192.0.2.1=gateway
 
 Grafana listens on `http://127.0.0.1:3000/` (anonymous viewer, or
 `admin` / `admin`). It uses the provisioned Barnacle dashboard. The
-datasource URL is the dev UI. To embed panels in Barnacle, set
+datasource URL is the dev UI, and its `timeInterval` is `30s`, the
+default poll interval. To embed panels in Barnacle, set
 `graphRenderer` to `grafana` and `grafana.url` to `http://127.0.0.1:3000`
-in the config, with `allowEmbedding` true.
+in the config, with `allowEmbedding` true. With `auth.mode` set to
+`local`, give that datasource HTTP Basic credentials for a configured
+user. The Prometheus API answers 401, not a redirect to `/login`, when
+those credentials are missing.
 
 `--host-stats` bind-mounts the host's `/proc` and `/sys` read-only.
 Stats stay on the container until the config sets `host.enabled` and
