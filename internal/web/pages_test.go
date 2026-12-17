@@ -119,6 +119,44 @@ func TestCheckDetailSections(t *testing.T) {
 	}
 }
 
+func TestDeviceCollectorMetrics(t *testing.T) {
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.cfg.Targets = []config.Target{{
+		Name: "router", Address: "192.0.2.10", Display: config.DisplayGraph,
+		DownAfter: 1, UpAfter: 1,
+	}}
+	f.sample(t, "router", now, 0)
+	err := f.store.AppendSamples(context.Background(), []model.Sample{
+		{Series: model.Series{Name: model.MetricLoad1, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 1.25},
+		{Series: model.Series{Name: model.MetricCPUPercent, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 37},
+		{Series: model.Series{Name: model.MetricMemUsedBytes, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 4096},
+		{Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now, Value: 2048},
+		{Series: model.Series{Name: model.MetricSmartTemperatureC, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}, {Name: model.LabelDisk, Value: "sda"}}}, Time: now, Value: 41},
+		{Series: model.Series{Name: model.MetricSmartHealthOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}, {Name: model.LabelDisk, Value: "sda"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricHostCPU, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 12},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := mustOK(t, f.handler(t), "/device/router")
+	for _, part := range []string{
+		`<p class="mode">Graph</p>`,
+		`id="metrics-SSH"`, "load 1m", "1.25", "cpu percent", ">37<", "memory used bytes", "4096",
+		`id="metrics-SNMP"`, "in octets/s eth0", "2048",
+		`id="metrics-SMART"`, "smart temperature celsius sda", "41", ">pass<",
+		`id="metrics-Host"`, ">12<",
+		`id="metrics-Ping"`,
+	} {
+		if !strings.Contains(body, part) {
+			t.Fatalf("missing %q\n%s", part, body)
+		}
+	}
+	if strings.Contains(body, `<p class="mode">Status</p>`) {
+		t.Fatalf("detail hardcoded Status\n%s", body)
+	}
+}
+
 func TestOpenOutage(t *testing.T) {
 	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
 	f := newFixture(t, now)

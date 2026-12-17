@@ -115,11 +115,11 @@ func (s *Server) loadLogs(r *http.Request) (logsView, error) {
 	if err != nil {
 		return logsView{}, err
 	}
-	home, err := s.loadHome(r)
+	status, err := s.loadStatus(r)
 	if err != nil {
 		return logsView{}, err
 	}
-	return logsView{Title: "Logs", Logs: rows, Traps: trapRows, Links: links, Status: home.Status}, nil
+	return logsView{Title: "Logs", Logs: rows, Traps: trapRows, Links: links, Status: status}, nil
 }
 
 func (s *Server) linkRows(ctx context.Context, device string) ([]linkRow, error) {

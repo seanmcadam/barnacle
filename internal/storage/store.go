@@ -72,6 +72,12 @@ type Store interface {
 	// by time.
 	QuerySamples(ctx context.Context, series model.Series, start, end time.Time) ([]model.Sample, error)
 
+	// LatestSample returns the newest sample strictly before end.
+	// A zero end is unbounded. ok is false when the series has no such
+	// sample. The read is the newest chunk that can hold that point, not
+	// every earlier point in the series.
+	LatestSample(ctx context.Context, series model.Series, end time.Time) (model.Sample, bool, error)
+
 	// QueryRollup returns buckets of width Rollup5m or Rollup1h that
 	// overlap the time range, ordered by start.
 	QueryRollup(ctx context.Context, series model.Series, start, end time.Time, width time.Duration) ([]Rollup, error)

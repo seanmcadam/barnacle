@@ -18,29 +18,42 @@ import (
 	"github.com/seanmcadam/barnacle/internal/model"
 )
 
-func (s *Server) metricSection(ctx context.Context, name, kind string, start, end time.Time) (sectionView, error) {
+// metricFamilyOrder is the detail-page section order. A target can collect
+// more than one family; Kind on the monitor is only the liveness probe.
+var metricFamilyOrder = []string{"Ping", "DNS", "HTTP", "Host", "SSH", "SMART", "SNMP"}
+
+func (s *Server) metricSections(ctx context.Context, name string, start, end time.Time) ([]sectionView, error) {
 	series, err := s.store.ListSeries(ctx)
 	if err != nil {
-		return sectionView{}, err
+		return nil, err
 	}
-	rows := make([]metricRow, 0, len(series))
+	grouped := make(map[string][]metricRow)
 	for _, item := range series {
-		if !wantMetric(kind, item.Name) || labelValue(item, model.LabelTarget) != name {
+		title, ok := metricFamily(item.Name)
+		if !ok || labelValue(item, model.LabelTarget) != name {
 			continue
 		}
-		samples, err := s.store.QuerySamples(ctx, item, start, end)
+		sample, ok, err := s.store.LatestSample(ctx, item, end)
 		if err != nil {
-			return sectionView{}, err
+			return nil, err
 		}
-		if len(samples) == 0 {
+		if !ok || (!start.IsZero() && sample.Time.Before(start)) {
 			continue
 		}
-		rows = append(rows, metricRow{
+		grouped[title] = append(grouped[title], metricRow{
 			Name:  metricLabel(item),
-			Value: formatMetric(item.Name, samples[len(samples)-1].Value),
+			Value: formatMetric(item.Name, sample.Value),
 		})
 	}
-	return sectionView{Title: sectionTitle(kind), Rows: rows}, nil
+	out := make([]sectionView, 0, len(grouped))
+	for _, title := range metricFamilyOrder {
+		rows := grouped[title]
+		if len(rows) == 0 {
+			continue
+		}
+		out = append(out, sectionView{Title: title, Rows: rows})
+	}
+	return out, nil
 }
 
 func findMonitor(cfg config.Config, name string) (config.Monitor, bool) {
@@ -52,31 +65,43 @@ func findMonitor(cfg config.Config, name string) (config.Monitor, bool) {
 	return config.Monitor{}, false
 }
 
-func wantMetric(kind, name string) bool {
-	switch kind {
-	case config.KindPing:
-		return strings.HasPrefix(name, "ping_")
-	case config.KindDNS:
-		return strings.HasPrefix(name, "dns_")
-	case config.KindHTTP:
-		return strings.HasPrefix(name, "http_")
-	case config.KindHost:
-		return strings.HasPrefix(name, "host_")
+func modeLabel(display string) string {
+	if display == config.DisplayGraph {
+		return "Graph"
+	}
+	return "Status"
+}
+
+// metricFamily is the detail section for a stored metric name.
+// SSH, SMART, and SNMP samples are not named with the host_ or ping_
+// prefix, and a ping target still collects them.
+func metricFamily(name string) (string, bool) {
+	switch {
+	case strings.HasPrefix(name, "ping_"):
+		return "Ping", true
+	case strings.HasPrefix(name, "dns_"):
+		return "DNS", true
+	case strings.HasPrefix(name, "http_"):
+		return "HTTP", true
+	case strings.HasPrefix(name, "host_"):
+		return "Host", true
+	case strings.HasPrefix(name, "smart_"):
+		return "SMART", true
+	case strings.HasPrefix(name, "if_"):
+		return "SNMP", true
+	case sshMetric(name):
+		return "SSH", true
 	default:
-		return false
+		return "", false
 	}
 }
 
-func sectionTitle(kind string) string {
-	switch kind {
-	case config.KindDNS:
-		return "DNS"
-	case config.KindHTTP:
-		return "HTTP"
-	case config.KindHost:
-		return "Host"
+func sshMetric(name string) bool {
+	switch name {
+	case model.MetricLoad1, model.MetricLoad5, model.MetricLoad15, model.MetricCPUPercent:
+		return true
 	default:
-		return "Ping"
+		return strings.HasPrefix(name, "mem_") || strings.HasPrefix(name, "disk_") || strings.HasPrefix(name, "net_")
 	}
 }
 
@@ -105,7 +130,7 @@ func metricLabel(series model.Series) string {
 
 func formatMetric(name string, value float64) string {
 	switch name {
-	case model.MetricHTTPOK, model.MetricDNSOK:
+	case model.MetricHTTPOK, model.MetricDNSOK, model.MetricSmartHealthOK, model.MetricSmartSelfTestOK:
 		if value >= 1 {
 			return "pass"
 		}
@@ -157,4 +182,40 @@ var metricTitles = map[string]string{
 	model.MetricHostNetIn:        "net in bytes/s",
 	model.MetricHostNetOut:       "net out bytes/s",
 	model.MetricHostTemp:         "temperature celsius",
+
+	model.MetricLoad1:         "load 1m",
+	model.MetricLoad5:         "load 5m",
+	model.MetricLoad15:        "load 15m",
+	model.MetricCPUPercent:    "cpu percent",
+	model.MetricMemTotalBytes: "memory total bytes",
+	model.MetricMemUsedBytes:  "memory used bytes",
+	model.MetricDiskUsedBytes: "disk used bytes",
+	model.MetricDiskFreeBytes: "disk free bytes",
+	model.MetricNetRxBytes:    "net rx bytes",
+	model.MetricNetTxBytes:    "net tx bytes",
+	model.MetricNetRxBps:      "net rx bytes/s",
+	model.MetricNetTxBps:      "net tx bytes/s",
+
+	model.MetricIfInOctets:  "in octets/s",
+	model.MetricIfOutOctets: "out octets/s",
+	model.MetricIfInErrors:  "in errors/s",
+	model.MetricIfOutErrors: "out errors/s",
+
+	model.MetricSmartHealthOK:             "smart health",
+	model.MetricSmartTemperatureC:         "smart temperature celsius",
+	model.MetricSmartPowerOnHours:         "power on hours",
+	model.MetricSmartReallocated:          "reallocated sectors",
+	model.MetricSmartReportedUncorrect:    "reported uncorrectable",
+	model.MetricSmartCommandTimeout:       "command timeout",
+	model.MetricSmartPending:              "pending sectors",
+	model.MetricSmartOfflineUncorrectable: "offline uncorrectable",
+	model.MetricSmartUDMACRC:              "udma crc",
+	model.MetricSmartCriticalWarning:      "critical warning",
+	model.MetricSmartMediaErrors:          "media errors",
+	model.MetricSmartErrLogEntries:        "error log entries",
+	model.MetricSmartPercentageUsed:       "percentage used",
+	model.MetricSmartAvailableSpare:       "available spare",
+	model.MetricSmartSpareThreshold:       "spare threshold",
+	model.MetricSmartSelfTestOK:           "self-test",
+	model.MetricSmartErrorLogCount:        "error log count",
 }

@@ -54,3 +54,34 @@ func TestLogsPage(t *testing.T) {
 		t.Fatalf("device\n%s", device)
 	}
 }
+
+func TestLogsSkipsTargetIPHistory(t *testing.T) {
+	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.target("gw", "gateway.example")
+	series := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
+		{Name: model.LabelTarget, Value: "gw"},
+		{Name: model.LabelIP, Value: "192.0.2.50"},
+	}}
+	const n = 400
+	samples := make([]model.Sample, n)
+	for i := range samples {
+		samples[i] = model.Sample{
+			Series: series,
+			Time:   now.Add(-time.Duration(n-i) * time.Hour),
+			Value:  1,
+		}
+	}
+	if err := f.store.AppendSamples(context.Background(), samples); err != nil {
+		t.Fatal(err)
+	}
+	counter := &sampleCounter{Store: f.store}
+	f.store = counter
+	body := mustOK(t, f.handler(t), "/logs")
+	if !strings.Contains(statusList(body), "alerts 0") {
+		t.Fatalf("status %s", statusList(body))
+	}
+	if counter.targetIPQuery != 0 || counter.targetIPLatest != 0 || counter.targetIPPoints != 0 {
+		t.Fatalf("logs read target_ip queries=%d latest=%d points=%d", counter.targetIPQuery, counter.targetIPLatest, counter.targetIPPoints)
+	}
+}
