@@ -212,7 +212,12 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 		note(err)
 		if err == nil {
 			add(model.MetricMemTotalBytes, target, float64(mem.Total))
-			used := mem.Total - mem.Available
+			// MemAvailable can exceed MemTotal. Used is zero in that case,
+			// matching hoststat, so the uint64 subtract does not wrap.
+			used := uint64(0)
+			if mem.Total > mem.Available {
+				used = mem.Total - mem.Available
+			}
 			add(model.MetricMemUsedBytes, target, float64(used))
 		}
 	}
@@ -252,9 +257,13 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 				if skipFS(row.Name) {
 					continue
 				}
+				if row.BlockSize == 0 {
+					note(fmt.Errorf("parse: df block size"))
+					continue
+				}
 				labels := append(append([]model.Label{}, target...), model.Label{Name: model.LabelMount, Value: row.Mount})
-				add(model.MetricDiskUsedBytes, labels, float64(row.Used*1024))
-				add(model.MetricDiskFreeBytes, append([]model.Label{}, labels...), float64(row.Available*1024))
+				add(model.MetricDiskUsedBytes, labels, float64(row.Used*row.BlockSize))
+				add(model.MetricDiskFreeBytes, append([]model.Label{}, labels...), float64(row.Available*row.BlockSize))
 			}
 		}
 	}
@@ -280,7 +289,9 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 		cim, err := parse.ParseCIM(b)
 		note(err)
 		if err == nil {
-			add(model.MetricCPUPercent, target, cim.CPUPercent)
+			if cim.CPUKnown {
+				add(model.MetricCPUPercent, target, cim.CPUPercent)
+			}
 			add(model.MetricMemTotalBytes, target, float64(cim.MemTotal))
 			add(model.MetricMemUsedBytes, target, float64(cim.MemTotal-cim.MemFree))
 			for _, disk := range cim.Disks {

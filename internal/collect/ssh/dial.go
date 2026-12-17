@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 
 	gossh "golang.org/x/crypto/ssh"
@@ -134,18 +135,39 @@ func combined(ctx context.Context, client *gossh.Client, cmd string) ([]byte, er
 		case <-done:
 		}
 	}()
-	var buf limited
-	buf.max = maxOutput
-	session.Stdout = &buf
-	session.Stderr = &buf
+	var stdout, stderr limited
+	stdout.max = maxOutput
+	stderr.max = maxOutput
+	session.Stdout = &stdout
+	session.Stderr = &stderr
 	runErr := session.Run(cmd)
-	if errors.Is(buf.err, errOutput) {
-		return buf.buf.Bytes(), errOutput
+	out := stdout.buf.Bytes()
+	if errors.Is(stdout.err, errOutput) || errors.Is(stderr.err, errOutput) {
+		return out, errOutput
 	}
 	if ctx.Err() != nil {
-		return buf.buf.Bytes(), ctx.Err()
+		return out, ctx.Err()
 	}
-	return buf.buf.Bytes(), runErr
+	return out, attachStderr(runErr, stderr.buf.Bytes())
+}
+
+// attachStderr keeps diagnostics out of the bytes parsers read.
+// An empty stderr leaves runErr as it is, including a nil success.
+// A warning is still returned, including when the command exits zero,
+// so a stale mount is visible without dropping the stdout samples.
+func attachStderr(runErr error, stderr []byte) error {
+	text := strings.TrimSpace(string(stderr))
+	if text == "" {
+		return runErr
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if len(text) > 512 {
+		text = text[:512]
+	}
+	if runErr == nil {
+		return errors.New(text)
+	}
+	return fmt.Errorf("%w: %s", runErr, text)
 }
 
 var errOutput = errors.New("ssh: command output exceeded 2MiB")

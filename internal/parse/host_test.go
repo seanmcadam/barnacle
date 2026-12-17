@@ -26,7 +26,7 @@ func TestLinuxGolden(t *testing.T) {
 			t.Fatalf("rows %d", len(rows))
 		}
 		root := rows[0]
-		if root.Mount != "/" || root.Used != 400000 || root.Available != 500000 || root.Name != "/dev/sda1" {
+		if root.Mount != "/" || root.Used != 400000 || root.Available != 500000 || root.Name != "/dev/sda1" || root.BlockSize != 1024 {
 			t.Fatalf("root %+v", root)
 		}
 		if rows[2].Mount != "/mnt/my disk" || rows[2].Used != 50000 || rows[2].Available != 140000 {
@@ -74,7 +74,7 @@ func TestDarwinGolden(t *testing.T) {
 func TestWindowsGolden(t *testing.T) {
 	t.Run("parse: Windows Get-CimInstance golden -> CPU, memory, and disks", func(t *testing.T) {
 		cim := mustCIM(t, "cim.input")
-		if cim.CPUPercent != 12 || cim.MemTotal != 16777216*1024 || cim.MemFree != 8388608*1024 {
+		if !cim.CPUKnown || cim.CPUPercent != 12 || cim.MemTotal != 16777216*1024 || cim.MemFree != 8388608*1024 {
 			t.Fatalf("host %+v", cim)
 		}
 		if len(cim.Disks) != 2 || cim.Disks[0].ID != "C:" || cim.Disks[0].Size != 512000000000 || cim.Disks[0].Free != 256000000000 {

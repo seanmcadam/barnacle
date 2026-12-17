@@ -44,7 +44,7 @@ func FuzzParseDF(f *testing.F) {
 			t.Fatalf("not deterministic")
 		}
 		for i := range a {
-			if a[i] != b[i] || a[i].Mount == "" {
+			if a[i] != b[i] || a[i].Mount == "" || a[i].BlockSize == 0 {
 				t.Fatalf("%+v", a[i])
 			}
 		}
@@ -106,10 +106,10 @@ func FuzzParseCIM(f *testing.F) {
 		if err1 != nil {
 			return
 		}
-		if a.CPUPercent != b.CPUPercent || a.MemTotal != b.MemTotal || len(a.Disks) != len(b.Disks) {
+		if a.CPUPercent != b.CPUPercent || a.CPUKnown != b.CPUKnown || a.MemTotal != b.MemTotal || len(a.Disks) != len(b.Disks) {
 			t.Fatalf("not deterministic")
 		}
-		if a.CPUPercent < 0 || a.CPUPercent > 100 || a.MemFree > a.MemTotal {
+		if a.CPUPercent < 0 || a.CPUPercent > 100 || (!a.CPUKnown && a.CPUPercent != 0) || a.MemFree > a.MemTotal {
 			t.Fatalf("%+v", a)
 		}
 	})
