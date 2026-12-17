@@ -61,7 +61,7 @@ func applyGeneral(cfg *config.Config, v url.Values) error {
 	if timeout := strings.TrimSpace(v.Get("pingTimeout")); timeout != "" {
 		cfg.Ping.Timeout = timeout
 	}
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func applyAuth(cfg *config.Config, v url.Values) error {
@@ -101,7 +101,7 @@ func applyAuth(cfg *config.Config, v url.Values) error {
 	}
 	cfg.Auth.Mode = mode
 	cfg.Auth.Users = users
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func applyHost(cfg *config.Config, v url.Values) error {
@@ -119,7 +119,7 @@ func applyHost(cfg *config.Config, v url.Values) error {
 		cfg.Host.Disks = splitList(v.Get("disks"))
 	}
 	cfg.Host.SkipNet = flagOn(v.Get("skipNet"))
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func splitList(raw string) []string {
@@ -141,7 +141,7 @@ func applySyslog(cfg *config.Config, v url.Values) error {
 	if tcp := strings.TrimSpace(v.Get("tcp")); tcp != "" {
 		cfg.Syslog.TCP = tcp
 	}
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func applyTraps(cfg *config.Config, v url.Values) error {
@@ -156,7 +156,7 @@ func applyTraps(cfg *config.Config, v url.Values) error {
 	cfg.Traps.PrivProtocol = strings.TrimSpace(v.Get("privProtocol"))
 	cfg.Traps.PrivPass = v.Get("privPass")
 	cfg.Traps.EngineID = strings.TrimSpace(v.Get("engineId"))
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func applyRule(cfg *config.Config, v url.Values) error {
@@ -191,7 +191,7 @@ func applyRule(cfg *config.Config, v url.Values) error {
 	if !replaced {
 		cfg.Rules = append(cfg.Rules, rule)
 	}
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func deleteRule(cfg *config.Config, name string) error {
@@ -202,7 +202,7 @@ func deleteRule(cfg *config.Config, name string) error {
 		}
 	}
 	cfg.Rules = next
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func applyTarget(cfg *config.Config, v url.Values) error {
@@ -433,11 +433,11 @@ func upsertTarget(cfg *config.Config, target config.Target) error {
 	for i := range cfg.Targets {
 		if cfg.Targets[i].Name == target.Name {
 			cfg.Targets[i] = target
-			return cfg.Validate()
+			return prepareConfig(cfg)
 		}
 	}
 	cfg.Targets = append(cfg.Targets, target)
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func deleteTarget(cfg *config.Config, name string) error {
@@ -448,7 +448,7 @@ func deleteTarget(cfg *config.Config, name string) error {
 		}
 	}
 	cfg.Targets = next
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 func applyCheck(cfg *config.Config, v url.Values) error {
@@ -476,7 +476,7 @@ func applyCheck(cfg *config.Config, v url.Values) error {
 	} else {
 		cfg.Checks = append(cfg.Checks, check)
 	}
-	return cfg.Validate()
+	return prepareConfig(cfg)
 }
 
 // patchCheck writes the fields that this submission includes.
@@ -613,7 +613,23 @@ func deleteCheck(cfg *config.Config, name string) error {
 		}
 	}
 	cfg.Checks = next
-	return cfg.Validate()
+	return prepareConfig(cfg)
+}
+
+// prepareConfig validates cfg and stores the prepared copy.
+// Validate and Marshal do not modify the value they are given. The form
+// is the document about to be saved, so its defaults are written back.
+func prepareConfig(cfg *config.Config) error {
+	data, err := config.Marshal(*cfg)
+	if err != nil {
+		return err
+	}
+	next, err := config.Unmarshal(data)
+	if err != nil {
+		return err
+	}
+	*cfg = next
+	return nil
 }
 
 func boolPtr(v bool) *bool { return &v }

@@ -65,14 +65,25 @@ func (s *Server) commit(ctx context.Context, fn func(*config.Config) error) (App
 	if err := fn(&next); err != nil {
 		return ApplyResult{}, err
 	}
-	if _, err := config.Marshal(next); err != nil {
+	// Marshal no longer writes defaults into next. Apply and the file both
+	// need the prepared document, which is what Unmarshal returns.
+	raw, err := config.Marshal(next)
+	if err != nil {
 		return ApplyResult{}, err
 	}
+	normalized, err := config.Unmarshal(raw)
+	if err != nil {
+		return ApplyResult{}, err
+	}
+	next = normalized
 	var note ApplyResult
 	if s.apply != nil {
-		var err error
 		note, err = s.apply(ctx, next)
 		if err != nil {
+			// The file is still prev. Put collectors and SSH slots back
+			// there too, including when Apply failed after publishing some
+			// of the new config.
+			_, _ = s.apply(ctx, prev)
 			return ApplyResult{}, err
 		}
 	}

@@ -68,10 +68,14 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 		next.Targets = append(next.Targets, target)
 		byName[target.Name] = len(next.Targets) - 1
 	}
-	if err := next.Validate(); err != nil {
+	// Marshal fills defaults on a detached copy, so a failure leaves both
+	// cfg and this local next untouched. Unmarshal returns that prepared
+	// config.
+	data, err = config.Marshal(next)
+	if err != nil {
 		return config.Config{}, err
 	}
-	return next, nil
+	return config.Unmarshal(data)
 }
 
 // ThresholdID is the checkbox id, or empty when the suggestion has none.
