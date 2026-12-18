@@ -133,6 +133,120 @@ func TestTrapMalformed(t *testing.T) {
 	}
 }
 
+func TestTrapCommunityAndUser(t *testing.T) {
+	t.Run("a v2c trap decodes the same way when an SNMPv3 user is also configured", func(t *testing.T) {
+		decoded := goldenPacket(t, filepath.Join("testdata", "trap-v2c-linkdown.input"))
+		community := Security{Community: "public"}
+		both := Security{
+			Community:    "public",
+			User:         "barnacle",
+			AuthProtocol: "SHA",
+			AuthPass:     "authpass123",
+			PrivProtocol: "AES",
+			PrivPass:     "privpass123",
+		}
+		want, err := ParseTrap(decoded, community)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ParseTrap(decoded, both)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameTrap(got, want) || got.Name != "linkDown" || got.Version != 2 {
+			t.Fatalf("community %+v\nwith user %+v", want, got)
+		}
+		index, ok := got.IfIndex()
+		if !ok || index != 7 {
+			t.Fatalf("ifIndex %d ok %t", index, ok)
+		}
+		if _, err := ParseTrap(decoded, Security{Community: "private", User: "barnacle"}); err == nil {
+			t.Fatal("wrong community was accepted")
+		}
+	})
+
+	t.Run("a v1 trap decodes when an SNMPv3 user is also configured", func(t *testing.T) {
+		raw := mustPacket(t, v1ColdStart())
+		want, err := ParseTrap(raw, Security{Community: "public"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ParseTrap(raw, Security{Community: "public", User: "barnacle", AuthProtocol: "SHA", AuthPass: "authpass123"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameTrap(got, want) || got.Name != "coldStart" || got.Version != 1 {
+			t.Fatalf("community %+v\nwith user %+v", want, got)
+		}
+	})
+
+	t.Run("a v3 trap still requires the user when a community is also configured", func(t *testing.T) {
+		sec := Security{Community: "public", User: "barnacle"}
+		raw := mustV3(t, Security{User: "barnacle"})
+		if _, err := ParseTrap(raw, Security{Community: "public"}); err == nil {
+			t.Fatal("v3 without a user was accepted")
+		}
+		got, err := ParseTrap(raw, sec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Version != 3 || got.Name != "linkUp" || got.OID != OIDLinkUp {
+			t.Fatalf("%+v", got)
+		}
+		userOnly, err := ParseTrap(raw, Security{User: "barnacle"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameTrap(got, userOnly) {
+			t.Fatalf("with community %+v\nuser only %+v", got, userOnly)
+		}
+	})
+}
+
+func goldenPacket(t *testing.T, path string) []byte {
+	t.Helper()
+	_, body, err := testutil.ReadInput(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := hex.DecodeString(string(trimSpace(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decoded
+}
+
+func mustV3(t *testing.T, sec Security) []byte {
+	t.Helper()
+	g, err := sec.goSNMP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt := g.MkSnmpPacket(gosnmp.SNMPv2Trap, []gosnmp.SnmpPDU{
+		{Name: ".1.3.6.1.2.1.1.3.0", Type: gosnmp.TimeTicks, Value: uint32(10)},
+		{Name: ".1.3.6.1.6.3.1.1.4.1.0", Type: gosnmp.ObjectIdentifier, Value: ".1.3.6.1.6.3.1.1.5.4"},
+	}, 0, 0)
+	pkt.MsgID = 7
+	pkt.RequestID = 7
+	raw, err := pkt.MarshalMsg()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func sameTrap(a, b Trap) bool {
+	if a.Version != b.Version || a.OID != b.OID || a.Name != b.Name || a.Agent != b.Agent || len(a.VarBinds) != len(b.VarBinds) {
+		return false
+	}
+	for i := range a.VarBinds {
+		if a.VarBinds[i] != b.VarBinds[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func TestTrapV3NoAuth(t *testing.T) {
 	sec := Security{User: "barnacle"}
 	g, err := sec.goSNMP()

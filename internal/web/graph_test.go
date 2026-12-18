@@ -182,6 +182,29 @@ func TestRendererSession(t *testing.T) {
 		}
 	})
 
+	t.Run("home: save-as-default with no renderer cookie keeps a saved grafana graphRenderer", func(t *testing.T) {
+		f := graphFixture(t, now)
+		f.cfg.GraphRenderer = config.RendererGrafana
+		path := saveConfig(t, f.cfg)
+		h := f.handlerAt(t, path, readyProbe{})
+		res := postForm(t, h, "/graph/renderer", url.Values{"save": {"1"}, "next": {"/"}})
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		kept, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := config.Unmarshal(kept)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.GraphRenderer != config.RendererGrafana {
+			t.Fatalf("graphRenderer = %q\n%s", loaded.GraphRenderer, kept)
+		}
+	})
+
 	t.Run("detail: the graph detail page uses the same session renderer as the home page", func(t *testing.T) {
 		f := graphFixture(t, now)
 		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{})
@@ -250,6 +273,131 @@ func TestSaveSelection(t *testing.T) {
 	if string(data) != string(again) {
 		t.Fatalf("selection file is not stable pretty JSON\n%s\n%s", data, again)
 	}
+}
+
+func TestUplinkSelectionEmpty(t *testing.T) {
+	stored := []string{config.UplinkMin, config.UplinkMax}
+	cfg := &config.Config{Targets: []config.Target{{
+		Name: "gw", Address: "192.0.2.1", Display: config.DisplayGraph,
+		UplinkMetrics: append([]string(nil), stored...),
+	}}}
+
+	t.Run("selection: status with nothing checked keeps the stored metrics", func(t *testing.T) {
+		target := cfg.Targets[0]
+		target.Display = config.DisplayStatus
+		got := uplinkFromSelection(cfg, target, nil)
+		if strings.Join(got, ",") != "min,max" {
+			t.Fatalf("status %v", got)
+		}
+		if strings.Join(cfg.Targets[0].UplinkMetrics, ",") != "min,max" {
+			t.Fatal("stored metrics were rewritten before save")
+		}
+	})
+
+	t.Run("selection: graph with nothing checked saves avg and loss", func(t *testing.T) {
+		got := uplinkFromSelection(cfg, cfg.Targets[0], []string{})
+		if strings.Join(got, ",") != "avg,loss" {
+			t.Fatalf("graph %v", got)
+		}
+	})
+
+	t.Run("selection: checked boxes replace the stored metrics in either mode", func(t *testing.T) {
+		target := cfg.Targets[0]
+		target.Display = config.DisplayStatus
+		got := uplinkFromSelection(cfg, target, []string{config.UplinkLoss, "nope", config.UplinkLoss})
+		if strings.Join(got, ",") != "loss" {
+			t.Fatalf("status picks %v", got)
+		}
+		got = uplinkFromSelection(cfg, cfg.Targets[0], []string{config.UplinkAvg})
+		if strings.Join(got, ",") != "avg" {
+			t.Fatalf("graph picks %v", got)
+		}
+	})
+}
+
+func TestGraphUncheckedSelection(t *testing.T) {
+	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
+
+	t.Run("graph: status mode with no picks keeps avg and loss", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gw", "192.0.2.1")
+		f.cfg.Targets[0].Display = config.DisplayGraph
+		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkAvg, config.UplinkLoss}
+		f.target("pi", "192.0.2.2")
+		f.cfg.Targets[1].Display = config.DisplayStatus
+		f.cfg.Targets[1].UplinkMetrics = []string{config.UplinkMin}
+		path := saveConfig(t, f.cfg)
+		h := f.handlerAt(t, path, readyProbe{})
+		form := url.Values{}
+		form.Set("mode.gw", config.DisplayStatus)
+		res := postForm(t, h, "/graph/uplink/selection", form)
+		if res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		saved := mustConfig(t, readFile(t, path))
+		if saved.Targets[0].Display != config.DisplayStatus || strings.Join(saved.Targets[0].UplinkMetrics, ",") != "avg,loss" {
+			t.Fatalf("gw %+v", saved.Targets[0].UplinkMetrics)
+		}
+		if saved.Targets[1].Display != config.DisplayStatus || strings.Join(saved.Targets[1].UplinkMetrics, ",") != "min" {
+			t.Fatalf("untouched %+v", saved.Targets[1])
+		}
+	})
+
+	t.Run("graph: graph mode with no picks saves avg and loss, including when SNMP is set", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gw", "192.0.2.1")
+		f.cfg.Targets[0].Display = config.DisplayGraph
+		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkMin}
+		f.cfg.Targets[0].SNMP = &config.SNMP{
+			Port: 161, Version: "2c", Community: "public", Timeout: "2s", Retries: 1,
+			Interfaces: []config.Interface{{Name: "eth0", Metrics: []string{"in"}}},
+		}
+		path := saveConfig(t, f.cfg)
+		h := f.handlerAt(t, path, readyProbe{})
+		form := url.Values{}
+		form.Set("mode.gw", config.DisplayGraph)
+		res := postForm(t, h, "/graph/uplink/selection", form)
+		if res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		saved := mustConfig(t, readFile(t, path))
+		target := saved.Targets[0]
+		if target.Display != config.DisplayGraph || strings.Join(target.UplinkMetrics, ",") != "avg,loss" {
+			t.Fatalf("metrics %v", target.UplinkMetrics)
+		}
+		if target.SNMP == nil || target.SNMP.Interfaces[0].Name != "eth0" {
+			t.Fatalf("snmp dropped %+v", target.SNMP)
+		}
+		body := mustOK(t, h, "/")
+		uplink := between(body, `id="uplink"`, `</section>`)
+		if !strings.Contains(uplink, "gw avg") || !strings.Contains(uplink, "gw loss") || strings.Contains(uplink, "gw min") {
+			t.Fatalf("series\n%s", uplink)
+		}
+	})
+
+	t.Run("graph: status mode with no picks keeps a non-default stored list", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gw", "192.0.2.1")
+		f.cfg.Targets[0].Display = config.DisplayGraph
+		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkMin, config.UplinkMax}
+		path := saveConfig(t, f.cfg)
+		h := f.handlerAt(t, path, readyProbe{})
+		form := url.Values{}
+		form.Set("mode.gw", config.DisplayStatus)
+		res := postForm(t, h, "/graph/uplink/selection", form)
+		if res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		saved := mustConfig(t, readFile(t, path))
+		if strings.Join(saved.Targets[0].UplinkMetrics, ",") != "min,max" {
+			t.Fatalf("stored %v", saved.Targets[0].UplinkMetrics)
+		}
+		body := mustOK(t, h, "/")
+		uplink := between(body, `id="uplink"`, `</section>`)
+		if strings.Contains(uplink, "gw min") || strings.Contains(uplink, "gw avg") {
+			t.Fatalf("status target was drawn\n%s", uplink)
+		}
+	})
 }
 
 func graphFixture(t *testing.T, now time.Time) *fixture {

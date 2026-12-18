@@ -95,11 +95,21 @@ does not send them anywhere. `auth` defaults to `none`. `listen`
 defaults to `:8080`. `BARNACLE_LISTEN` overrides that address. Open
 `http://127.0.0.1:8080/` for the status bar, the graphs, and the device
 board. Grafana can use `http://127.0.0.1:8080` as a Prometheus data
-source (`/api/v1/query_range` and `/api/v1/labels`). The native charts
-read that same API. `deploy/grafana` provisions a traffic dashboard
-for 1 day, 7 days, 30 days, and 1 year. Set
-`auth.mode` to `local` and add bcrypt `passwordHash` values before
-exposing the port beyond localhost. `docker stop` sends SIGTERM; the
+source (`/api/v1/query`, `/api/v1/query_range`, and `/api/v1/labels`).
+The native charts read that same API. `deploy/grafana` provisions a
+traffic dashboard for 1 day, 7 days, 30 days, and 1 year. Its data
+source sets `timeInterval` to `30s`, the default poll interval, so the
+one-day panel is not floored at five minutes. Set `auth.mode` to
+`local` and add bcrypt `passwordHash` values before exposing the port
+beyond localhost. Pages with no session redirect to `/login`. Requests
+under `/api/`, including the Prometheus API, do not: they return
+`401 Unauthorized` and `WWW-Authenticate: Basic` unless the caller
+sends the session cookie or HTTP Basic credentials for a configured
+user. Point Grafana's Prometheus data source at Basic auth with that
+user and password (`basicAuth`, `basicAuthUser`, and
+`secureJsonData.basicAuthPassword` in the provisioning file). The API
+is not left open when `auth.mode` is `local`. `docker stop` sends
+SIGTERM; the
 HTTP server shuts down, the scheduler stops, the store closes, the
 process logs `stopping`, and exits.
 
@@ -112,12 +122,16 @@ process logs `stopping`, and exits.
 `fping`. Inspect a running store after a clean stop with `barnacle dump`
 against the same config and `storagePath`.
 
-`compose.yaml` mounts a volume at `/config`. That directory holds
-`config.json` and `keys/`. Mount the directory, not `config.json` by
-itself. A save replaces the file by rename, which a single-file bind
-mount rejects, so key generation and host-key pinning would fail.
-`BARNACLE_CONFIG` overrides the config file path; the default is
-`/config/config.json`.
+`compose.yaml` mounts named volumes at `/config`, `/data`, and
+`/configs`. `/config` holds `config.json` and `keys/`. Mount the
+directory, not `config.json` by itself. A save replaces the file by
+rename, which a single-file bind mount rejects, so key generation and
+host-key pinning would fail. `/data` is the metric store when
+`storagePath` is `/data` (`deploy/examples/lan.json`). `/configs` holds
+named configs, the directory beside the config file. Those volumes
+survive `docker compose pull && docker compose up -d`. An empty
+`storagePath` still keeps samples in memory. `BARNACLE_CONFIG`
+overrides the config file path; the default is `/config/config.json`.
 
 `/keys` generates an ed25519 login key and shows the public key with a
 `command=` `authorized_keys` line. The private key stays in the key store.
@@ -303,7 +317,8 @@ scripts/dev.sh down
 active file. `restore` restarts the container when it is up. The same
 files can be edited at `/config` in the browser, including a probe at
 `/probe`, without a restart for targets and checks. The URL
-printed by `up` is `http://127.0.0.1:8080/` unless `--port` is set.
+printed by `up` is `http://127.0.0.1:8080/` for a new dev directory.
+`--port` and the config's `listen` field change it.
 
 ## License
 

@@ -2,8 +2,10 @@
 # This is not the production deploy. Production stays compose.yaml.
 #
 # Barnacle uses the host network so fping, DNS, HTTP, SNMP, syslog, and
-# traps reach the workstation. The UI listens on
-# BARNACLE_DEV_BIND:BARNACLE_DEV_PORT (default 127.0.0.1:8080). Syslog
+# traps reach the workstation. The process binds listen from the active
+# config. scripts/dev.sh seeds a new directory with 127.0.0.1 and
+# BARNACLE_DEV_PORT (default 8080). BARNACLE_LISTEN is set only for an
+# explicit override, so a saved listen address survives restart. Syslog
 # listens on 514/udp and 514/tcp, and SNMP traps on 162/udp, on the host.
 # Stop host rsyslog if it already owns 514. The container runs as root so
 # ICMP can use NET_RAW. NET_BIND_SERVICE covers 514 and 162 if the process
@@ -31,7 +33,11 @@ services:
       - NET_BIND_SERVICE
     environment:
       BARNACLE_CONFIG: /config/config.json
-      BARNACLE_LISTEN: ${BARNACLE_DEV_BIND:-127.0.0.1}:${BARNACLE_DEV_PORT:-8080}
+      # Empty unless this start was given an explicit override
+      # (BARNACLE_LISTEN, BARNACLE_DEV_BIND, or BARNACLE_DEV_PORT).
+      # --bind and --port are written into the config instead. A saved
+      # listen address is what the process binds when this is empty.
+      BARNACLE_LISTEN: ${BARNACLE_LISTEN:-}
     volumes:
       - ${BARNACLE_DEV_DIR}/config:/config
       # Named configs are the same files scripts/dev.sh config list reads.

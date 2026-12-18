@@ -14,9 +14,11 @@
 //
 // Discards are an open decision and are not collected. The first poll
 // stores the counters and emits no rate. A later poll emits octets per
-// second and errors per second. A poll failure is a Problem with Success
-// still true, so it does not move the ping up/down state. This package
-// writes no store of its own. The scheduler does.
+// second and errors per second. A name that does not resolve is a
+// Problem and does not drop the interfaces that did. A poll failure is
+// a Problem with Success still true, so it does not move the ping
+// up/down state. This package writes no store of its own. The scheduler
+// does.
 package snmp
 
 import (
@@ -132,8 +134,9 @@ func Series(name, target, iface string) model.Series {
 
 // Collect polls the agent once.
 // The first successful read of a counter emits no rate. The next read
-// emits the rate. A dial or agent error is a Problem and a nil error,
-// except when the context is cancelled.
+// emits the rate. An interface name that does not resolve is a Problem;
+// indexes that did resolve are still read. A dial or agent error is a
+// Problem and a nil error, except when the context is cancelled.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
@@ -150,18 +153,21 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	}
 	defer func() { _ = client.Close() }()
 
-	indexes, err := c.resolve(ctx, client)
-	if err != nil {
-		if ctx.Err() != nil {
-			return collect.Result{}, ctx.Err()
+	indexes, resolveErr := c.resolve(ctx, client)
+	if ctx.Err() != nil {
+		return collect.Result{}, ctx.Err()
+	}
+	if len(indexes) == 0 {
+		if resolveErr == nil {
+			resolveErr = errors.New("snmp: no interface index")
 		}
-		return collect.Result{Success: true, Problem: err}, nil
+		return collect.Result{Success: true, Problem: resolveErr}, nil
 	}
 	samples, err := c.read(ctx, client, c.clock.Now(), indexes)
 	if ctx.Err() != nil {
 		return collect.Result{}, ctx.Err()
 	}
-	return collect.Result{Samples: samples, Success: true, Problem: err}, nil
+	return collect.Result{Samples: samples, Success: true, Problem: errors.Join(resolveErr, err)}, nil
 }
 
 func (c *Collector) resolve(ctx context.Context, client Client) (map[string]int, error) {
@@ -190,10 +196,14 @@ func (c *Collector) resolve(ctx context.Context, client Client) (map[string]int,
 		return nil, err
 	}
 	still = matchNames(still, descr, indexes)
-	if len(still) > 0 {
-		return indexes, fmt.Errorf("snmp: interface %s not found", still[0].Name)
+	if len(still) == 0 {
+		return indexes, nil
 	}
-	return indexes, nil
+	unresolved := make([]error, len(still))
+	for i, iface := range still {
+		unresolved[i] = fmt.Errorf("snmp: interface %s not found", iface.Name)
+	}
+	return indexes, errors.Join(unresolved...)
 }
 
 func matchNames(want []Iface, names map[int]string, indexes map[string]int) []Iface {

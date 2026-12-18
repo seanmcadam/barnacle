@@ -89,7 +89,12 @@ func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
 		s.keysError(w, r, http.StatusInternalServerError, "could not generate a key")
 		return
 	}
-	if err := s.storePrivate(id, mat.PrivatePEM); err != nil {
+	if err := s.storePrivate(config.KeyRef{
+		ID:      id,
+		Profile: profile,
+		From:    from,
+		SMART:   &smart,
+	}, mat.PrivatePEM); err != nil {
 		s.keysError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -174,7 +179,7 @@ func (s *Server) keyList(msg string) keysPage {
 			page.Rows = append(page.Rows, keyRow{ID: key.ID, Public: "(public key unavailable)"})
 			continue
 		}
-		line, err := ssh.AuthorizedLine(pub, ssh.ProfileLinux, "", true)
+		line, err := ssh.AuthorizedLine(pub, key.ProfileOrDefault(), key.From, key.SMARTOrDefault())
 		if err != nil {
 			line = ""
 		}
@@ -207,39 +212,49 @@ func (s *Server) privatePEM(id string) ([]byte, error) {
 	return s.keys.Get(id)
 }
 
-func (s *Server) storePrivate(id string, pem []byte) error {
+func (s *Server) storePrivate(ref config.KeyRef, pem []byte) error {
 	if s.config().KeyStore.Mode == config.ModeInline {
 		return s.updateConfig(func(cfg *config.Config) error {
-			text := string(pem)
+			ref.PrivateKey = string(pem)
 			for i := range cfg.KeyStore.Keys {
-				if cfg.KeyStore.Keys[i].ID == id {
-					cfg.KeyStore.Keys[i].PrivateKey = text
-					return nil
+				if cfg.KeyStore.Keys[i].ID != ref.ID {
+					continue
 				}
+				cfg.KeyStore.Keys[i].PrivateKey = ref.PrivateKey
+				cfg.KeyStore.Keys[i].Profile = ref.Profile
+				cfg.KeyStore.Keys[i].From = ref.From
+				cfg.KeyStore.Keys[i].SMART = ref.SMART
+				return nil
 			}
-			cfg.KeyStore.Keys = append(cfg.KeyStore.Keys, config.KeyRef{ID: id, PrivateKey: text})
+			cfg.KeyStore.Keys = append(cfg.KeyStore.Keys, ref)
 			return nil
 		})
 	}
 	if s.keys == nil {
 		return errors.New("web: no key store")
 	}
-	if err := s.keys.Put(id, pem); err != nil {
+	if err := s.keys.Put(ref.ID, pem); err != nil {
 		return err
 	}
 	if err := s.updateConfig(func(cfg *config.Config) error {
-		for _, key := range cfg.KeyStore.Keys {
-			if key.ID == id {
-				if key.PrivateKey != "" {
-					return errors.New("web: keystore mode does not store the private key in the config")
-				}
-				return nil
+		for i := range cfg.KeyStore.Keys {
+			if cfg.KeyStore.Keys[i].ID != ref.ID {
+				continue
 			}
+			if cfg.KeyStore.Keys[i].PrivateKey != "" {
+				return errors.New("web: keystore mode does not store the private key in the config")
+			}
+			cfg.KeyStore.Keys[i].Profile = ref.Profile
+			cfg.KeyStore.Keys[i].From = ref.From
+			cfg.KeyStore.Keys[i].SMART = ref.SMART
+			return nil
 		}
-		cfg.KeyStore.Keys = append(cfg.KeyStore.Keys, config.KeyRef{ID: id})
+		stored := ref
+		stored.PrivateKey = ""
+		cfg.KeyStore.Keys = append(cfg.KeyStore.Keys, stored)
 		return nil
 	}); err != nil {
-		_ = s.keys.Delete(id)
+		_ = s.keys.Delete(ref.ID)
 		return err
 	}
 	return nil
@@ -255,13 +270,15 @@ func (s *Server) removeKey(id string) error {
 			return errors.New("web: key is used by " + target.Name)
 		}
 	}
-	if cfg.KeyStore.Mode != config.ModeInline {
-		if s.keys == nil {
-			return errors.New("web: no key store")
-		}
-		if err := s.keys.Delete(id); err != nil {
-			return err
-		}
+	// Drop the id from the config before deleting the key file. updateConfig
+	// writes with the same atomic replace as every other save. A failed
+	// save leaves the file in place, so the key stays recoverable. A failed
+	// delete afterward leaves only an unused file and returns that error.
+	// Once the id is gone, the live signer is cleared even when the
+	// delete fails.
+	onDisk := cfg.KeyStore.Mode != config.ModeInline
+	if onDisk && s.keys == nil {
+		return errors.New("web: no key store")
 	}
 	if err := s.updateConfig(func(cfg *config.Config) error {
 		out := cfg.KeyStore.Keys[:0]
@@ -281,10 +298,14 @@ func (s *Server) removeKey(id string) error {
 	}); err != nil {
 		return err
 	}
+	var deleteErr error
+	if onDisk {
+		deleteErr = s.keys.Delete(id)
+	}
 	if s.sshSlots != nil {
 		s.sshSlots.ClearKey(id)
 	}
-	return nil
+	return deleteErr
 }
 
 func wantsJSON(r *http.Request) bool {

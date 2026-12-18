@@ -17,10 +17,13 @@ import (
 )
 
 // CIM is the text Barnacle asks Get-CimInstance to print.
-// CPUPercent is Win32_Processor.LoadPercentage. Memory totals are bytes.
-// Net rates are octets per second from the formatted TCP/IP counters.
+// CPUPercent is the average of the numeric Win32_Processor LoadPercentage
+// readings. CPUKnown is false when every reading was null, so a missing
+// load is not stored as zero. Memory totals are bytes. Net rates are
+// octets per second from the formatted TCP/IP counters.
 type CIM struct {
 	CPUPercent float64
+	CPUKnown   bool
 	MemTotal   uint64
 	MemFree    uint64
 	Disks      []CIMDisk
@@ -42,7 +45,6 @@ type CIMNet struct {
 }
 
 var (
-	cimCPU  = regexp.MustCompile(`^cpu\.load=(\d+(?:\.\d+)?)$`)
 	cimMemT = regexp.MustCompile(`^mem\.total_kb=(\d+)$`)
 	cimMemF = regexp.MustCompile(`^mem\.free_kb=(\d+)$`)
 	cimDisk = regexp.MustCompile(`^disk\.id=(\S+) disk\.size=(\d+) disk\.free=(\d+)$`)
@@ -50,14 +52,19 @@ var (
 )
 
 // ParseCIM parses the labeled Get-CimInstance text.
-// cpu.load, mem.total_kb, and mem.free_kb are required. A line that matches
-// none of the labels is an error, so a partial or corrupt command fails.
+// A cpu.load line is required. A null LoadPercentage is `cpu.load=` or
+// `cpu.load=null` and does not fail the parse. Several processors, on one
+// line or on several lines, are averaged. mem.total_kb and mem.free_kb are
+// required. A line that matches none of the labels is an error, so a
+// partial or corrupt command fails.
 func ParseCIM(b []byte) (CIM, error) {
 	if err := limit(b); err != nil {
 		return CIM{}, err
 	}
 	var c CIM
 	var sawCPU, sawTotal, sawFree bool
+	var cpuSum float64
+	var cpuN int
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 0, 64*1024), maxInput)
 	for sc.Scan() {
@@ -66,13 +73,13 @@ func ParseCIM(b []byte) (CIM, error) {
 			continue
 		}
 		switch {
-		case cimCPU.MatchString(line):
-			m := cimCPU.FindStringSubmatch(line)
-			v, err := strconv.ParseFloat(m[1], 64)
-			if err != nil || v < 0 || v > 100 {
-				return CIM{}, fmt.Errorf("parse: cim cpu %q", m[1])
+		case strings.HasPrefix(line, "cpu.load="):
+			sum, n, err := cimLoad(strings.TrimPrefix(line, "cpu.load="))
+			if err != nil {
+				return CIM{}, err
 			}
-			c.CPUPercent = v
+			cpuSum += sum
+			cpuN += n
 			sawCPU = true
 		case cimMemT.MatchString(line):
 			v, err := cimUint(cimMemT.FindStringSubmatch(line)[1])
@@ -127,10 +134,40 @@ func ParseCIM(b []byte) (CIM, error) {
 	if !sawCPU || !sawTotal || !sawFree {
 		return CIM{}, fmt.Errorf("parse: cim missing cpu or memory")
 	}
+	if cpuN > 0 {
+		c.CPUPercent = cpuSum / float64(cpuN)
+		c.CPUKnown = true
+	}
 	if c.MemFree > c.MemTotal {
 		return CIM{}, fmt.Errorf("parse: cim free memory exceeds total")
 	}
 	return c, nil
+}
+
+// cimLoad reads the text after "cpu.load=".
+// An empty value or the word null is a processor with no LoadPercentage.
+// Numbers separated by spaces or commas are several processors. A value
+// outside 0..100 is an error.
+func cimLoad(rest string) (float64, int, error) {
+	rest = strings.TrimSpace(rest)
+	if rest == "" || strings.EqualFold(rest, "null") {
+		return 0, 0, nil
+	}
+	parts := strings.FieldsFunc(rest, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t'
+	})
+	if len(parts) == 0 {
+		return 0, 0, nil
+	}
+	var sum float64
+	for _, part := range parts {
+		v, err := strconv.ParseFloat(part, 64)
+		if err != nil || v < 0 || v > 100 {
+			return 0, 0, fmt.Errorf("parse: cim cpu %q", part)
+		}
+		sum += v
+	}
+	return sum, len(parts), nil
 }
 
 func cimUint(s string) (uint64, error) {

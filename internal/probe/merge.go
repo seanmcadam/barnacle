@@ -68,10 +68,14 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 		next.Targets = append(next.Targets, target)
 		byName[target.Name] = len(next.Targets) - 1
 	}
-	if err := next.Validate(); err != nil {
+	// Marshal fills defaults on a detached copy, so a failure leaves both
+	// cfg and this local next untouched. Unmarshal returns that prepared
+	// config.
+	data, err = config.Marshal(next)
+	if err != nil {
 		return config.Config{}, err
 	}
-	return next, nil
+	return config.Unmarshal(data)
 }
 
 // ThresholdID is the checkbox id, or empty when the suggestion has none.
@@ -148,8 +152,37 @@ func mergeTarget(dst *config.Target, src config.Target) {
 		dst.SNMP = src.SNMP
 	}
 	if src.SSH != nil {
-		dst.SSH = src.SSH
+		mergeSSH(dst, src.SSH)
 	}
+}
+
+// mergeSSH keeps a saved login. User, port, key, and the fields the probe
+// does not rediscover (timeout, from, SMART, warn acknowledgement) stay.
+// An empty profile is filled from the banner. A host-key pin from
+// preflight replaces the saved pin.
+func mergeSSH(dst *config.Target, src *config.SSH) {
+	if dst.SSH == nil {
+		copied := *src
+		dst.SSH = &copied
+		return
+	}
+	kept := *dst.SSH
+	if kept.User == "" {
+		kept.User = src.User
+	}
+	if kept.Port == 0 {
+		kept.Port = src.Port
+	}
+	if kept.KeyID == "" {
+		kept.KeyID = src.KeyID
+	}
+	if kept.Profile == "" {
+		kept.Profile = src.Profile
+	}
+	if src.HostKey != "" {
+		kept.HostKey = src.HostKey
+	}
+	dst.SSH = &kept
 }
 
 func applyTargetThreshold(target *config.Target, kind string) {

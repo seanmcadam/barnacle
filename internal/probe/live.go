@@ -87,10 +87,12 @@ func (Live) TCPOpen(ctx context.Context, host string, port int) (bool, error) {
 }
 
 // UDPOpen reports whether SNMP (161) or DNS (53) answered.
-func (l Live) UDPOpen(ctx context.Context, host string, port int) (bool, error) {
+// Port 161 tries cfg, so a community saved on another target can mark
+// this host open. An empty config can only succeed with public.
+func (l Live) UDPOpen(ctx context.Context, host string, port int, cfg config.Config) (bool, error) {
 	switch port {
 	case 161:
-		_, err := l.SNMP(ctx, host, port, config.Config{})
+		_, err := l.SNMP(ctx, host, port, cfg)
 		return err == nil, nil
 	case 53:
 		ok, err := l.DNS(ctx, host)
@@ -102,9 +104,10 @@ func (l Live) UDPOpen(ctx context.Context, host string, port int) (bool, error) 
 	return false, nil
 }
 
-// SNMP reads sysDescr, sysObjectID, sysName, ifName, and hrSystemUptime.
-// v2c communities already in the config are tried before v3 users. An
-// empty config tries the community public.
+// SNMP reads sysDescr, sysObjectID, sysName, interface names, and
+// hrSystemUptime. Names come from ifName, then ifDescr when that walk
+// fails or is empty. v2c communities already in the config are tried
+// before v3 users. An empty config tries the community public.
 func (l Live) SNMP(ctx context.Context, host string, port int, cfg config.Config) (SNMPFacts, error) {
 	dialer := l.Dialer
 	if dialer == nil {
@@ -112,6 +115,12 @@ func (l Live) SNMP(ctx context.Context, host string, port int, cfg config.Config
 	}
 	var last error
 	for _, cred := range snmpCreds(cfg) {
+		if err := ctx.Err(); err != nil {
+			if last == nil {
+				last = err
+			}
+			break
+		}
 		facts, err := snmpOne(ctx, dialer, host, port, cred)
 		if err != nil {
 			last = err
@@ -226,36 +235,46 @@ type snmpCred struct {
 	privPass     string
 }
 
+// snmpCreds lists v2c communities before v3 users. A long v3 list is tried
+// only after every community, so it cannot spend the probe budget first.
+// Targets stay in file order within each version. A trap user is tried
+// with v3; otherwise a trap community is tried with v2c. An empty config
+// tries the community public.
 func snmpCreds(cfg config.Config) []snmpCred {
-	var out []snmpCred
+	var v2c, v3 []snmpCred
 	seen := map[string]bool{}
-	add := func(cred snmpCred) {
+	add := func(list *[]snmpCred, cred snmpCred) {
 		key := cred.version + "\x00" + cred.community + "\x00" + cred.user
 		if seen[key] {
 			return
 		}
 		seen[key] = true
-		out = append(out, cred)
+		*list = append(*list, cred)
 	}
 	for _, target := range cfg.Targets {
 		if target.SNMP == nil {
 			continue
 		}
-		add(credFrom(target.SNMP))
+		cred := credFrom(target.SNMP)
+		if cred.version == config.SNMPV3 {
+			add(&v3, cred)
+			continue
+		}
+		add(&v2c, cred)
 	}
 	if cfg.Traps.User != "" {
-		add(snmpCred{
+		add(&v3, snmpCred{
 			version: config.SNMPV3, user: cfg.Traps.User,
 			authProtocol: cfg.Traps.AuthProtocol, authPass: cfg.Traps.AuthPass,
 			privProtocol: cfg.Traps.PrivProtocol, privPass: cfg.Traps.PrivPass,
 		})
 	} else if cfg.Traps.Community != "" {
-		add(snmpCred{version: config.SNMPV2c, community: cfg.Traps.Community})
+		add(&v2c, snmpCred{version: config.SNMPV2c, community: cfg.Traps.Community})
 	}
-	if len(out) == 0 {
-		add(snmpCred{version: config.SNMPV2c, community: "public"})
+	if len(v2c) == 0 && len(v3) == 0 {
+		add(&v2c, snmpCred{version: config.SNMPV2c, community: "public"})
 	}
-	return out
+	return append(v2c, v3...)
 }
 
 func credFrom(s *config.SNMP) snmpCred {
@@ -311,16 +330,37 @@ func snmpOne(ctx context.Context, dialer snmp.Dialer, host string, port int, cre
 			facts.HostResources = true
 		}
 	}
-	walk, err := client.Walk(ctx, snmp.OIDIfName)
-	if err != nil {
-		return facts, nil
+	facts.Interfaces = interfaceNames(ctx, client)
+	return facts, nil
+}
+
+// interfaceNames walks ifName, then ifDescr when that walk fails or
+// returns nothing. An empty result is left empty so the caller can decide
+// what to suggest.
+func interfaceNames(ctx context.Context, client snmp.Client) []string {
+	names, err := walkNames(ctx, client, snmp.OIDIfName)
+	if err == nil && len(names) > 0 {
+		return names
 	}
+	descr, derr := walkNames(ctx, client, snmp.OIDIfDescr)
+	if derr == nil && len(descr) > 0 {
+		return descr
+	}
+	return names
+}
+
+func walkNames(ctx context.Context, client snmp.Client, oid string) ([]string, error) {
+	walk, err := client.Walk(ctx, oid)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
 	for _, v := range walk {
 		if v.OK && v.Text != "" {
-			facts.Interfaces = append(facts.Interfaces, v.Text)
+			names = append(names, v.Text)
 		}
 	}
-	return facts, nil
+	return names, nil
 }
 
 var errSNMP = errString("probe: snmp")

@@ -86,7 +86,7 @@ func TestSmartVersion(t *testing.T) {
 		report := runLinux(t, func(out map[string][]byte) {
 			out[ssh.SmartVersionCommand(ssh.ProfileLinux)] = []byte("smartctl 7.4 2023-08-01 r5530 [x86_64-linux] (local build)\n")
 			out[ssh.SmartScanCommand(ssh.ProfileLinux)] = []byte(`{"devices":[{"name":"/dev/sda","type":"ata"}]}`)
-			cmd, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sda")
+			cmd, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sda", "ata")
 			if err != nil {
 				t.Fatal(err)
 			}

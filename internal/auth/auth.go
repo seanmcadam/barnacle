@@ -24,8 +24,10 @@ const SessionCookie = "barnacle_session"
 var ErrCredentials = errors.New("auth: invalid credentials")
 
 // Authenticator wraps handlers.
-// none returns the handler unchanged. local redirects to /login when the
-// session cookie is missing or no longer known.
+// none returns the handler unchanged. local redirects a browser page to
+// /login when the session cookie is missing or no longer known. Paths
+// under /api/ accept that cookie or HTTP Basic auth and otherwise
+// answer 401, so a Prometheus client is not sent to the login page.
 type Authenticator interface {
 	Wrap(next http.Handler) http.Handler
 }

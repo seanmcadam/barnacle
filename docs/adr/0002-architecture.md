@@ -214,6 +214,10 @@ it is not (4.6).
 - `none` accepts the request.
 - `local` stores bcrypt hashes in the config and a session cookie
   (`HttpOnly`, `SameSite=Lax`, `Secure` when the request is HTTPS).
+  A page with no session redirects to `/login`. A path under `/api/`
+  accepts that cookie or HTTP Basic auth for the same users, and
+  otherwise returns 401, so Grafana's Prometheus data source is not
+  sent to the login form.
 
 OIDC and LDAP would be further implementations. No milestone schedules
 them. Handlers do not import a concrete backend.

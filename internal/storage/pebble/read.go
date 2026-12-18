@@ -13,6 +13,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
 )
@@ -147,6 +148,99 @@ func (d *DB) QuerySamples(ctx context.Context, series model.Series, start, end t
 		return nil
 	})
 	return out, err
+}
+
+// LatestSample returns the newest sample strictly before end.
+// A zero end is unbounded. ok is false when the series has no such sample.
+// The iterator starts at the newest chunk that can hold that point and
+// stops at the first chunk with a qualifying sample.
+func (d *DB) LatestSample(ctx context.Context, series model.Series, end time.Time) (model.Sample, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return model.Sample{}, false, err
+	}
+	if err := d.usable(); err != nil {
+		return model.Sample{}, false, err
+	}
+	id, _, found, err := d.lookupSeries(series)
+	if err != nil || !found {
+		return model.Sample{}, false, err
+	}
+	pt, ok, _, err := d.latestPoint(id, end)
+	if err != nil || !ok {
+		return model.Sample{}, false, err
+	}
+	return model.Sample{Series: series, Time: instant(pt.t), Value: pt.v}, true, nil
+}
+
+// latestPoint reads backward from the newest chunk that can contain a
+// sample before end. chunks is how many chunks were decoded.
+func (d *DB) latestPoint(id uint64, end time.Time) (pt point, ok bool, chunks int, err error) {
+	lower := idPrefix(prefixSample, id)
+	upper := prefixSuccessor(lower)
+	unbounded := end.IsZero()
+	if !unbounded {
+		upper = sampleKey(id, end.UnixNano())
+	}
+	iter, err := d.pdb.NewIter(&pebble.IterOptions{
+		LowerBound: lower,
+		UpperBound: upper,
+	})
+	if err != nil {
+		return point{}, false, 0, fmt.Errorf("storage: iter: %w", err)
+	}
+	defer func() {
+		cerr := iter.Close()
+		if err == nil && cerr != nil {
+			err = fmt.Errorf("storage: iter: %w", cerr)
+		}
+	}()
+	if !iter.Last() {
+		if err = iter.Error(); err != nil {
+			return point{}, false, 0, fmt.Errorf("storage: iter: %w", err)
+		}
+		return point{}, false, 0, nil
+	}
+	var limit int64
+	if !unbounded {
+		limit = end.UnixNano()
+	}
+	for {
+		chunks++
+		val := append([]byte(nil), iter.Value()...)
+		pts, decErr := decodeChunk(val)
+		if decErr != nil {
+			return point{}, false, chunks, decErr
+		}
+		if best, found := newestPoint(pts, limit, unbounded); found {
+			return best, true, chunks, nil
+		}
+		if !iter.Prev() {
+			break
+		}
+	}
+	if err = iter.Error(); err != nil {
+		return point{}, false, chunks, fmt.Errorf("storage: iter: %w", err)
+	}
+	return point{}, false, chunks, nil
+}
+
+// newestPoint is the latest point in pts. When unbounded is false, points
+// at or after limit are excluded, matching QuerySamples' half-open end.
+func newestPoint(pts []point, limit int64, unbounded bool) (point, bool) {
+	var best point
+	found := false
+	for _, p := range pts {
+		if !unbounded && p.t >= limit {
+			continue
+		}
+		if !found || p.t >= best.t {
+			best = p
+			found = true
+		}
+	}
+	return best, found
 }
 
 // QueryRollup returns min/avg/max buckets of width that overlap the range.

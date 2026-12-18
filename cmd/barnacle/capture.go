@@ -135,7 +135,7 @@ func captureCmd(stdout, stderr io.Writer, args []string) int {
 		dev := *device
 		prof := *profile
 		sample.Body, err = sshOutput(stderr, *address, *port, *user, *keyPath, *pin, *timeout, func() (string, error) {
-			return ssh.SmartDiskCommand(prof, dev)
+			return ssh.SmartDiskCommand(prof, dev, "")
 		})
 		if err != nil {
 			return say(stderr, 1, "barnacle: %v\n", err)

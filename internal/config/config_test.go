@@ -9,6 +9,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -195,6 +196,8 @@ func TestRejects(t *testing.T) {
 		{name: "private key in keystore mode", body: "{\"keyStore\":{\"mode\":\"keystore\",\"keys\":[{\"id\":\"a\",\"privateKey\":\"secret\"}]}}\n"},
 		{name: "bad id", body: "{\"keyStore\":{\"keys\":[{\"id\":\"../x\"}]}}\n"},
 		{name: "duplicate id", body: "{\"keyStore\":{\"keys\":[{\"id\":\"a\"},{\"id\":\"a\"}]}}\n"},
+		{name: "bad key profile", body: "{\"keyStore\":{\"keys\":[{\"id\":\"a\",\"profile\":\"bsd\"}]}}\n"},
+		{name: "bad key from", body: "{\"keyStore\":{\"keys\":[{\"id\":\"a\",\"from\":\"has space\"}]}}\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -202,6 +205,52 @@ func TestRejects(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+func TestKeyRefLineSettings(t *testing.T) {
+	cfg := Default()
+	cfg.KeyStore.Keys = []KeyRef{
+		{ID: "old"},
+		{ID: "mac", Profile: ProfileMacOS, From: "192.0.2.10", SMART: flag(false)},
+		{ID: "win", Profile: ProfileWindows, SMART: flag(true)},
+	}
+	data, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPretty(t, data)
+	if !bytes.Contains(data, []byte("\"profile\": \"macos\"")) || !bytes.Contains(data, []byte("\"from\": \"192.0.2.10\"")) || !bytes.Contains(data, []byte("\"smart\": false")) || !bytes.Contains(data, []byte("\"smart\": true")) {
+		t.Fatalf("settings were not pretty-printed\n%s", data)
+	}
+	loaded, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := json.Marshal(loaded.KeyStore.Keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(old) != `{"id":"old"}` {
+		t.Fatalf("legacy key json %s", old)
+	}
+	if loaded.KeyStore.Keys[0].ProfileOrDefault() != ProfileLinux || !loaded.KeyStore.Keys[0].SMARTOrDefault() || loaded.KeyStore.Keys[0].From != "" {
+		t.Fatalf("legacy defaults %+v", loaded.KeyStore.Keys[0])
+	}
+	mac := loaded.KeyStore.Keys[1]
+	if mac.ProfileOrDefault() != ProfileMacOS || mac.From != "192.0.2.10" || mac.SMARTOrDefault() || mac.SMART == nil {
+		t.Fatalf("mac %+v", mac)
+	}
+	win := loaded.KeyStore.Keys[2]
+	if win.ProfileOrDefault() != ProfileWindows || win.From != "" || !win.SMARTOrDefault() || win.SMART == nil || !*win.SMART {
+		t.Fatalf("win %+v", win)
+	}
+	again, err := Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, again) {
+		t.Fatalf("resave changed bytes\n%s", again)
 	}
 }
 
@@ -559,6 +608,265 @@ func TestGraphConfig(t *testing.T) {
 			t.Fatalf("new target display = %q", loaded.Targets[1].Display)
 		}
 	})
+}
+
+func TestValidateAndMarshalLeaveCallerUnchanged(t *testing.T) {
+	t.Run("success fills defaults only in the result", func(t *testing.T) {
+		cfg := callerOwnedConfig()
+		snmp := cfg.Targets[1].SNMP
+		sshCfg := cfg.Targets[1].SSH
+		smart := sshCfg.SMART
+		assertCallerUntouched(t, cfg, snmp, sshCfg, smart)
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		assertCallerUntouched(t, cfg, snmp, sshCfg, smart)
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertCallerUntouched(t, cfg, snmp, sshCfg, smart)
+		assertPretty(t, data)
+		loaded, err := Unmarshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(loaded.Targets[0].UplinkMetrics, ",") != "min,avg,max,loss" {
+			t.Fatalf("uplink = %#v", loaded.Targets[0].UplinkMetrics)
+		}
+		sw := loaded.Targets[1]
+		if sw.SNMP == nil || sw.SNMP.Port != DefaultSNMPPort || sw.SNMP.Version != SNMPV2c || sw.SNMP.Timeout != DefaultSNMPTimeout || sw.SNMP.Retries != DefaultSNMPRetries {
+			t.Fatalf("snmp = %#v", sw.SNMP)
+		}
+		if strings.Join(sw.SNMP.Interfaces[0].Metrics, ",") != "in,out" {
+			t.Fatalf("metrics = %#v", sw.SNMP.Interfaces[0].Metrics)
+		}
+		if sw.UplinkMetrics == nil || len(sw.UplinkMetrics) != 0 {
+			t.Fatalf("snmp uplink = %#v", sw.UplinkMetrics)
+		}
+		if sw.SSH == nil || sw.SSH.Port != DefaultSSHPort || sw.SSH.Timeout != DefaultSSHTimeout || sw.SSH.SMART == nil || sw.SSH.SMART.Interval != DefaultSMARTInterval {
+			t.Fatalf("ssh = %#v", sw.SSH)
+		}
+		if loaded.Checks[0].Display != DisplayStatus || loaded.Checks[0].Method != DefaultHTTPMethod || len(loaded.Checks[0].Status) != 1 || loaded.Checks[0].Status[0] != 200 {
+			t.Fatalf("check = %#v", loaded.Checks[0])
+		}
+		bundle, err := MarshalBundle(Bundle{Config: cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertCallerUntouched(t, cfg, snmp, sshCfg, smart)
+		assertPretty(t, bundle)
+	})
+
+	t.Run("failure leaves nil slices and nested defaults untouched", func(t *testing.T) {
+		cfg := callerOwnedConfig()
+		cfg.Targets[0].Address = "bad address"
+		snmp := cfg.Targets[1].SNMP
+		sshCfg := cfg.Targets[1].SSH
+		smart := sshCfg.SMART
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("expected an error")
+		}
+		assertCallerUntouched(t, cfg, snmp, sshCfg, smart)
+		if _, err := Marshal(cfg); err == nil {
+			t.Fatal("expected an error")
+		}
+		assertCallerUntouched(t, cfg, snmp, sshCfg, smart)
+		if _, err := MarshalBundle(Bundle{Config: cfg}); err == nil {
+			t.Fatal("expected an error")
+		}
+		assertCallerUntouched(t, cfg, snmp, sshCfg, smart)
+	})
+}
+
+func callerOwnedConfig() Config {
+	cfg := Default()
+	cfg.KeyStore.Keys = []KeyRef{{ID: "edge"}}
+	cfg.Checks = []Check{{
+		Name: "web",
+		Kind: KindHTTP,
+		URL:  "https://example.com/health",
+	}}
+	cfg.Targets = []Target{
+		{
+			Name:    "gw",
+			Address: "192.0.2.1",
+			Display: DisplayGraph,
+		},
+		{
+			Name:    "sw",
+			Address: "192.0.2.2",
+			Display: DisplayGraph,
+			SNMP: &SNMP{
+				Community:  "public",
+				Interfaces: []Interface{{Name: "eth0"}},
+			},
+			SSH: &SSH{
+				User:    "ops",
+				KeyID:   "edge",
+				Profile: ProfileLinux,
+				SMART:   &SMART{Enabled: true},
+			},
+		},
+	}
+	return cfg
+}
+
+func assertCallerUntouched(t *testing.T, cfg Config, snmp *SNMP, sshCfg *SSH, smart *SMART) {
+	t.Helper()
+	gw := cfg.Targets[0]
+	if gw.UplinkMetrics != nil || gw.DownAfter != 0 || gw.UpAfter != 0 || gw.Display != DisplayGraph {
+		t.Fatalf("graph target changed: %#v", gw)
+	}
+	sw := cfg.Targets[1]
+	if sw.UplinkMetrics != nil || sw.DownAfter != 0 || sw.SNMP != snmp || sw.SSH != sshCfg || sshCfg.SMART != smart {
+		t.Fatalf("nested target changed: %#v", sw)
+	}
+	if snmp.Port != 0 || snmp.Version != "" || snmp.Timeout != "" || snmp.Retries != 0 || snmp.Interfaces[0].Metrics != nil {
+		t.Fatalf("snmp defaults written: %#v", snmp)
+	}
+	if sshCfg.Port != 0 || sshCfg.Timeout != "" || smart.Interval != "" {
+		t.Fatalf("ssh defaults written: %#v smart %#v", sshCfg, smart)
+	}
+	check := cfg.Checks[0]
+	if check.Display != "" || check.Status != nil || check.Method != "" || check.Timeout != "" || check.DownAfter != 0 || check.UpAfter != 0 {
+		t.Fatalf("check defaults written: %#v", check)
+	}
+}
+
+func TestWriteAtomicSyncsBeforeAndAfterRename(t *testing.T) {
+	prevFile, prevDir := syncFile, syncDir
+	restore := func() { syncFile, syncDir = prevFile, prevDir }
+
+	t.Run("syncs the temp file before rename and the directory after", func(t *testing.T) {
+		t.Cleanup(restore)
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		old := Default()
+		oldBytes, err := Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, oldBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		next := Default()
+		next.Timezone = "UTC"
+		want, err := Marshal(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var order []string
+		syncFile = func(f *os.File) error {
+			order = append(order, "file")
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, oldBytes) {
+				t.Fatal("file sync ran after the rename")
+			}
+			return prevFile(f)
+		}
+		syncDir = func(parent string) error {
+			order = append(order, "dir")
+			if parent != dir {
+				t.Fatalf("parent = %s", parent)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatal("directory sync ran before the new bytes were renamed into place")
+			}
+			return prevDir(parent)
+		}
+		if err := Save(path, next); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(order, ",") != "file,dir" {
+			t.Fatalf("sync order = %v", order)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("saved =\n%s", got)
+		}
+		assertPretty(t, got)
+		assertNoTemps(t, dir, ".config-")
+	})
+
+	t.Run("file sync error leaves the previous file", func(t *testing.T) {
+		t.Cleanup(restore)
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		old := []byte("{}\n")
+		if err := os.WriteFile(path, old, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		syncFailed := errors.New("file sync failed")
+		syncFile = func(*os.File) error { return syncFailed }
+		syncDir = func(string) error {
+			t.Fatal("directory sync ran after a file sync error")
+			return nil
+		}
+		err := Save(path, Default())
+		if !errors.Is(err, syncFailed) {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, old) {
+			t.Fatalf("file = %q", got)
+		}
+		assertNoTemps(t, dir, ".config-")
+	})
+
+	t.Run("directory sync error is returned", func(t *testing.T) {
+		t.Cleanup(restore)
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		syncFailed := errors.New("dir sync failed")
+		syncFile = prevFile
+		syncDir = func(string) error { return syncFailed }
+		cfg := Default()
+		cfg.Timezone = "UTC"
+		err := Save(path, cfg)
+		if !errors.Is(err, syncFailed) {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("renamed file =\n%s", got)
+		}
+		assertPretty(t, got)
+		assertNoTemps(t, dir, ".config-")
+	})
+}
+
+func assertNoTemps(t *testing.T, dir, prefix string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			t.Fatalf("temp file %s", entry.Name())
+		}
+	}
 }
 
 func assertPretty(t *testing.T, data []byte) {

@@ -8,6 +8,16 @@ datasources:
     url: http://barnacle:8080
     isDefault: true
     editable: false
+    # timeInterval is Grafana's minimum query step. Keep it on the default
+    # poll interval (config.DefaultInterval, also written by scripts/dev.sh).
+    # A 5m floor makes the 1-day bandwidth panel step at least five minutes.
+    #
+    # When auth.mode is local, set basicAuth, basicAuthUser, and
+    # secureJsonData.basicAuthPassword to a configured user. Grafana's
+    # Prometheus data source sends HTTP Basic auth. /api/v1/ then answers
+    # 401, not a redirect to /login, until those credentials are present.
+    # Leave them unset while auth.mode is none so this file does not send
+    # an empty password.
     jsonData:
-      timeInterval: 5m
+      timeInterval: 30s
       httpMethod: GET

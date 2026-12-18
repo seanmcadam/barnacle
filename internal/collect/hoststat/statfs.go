@@ -14,7 +14,9 @@ import (
 )
 
 // Statfs reads filesystem size with the statfs system call.
-// Tests inject a StatFS func instead of calling this.
+// The call has no deadline. Collector bounds it with StatTimeout and will
+// not start a second call for a mount that is still blocked. Tests inject
+// a StatFS func instead of calling this.
 func Statfs(path string) (Disk, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {

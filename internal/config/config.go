@@ -31,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -439,9 +440,48 @@ type Threshold struct {
 
 // KeyRef is one SSH key address. The private key bytes live in the keystore
 // unless Mode is inline.
+//
+// Profile, From, and SMART are the authorized_keys settings chosen when the
+// key was generated, so the keys page can rebuild that line. A legacy key
+// omits them. ProfileOrDefault is then Linux, From is empty, and
+// SMARTOrDefault is true, which is the line the keys page used to build
+// for every stored key.
 type KeyRef struct {
 	ID         string `json:"id"`
 	PrivateKey string `json:"privateKey,omitempty"`
+	Profile    string `json:"profile,omitempty"`
+	From       string `json:"from,omitempty"`
+	SMART      *bool  `json:"smart,omitempty"`
+}
+
+// ProfileOrDefault is the profile for an authorized_keys line.
+// An empty profile is a legacy key and means Linux.
+func (k KeyRef) ProfileOrDefault() string {
+	if k.Profile == "" {
+		return ProfileLinux
+	}
+	return k.Profile
+}
+
+// SMARTOrDefault reports whether the authorized_keys line includes SMART.
+// A nil flag is a legacy key and means SMART is included.
+func (k KeyRef) SMARTOrDefault() bool {
+	if k.SMART == nil {
+		return true
+	}
+	return *k.SMART
+}
+
+func (k KeyRef) validate() error {
+	switch k.Profile {
+	case "", ProfileLinux, ProfileMacOS, ProfileWindows:
+	default:
+		return fmt.Errorf("config: key %s profile %q", k.ID, k.Profile)
+	}
+	if err := validFrom(k.From); err != nil {
+		return fmt.Errorf("config: key %s %w", k.ID, err)
+	}
+	return nil
 }
 
 // Envelope is the include-keys object: a versioned argon2id and
@@ -638,21 +678,26 @@ func (f *File) Save() error {
 }
 
 // Marshal encodes cfg as pretty JSON with one trailing newline.
+// cfg is left unchanged, including when validation fails.
 func Marshal(cfg Config) ([]byte, error) {
-	cfg.prepare()
-	if err := cfg.validate(); err != nil {
+	prepared, err := normalize(cfg)
+	if err != nil {
 		return nil, err
 	}
-	return marshalPretty(cfg)
+	return marshalPretty(prepared)
 }
 
 // MarshalBundle encodes a download that may carry an include-keys envelope.
+// b is left unchanged, including when validation fails.
 func MarshalBundle(b Bundle) ([]byte, error) {
-	b.prepare()
-	if err := b.validate(); err != nil {
+	prepared, err := normalize(b.Config)
+	if err != nil {
 		return nil, err
 	}
+	b.Config = prepared
 	if b.Keys != nil {
+		env := *b.Keys
+		b.Keys = &env
 		if err := b.Keys.Validate(); err != nil {
 			return nil, err
 		}
@@ -695,11 +740,128 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 
 // Validate checks cfg. Empty clock and mode take the defaults in memory
 // when the value was loaded through Unmarshal or Marshal. It accepts
-// those empties.
+// those empties. Validate does not write those defaults back into cfg,
+// or into any slice or nested pointer cfg still owns.
 func (c Config) Validate() error {
-	cp := c
-	cp.prepare()
-	return cp.validate()
+	_, err := normalize(c)
+	return err
+}
+
+// normalize returns a detached copy of cfg with defaults filled.
+// The caller's slices and nested pointers are not modified.
+func normalize(cfg Config) (Config, error) {
+	cfg = cfg.clone()
+	cfg.prepare()
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func (c Config) clone() Config {
+	c.KeyStore.Keys = slices.Clone(c.KeyStore.Keys)
+	c.Auth.Users = slices.Clone(c.Auth.Users)
+	c.Host.Disks = slices.Clone(c.Host.Disks)
+	c.Checks = cloneChecks(c.Checks)
+	c.Targets = cloneTargets(c.Targets)
+	c.Rules = cloneRules(c.Rules)
+	c.Syslog.Enabled = clonePtr(c.Syslog.Enabled)
+	c.Traps.Enabled = clonePtr(c.Traps.Enabled)
+	return c
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneChecks(in []Check) []Check {
+	if in == nil {
+		return nil
+	}
+	out := make([]Check, len(in))
+	for i, check := range in {
+		check.Status = slices.Clone(check.Status)
+		check.Match = clonePtr(check.Match)
+		check.Slow = clonePtr(check.Slow)
+		check.CertDays = clonePtr(check.CertDays)
+		out[i] = check
+	}
+	return out
+}
+
+func cloneTargets(in []Target) []Target {
+	if in == nil {
+		return nil
+	}
+	out := make([]Target, len(in))
+	for i, target := range in {
+		target.Latency = clonePtr(target.Latency)
+		target.Loss = clonePtr(target.Loss)
+		target.Unreachable = clonePtr(target.Unreachable)
+		target.UplinkMetrics = slices.Clone(target.UplinkMetrics)
+		target.SNMP = cloneSNMP(target.SNMP)
+		target.SSH = cloneSSH(target.SSH)
+		out[i] = target
+	}
+	return out
+}
+
+func cloneSNMP(s *SNMP) *SNMP {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.Interfaces = cloneInterfaces(s.Interfaces)
+	return &cp
+}
+
+func cloneInterfaces(in []Interface) []Interface {
+	if in == nil {
+		return nil
+	}
+	out := make([]Interface, len(in))
+	for i, iface := range in {
+		iface.Metrics = slices.Clone(iface.Metrics)
+		iface.Bandwidth = clonePtr(iface.Bandwidth)
+		iface.Errors = clonePtr(iface.Errors)
+		out[i] = iface
+	}
+	return out
+}
+
+func cloneSSH(s *SSH) *SSH {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.SMART = cloneSMART(s.SMART)
+	return &cp
+}
+
+func cloneSMART(s *SMART) *SMART {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.Temperature = clonePtr(s.Temperature)
+	return &cp
+}
+
+func cloneRules(in []Rule) []Rule {
+	if in == nil {
+		return nil
+	}
+	out := make([]Rule, len(in))
+	for i, rule := range in {
+		rule.Severity = clonePtr(rule.Severity)
+		rule.Facility = clonePtr(rule.Facility)
+		out[i] = rule
+	}
+	return out
 }
 
 // ValidKeyID reports whether id is safe as a single path component under
@@ -900,6 +1062,9 @@ func (c Config) validate() error {
 		seen[key.ID] = struct{}{}
 		if key.PrivateKey != "" && c.KeyStore.Mode != ModeInline {
 			return fmt.Errorf("config: private key %q is not stored in the config in keystore mode", key.ID)
+		}
+		if err := key.validate(); err != nil {
+			return err
 		}
 	}
 	if c.Notifier != NotifierNull {
@@ -1582,6 +1747,28 @@ func decodeObject(data []byte, dest any) error {
 	return nil
 }
 
+// syncFile and syncDir make an atomic replace durable across power loss.
+// syncFile runs on the temporary file before it is closed and renamed.
+// syncDir runs on the parent directory after the rename. Tests replace
+// them to record that order and to inject errors.
+var (
+	syncFile = func(f *os.File) error { return f.Sync() }
+	syncDir  = fsyncDir
+)
+
+func fsyncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
@@ -1603,6 +1790,10 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 		_ = tmp.Close()
 		return saveErr(path, err)
 	}
+	if err := syncFile(tmp); err != nil {
+		_ = tmp.Close()
+		return saveErr(path, err)
+	}
 	if err := tmp.Close(); err != nil {
 		return saveErr(path, err)
 	}
@@ -1610,6 +1801,9 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 		return saveErr(path, err)
 	}
 	done = true
+	if err := syncDir(dir); err != nil {
+		return saveErr(path, err)
+	}
 	if err := os.Chmod(path, mode); err != nil {
 		return saveErr(path, err)
 	}

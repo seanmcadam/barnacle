@@ -9,10 +9,13 @@ package web
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/seanmcadam/barnacle/internal/config"
 )
 
 func TestGrafanaFile(t *testing.T) {
@@ -78,6 +81,57 @@ func TestGrafanaFile(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestGrafanaTimeInterval(t *testing.T) {
+	t.Run("grafana file: datasource timeInterval matches the 30s poll", func(t *testing.T) {
+		root := filepath.Join("..", "..", "deploy", "grafana")
+		var found int
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".yaml", ".yml":
+			default:
+				return nil
+			}
+			for _, value := range timeIntervalValues(t, path) {
+				found++
+				if value != config.DefaultInterval {
+					t.Fatalf("%s timeInterval %q, want %s", path, value, config.DefaultInterval)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found != 1 {
+			t.Fatalf("timeInterval entries in deploy/grafana: %d", found)
+		}
+		dev := timeIntervalValues(t, filepath.Join("..", "..", "scripts", "dev.sh"))
+		if len(dev) != 1 || dev[0] != config.DefaultInterval {
+			t.Fatalf("dev.sh timeInterval %v, want %s", dev, config.DefaultInterval)
+		}
+	})
+}
+
+func timeIntervalValues(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, line := range strings.Split(string(data), "\n") {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "#") || !strings.HasPrefix(trim, "timeInterval:") {
+			continue
+		}
+		got = append(got, strings.TrimSpace(strings.TrimPrefix(trim, "timeInterval:")))
+	}
+	return got
 }
 
 func hasCalc(calcs []string, want string) bool {

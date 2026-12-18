@@ -22,6 +22,7 @@ var errBadRange = errors.New("web: bad range")
 type detailView struct {
 	Title    string
 	Name     string
+	Mode     string
 	Since    string
 	Day      string
 	Week     string
@@ -263,7 +264,7 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		return detailView{}, err
 	}
 	tile := classify(name, now, outages, latestAlerts(alerts), sample, fresh)
-	section, err := s.metricSection(ctx, name, monitor.Kind, now.Add(-24*time.Hour), now.Add(time.Second))
+	sections, err := s.metricSections(ctx, name, now.Add(-24*time.Hour), now.Add(time.Second))
 	if err != nil {
 		return detailView{}, err
 	}
@@ -283,13 +284,14 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 	return detailView{
 		Title:    name,
 		Name:     name,
+		Mode:     modeLabel(monitor.Display),
 		Since:    tile.Since,
 		Day:      day,
 		Week:     week,
 		Month:    month,
 		Outages:  rows,
 		Links:    links,
-		Sections: []sectionView{section},
+		Sections: sections,
 	}, nil
 }
 

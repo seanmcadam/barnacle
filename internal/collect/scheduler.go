@@ -19,6 +19,7 @@ package collect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -98,10 +99,11 @@ type Scheduler struct {
 	policies   map[string]Policy
 	log        *log.Logger
 
-	mu     sync.Mutex
-	loaded bool
-	states map[string]updown.State
-	levels map[levelKey]alert.Level
+	mu      sync.Mutex
+	loaded  bool
+	running map[string]struct{}
+	states  map[string]updown.State
+	levels  map[levelKey]alert.Level
 }
 
 type levelKey struct {
@@ -138,6 +140,7 @@ func New(opt Options) (*Scheduler, error) {
 		collectors: cols,
 		policies:   policies,
 		log:        opt.Log,
+		running:    make(map[string]struct{}),
 		states:     make(map[string]updown.State, len(cols)),
 		levels:     make(map[levelKey]alert.Level),
 	}, nil
@@ -225,10 +228,16 @@ func stopTimer(timer *time.Timer) {
 	}
 }
 
-// Poll runs every collector once.
-// Samples are written first. Thresholds are then evaluated against those
-// samples. Up/down runs on the liveness result. Each alert is stored and
-// then passed to Notify. Notify's error is logged and is not returned.
+// Poll runs every collector once, concurrently.
+// The poll waits up to Interval for each collector. One that is still
+// inside Collect is left running and skipped on later polls until it
+// returns, so a wedged probe cannot stall the others or stack a goroutine
+// on every cycle. The wait does not cancel Collect; shutdown does, through
+// the parent context. Store writes from different collectors may overlap;
+// the store is safe for that, and up/down state updates hold the scheduler
+// lock. Samples are written first. Thresholds are then evaluated against
+// those samples. Up/down runs on the liveness result. Each alert is stored
+// and then passed to Notify. Notify's error is logged and is not returned.
 func (s *Scheduler) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -236,20 +245,92 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 	s.mu.Lock()
 	err := s.load(ctx)
 	cols := append([]Collector(nil), s.collectors...)
+	budget := s.interval
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	var first error
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
 	for _, c := range cols {
 		if err := ctx.Err(); err != nil {
-			return err
+			mu.Lock()
+			errs = append(errs, err)
+			mu.Unlock()
+			break
 		}
-		if err := s.pollOne(ctx, c); err != nil && first == nil {
-			first = err
+		wg.Add(1)
+		go func(c Collector) {
+			defer wg.Done()
+			if err := s.runCollector(ctx, c, budget); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		}(c)
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// runCollector runs one collector. The parent context is the shutdown
+// signal. budget is how long this poll waits. Collect is not cancelled
+// when the budget ends: a slow probe can still store its result, and a
+// wedged one stays in flight so the next poll does not start a second copy.
+func (s *Scheduler) runCollector(ctx context.Context, c Collector, budget time.Duration) error {
+	if !s.claim(c.Name()) {
+		s.logf("collect %s: previous poll still running", c.Name())
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := s.pollOne(ctx, c)
+		// finish before the send so a poll that observes completion can
+		// start this collector again without overlapping Collect.
+		s.finish(c.Name())
+		done <- err
+	}()
+	timer := time.NewTimer(budget)
+	defer stopTimer(timer)
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		select {
+		case err := <-done:
+			return err
+		default:
+			return ctx.Err()
+		}
+	case <-timer.C:
+		select {
+		case err := <-done:
+			return err
+		default:
+			return fmt.Errorf("collect %s: timed out after %s: %w", c.Name(), budget, context.DeadlineExceeded)
 		}
 	}
-	return first
+}
+
+// claim reports whether this poll may start name. The caller must finish
+// the name, including when Collect never returns.
+func (s *Scheduler) claim(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.running[name]; ok {
+		return false
+	}
+	s.running[name] = struct{}{}
+	return true
+}
+
+func (s *Scheduler) finish(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.running, name)
 }
 
 func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {

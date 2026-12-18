@@ -163,6 +163,31 @@ func statusList(body string) string {
 	return between(body, `<ol class="status"`, `</ol>`)
 }
 
+// sampleCounter records how a page load reads target_ip.
+// QuerySamples of that series is a history scan. LatestSample is one chunk.
+type sampleCounter struct {
+	storage.Store
+	targetIPQuery  int
+	targetIPPoints int
+	targetIPLatest int
+}
+
+func (c *sampleCounter) QuerySamples(ctx context.Context, series model.Series, start, end time.Time) ([]model.Sample, error) {
+	got, err := c.Store.QuerySamples(ctx, series, start, end)
+	if series.Name == model.MetricTargetIP {
+		c.targetIPQuery++
+		c.targetIPPoints += len(got)
+	}
+	return got, err
+}
+
+func (c *sampleCounter) LatestSample(ctx context.Context, series model.Series, end time.Time) (model.Sample, bool, error) {
+	if series.Name == model.MetricTargetIP {
+		c.targetIPLatest++
+	}
+	return c.Store.LatestSample(ctx, series, end)
+}
+
 func tileByReason(body, reason string) string {
 	mark := `data-reason="` + reason + `"`
 	i := strings.Index(body, mark)

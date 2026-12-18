@@ -119,51 +119,15 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		if tile.Mode == "" {
 			tile.Mode = "status"
 		}
-		tile.ModeLabel = "Status"
-		if tile.Mode == "graph" {
-			tile.ModeLabel = "Graph"
-		}
+		tile.ModeLabel = modeLabel(tile.Mode)
 		tiles = append(tiles, tile)
 	}
 
-	clockText, err := timefmt.Format(now, s.location(), cfg.Clock)
+	uplink, bandwidth, note, charts := s.bands(r, cfg)
+	items, err := s.statusItems(now, collectorsOK, openAlertCount(latest), note)
 	if err != nil {
 		return homeView{}, err
 	}
-	attention := 0
-	for _, tile := range tiles {
-		if tile.Tone != toneGreen {
-			attention++
-		}
-	}
-	storage := "storage persistent"
-	if cfg.Ephemeral() {
-		storage = "storage ephemeral"
-	}
-	collectors := "collectors ok"
-	if !collectorsOK {
-		collectors = "collectors stale"
-	}
-	items := []StatusItem{
-		{Class: "status-clock", Text: clockText + "  " + version.Label(), Href: "/status"},
-		{Class: "status-alerts", Text: fmt.Sprintf("alerts %d", attention), Href: "/status"},
-		{Class: "status-storage", Text: storage, Href: "/status"},
-		{Class: "status-collectors", Text: collectors, Href: "/status"},
-	}
-	if !s.persistent {
-		items = append(items, StatusItem{Class: "status-config", Text: "config not persistent", Href: "/status"})
-	}
-	items = append(items, s.extra...)
-	uplink, bandwidth, note, charts := s.bands(r, cfg)
-	if note != "" {
-		items = append(items, StatusItem{Class: "status-grafana", Text: note, Href: "/status"})
-	}
-	for i := range items {
-		if items[i].Href == "" {
-			items[i].Href = "/status"
-		}
-	}
-	items = append(items, StatusItem{Class: "status-reserve", Text: "..", Href: "/status"})
 
 	return homeView{
 		Title:     "Home",
@@ -177,14 +141,99 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 }
 
 func (s *Server) latestSample(ctx context.Context, target, series string, start, end time.Time) (model.Sample, bool, error) {
-	samples, err := s.store.QuerySamples(ctx, model.Series{
+	sample, ok, err := s.store.LatestSample(ctx, model.Series{
 		Name:   series,
 		Labels: []model.Label{{Name: labelTarget, Value: target}},
-	}, start, end)
-	if err != nil || len(samples) == 0 {
+	}, end)
+	if err != nil || !ok {
 		return model.Sample{}, false, err
 	}
-	return samples[len(samples)-1], true, nil
+	if !start.IsZero() && sample.Time.Before(start) {
+		return model.Sample{}, false, nil
+	}
+	return sample, true, nil
+}
+
+// loadStatus is the status line without the bingo board. It does not
+// resolve target addresses, so a page that only needs the line does not
+// read target_ip history.
+func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
+	now := s.now()
+	ctx := r.Context()
+	alerts, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	fresh, err := s.collectorsFresh(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	_, _, note, _ := s.bands(r, s.config())
+	return s.statusItems(now, fresh, openAlertCount(latestAlerts(alerts)), note)
+}
+
+func (s *Server) collectorsFresh(ctx context.Context, now time.Time) (bool, error) {
+	window := s.interval() * freshIntervals
+	start := now.Add(-window)
+	end := now.Add(time.Second)
+	ok := true
+	for _, monitor := range s.config().Monitors() {
+		_, fresh, err := s.latestSample(ctx, monitor.Name, failSeries(monitor.Kind), start, end)
+		if err != nil {
+			return false, err
+		}
+		if !fresh {
+			ok = false
+		}
+	}
+	return ok, nil
+}
+
+func (s *Server) statusItems(now time.Time, collectorsOK bool, alerts int, note string) ([]StatusItem, error) {
+	cfg := s.config()
+	clockText, err := timefmt.Format(now, s.location(), cfg.Clock)
+	if err != nil {
+		return nil, err
+	}
+	storageMode := "storage persistent"
+	if cfg.Ephemeral() {
+		storageMode = "storage ephemeral"
+	}
+	collectors := "collectors ok"
+	if !collectorsOK {
+		collectors = "collectors stale"
+	}
+	items := []StatusItem{
+		{Class: "status-clock", Text: clockText + "  " + version.Label(), Href: "/status"},
+		{Class: "status-alerts", Text: fmt.Sprintf("alerts %d", alerts), Href: "/status"},
+		{Class: "status-storage", Text: storageMode, Href: "/status"},
+		{Class: "status-collectors", Text: collectors, Href: "/status"},
+	}
+	if !s.persistent {
+		items = append(items, StatusItem{Class: "status-config", Text: "config not persistent", Href: "/status"})
+	}
+	items = append(items, s.extra...)
+	if note != "" {
+		items = append(items, StatusItem{Class: "status-grafana", Text: note, Href: "/status"})
+	}
+	for i := range items {
+		if items[i].Href == "" {
+			items[i].Href = "/status"
+		}
+	}
+	items = append(items, StatusItem{Class: "status-reserve", Text: "..", Href: "/status"})
+	return items, nil
+}
+
+func openAlertCount(latest map[alertKey]model.Alert) int {
+	n := 0
+	for _, al := range latest {
+		switch al.State {
+		case model.StateWarn, model.StateCritical:
+			n++
+		}
+	}
+	return n
 }
 
 func failSeries(kind string) string {
@@ -306,16 +355,15 @@ func (s *Server) lastIP(ctx context.Context, name string) (string, error) {
 		if item.Name != model.MetricTargetIP || labelValue(item, model.LabelTarget) != name {
 			continue
 		}
-		samples, err := s.store.QuerySamples(ctx, item, time.Time{}, time.Time{})
+		sample, ok, err := s.store.LatestSample(ctx, item, time.Time{})
 		if err != nil {
 			return "", err
 		}
-		if len(samples) == 0 {
+		if !ok {
 			continue
 		}
-		last := samples[len(samples)-1]
-		if ip == "" || last.Time.After(best) {
-			best = last.Time
+		if ip == "" || sample.Time.After(best) {
+			best = sample.Time
 			ip = labelValue(item, model.LabelIP)
 		}
 	}

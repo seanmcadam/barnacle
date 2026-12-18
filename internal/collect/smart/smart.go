@@ -108,8 +108,11 @@ func New(opt Options) (*Collector, error) {
 func (c *Collector) Name() string { return c.name }
 
 // Collect scans disks and reads each one with smartctl -j -a -n standby.
+// The scan device type is passed as -d when smartctl reported one.
 // A standby disk adds no sample and no alert. The period skips work until
-// Interval has elapsed; the first call does not skip.
+// Interval has elapsed; the first call does not skip. A dial error, a
+// runner error, a failed scan, or a canceled context does not start the
+// interval, so the next poll retries instead of waiting out the hour.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
@@ -125,7 +128,6 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if slot.Pinned == "" {
 		return collect.Result{Success: true, Problem: errors.New("smart: host key is not pinned")}, nil
 	}
-	c.last = now
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	dial := ssh.Dial{
@@ -157,7 +159,7 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 			}
 			continue
 		}
-		cmd, err := ssh.SmartDiskCommand(c.profile, dev.Name)
+		cmd, err := ssh.SmartDiskCommand(c.profile, dev.Name, dev.Type)
 		if err != nil {
 			if problem == nil {
 				problem = err
@@ -198,6 +200,7 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		alerts = append(alerts, Alerts(prev, disk, now, c.name, c.temp)...)
 		c.prev[disk.Name] = disk
 	}
+	c.last = now
 	return collect.Result{Samples: samples, Success: true, Problem: problem, Alerts: alerts}, nil
 }
 

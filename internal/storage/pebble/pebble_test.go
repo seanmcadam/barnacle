@@ -10,6 +10,7 @@ package pebble
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -306,5 +307,67 @@ func TestQueryRangeExcludesOutside(t *testing.T) {
 	}
 	if len(logs) != 2 || logs[0].Message != "start" || logs[1].Message != "mid" {
 		t.Fatalf("logs = %+v", logs)
+	}
+}
+
+func TestLatestSampleReadsOneChunk(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenFS(vfs.NewMem(), "barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	base := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, n := range []int{2, 400} {
+		series := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
+			{Name: model.LabelTarget, Value: "gw"},
+			{Name: model.LabelIP, Value: "192.0.2." + strconv.Itoa(n)},
+		}}
+		samples := make([]model.Sample, n)
+		for i := 0; i < n; i++ {
+			samples[i] = model.Sample{
+				Series: series,
+				Time:   base.Add(time.Duration(i) * chunkDuration),
+				Value:  float64(i),
+			}
+		}
+		if err := db.AppendSamples(ctx, samples); err != nil {
+			t.Fatal(err)
+		}
+		db.mu.Lock()
+		id, _, found, err := db.lookupSeries(series)
+		if err != nil || !found {
+			db.mu.Unlock()
+			t.Fatalf("series: found %v err %v", found, err)
+		}
+		pt, ok, chunks, err := db.latestPoint(id, time.Time{})
+		db.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || pt.v != float64(n-1) {
+			t.Fatalf("n=%d point %+v ok %v", n, pt, ok)
+		}
+		if chunks > 2 {
+			t.Fatalf("n=%d decoded %d chunks; latest-point read scaled with history", n, chunks)
+		}
+
+		end := samples[n-1].Time
+		db.mu.Lock()
+		pt, ok, chunks, err = db.latestPoint(id, end)
+		db.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || pt.v != float64(n-2) || pt.t != samples[n-2].Time.UnixNano() {
+			t.Fatalf("n=%d bounded point %+v ok %v", n, pt, ok)
+		}
+		if chunks > 2 {
+			t.Fatalf("n=%d bounded read decoded %d chunks", n, chunks)
+		}
 	}
 }

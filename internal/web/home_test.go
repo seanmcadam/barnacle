@@ -171,8 +171,8 @@ func TestHome(t *testing.T) {
 				t.Fatalf("%s tile %q", check.reason, tile)
 			}
 		}
-		if !strings.Contains(statusList(body), "alerts 5") {
-			t.Fatalf("status %s", statusList(body))
+		if !strings.Contains(statusList(body), "alerts 2") {
+			t.Fatalf("open alerts %s", statusList(body))
 		}
 
 		only := newFixture(t, now)
@@ -180,8 +180,11 @@ func TestHome(t *testing.T) {
 		only.sample(t, "cam", now, 1)
 		only.outage(t, model.Outage{Target: "cam", Start: now.Add(-3 * time.Minute)})
 		body = mustOK(t, only.handler(t), "/")
-		if !strings.Contains(body, `data-reason="down"`) || !strings.Contains(body, "tile-red") || !strings.Contains(statusList(body), "alerts 1") {
-			t.Fatalf("down device did not count\n%s", statusList(body))
+		if !strings.Contains(body, `data-reason="down"`) || !strings.Contains(body, "tile-red") {
+			t.Fatalf("down tile\n%s", body)
+		}
+		if !strings.Contains(statusList(body), "alerts 0") {
+			t.Fatalf("down tile without an alert changed the alert count\n%s", statusList(body))
 		}
 	})
 
@@ -283,6 +286,52 @@ func TestTileAddress(t *testing.T) {
 	}
 }
 
+func TestLatestTargetIP(t *testing.T) {
+	now := wireNow()
+	reads := make([]int, 0, 2)
+	for _, n := range []int{3, 400} {
+		f := newFixture(t, now)
+		f.target("gw", "gateway.example")
+		f.sample(t, "gw", now, 0)
+		old := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
+			{Name: model.LabelTarget, Value: "gw"},
+			{Name: model.LabelIP, Value: "192.0.2.1"},
+		}}
+		next := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
+			{Name: model.LabelTarget, Value: "gw"},
+			{Name: model.LabelIP, Value: "192.0.2.50"},
+		}}
+		samples := make([]model.Sample, 0, n+1)
+		for i := 0; i < n; i++ {
+			samples = append(samples, model.Sample{
+				Series: old,
+				Time:   now.Add(-time.Duration(n-i) * time.Hour),
+				Value:  1,
+			})
+		}
+		samples = append(samples, model.Sample{Series: next, Time: now, Value: 1})
+		if err := f.store.AppendSamples(context.Background(), samples); err != nil {
+			t.Fatal(err)
+		}
+		counter := &sampleCounter{Store: f.store}
+		f.store = counter
+		body := mustOK(t, f.handler(t), "/")
+		if !strings.Contains(body, ">192.0.2.50<") || strings.Contains(body, "192.0.2.1") || strings.Contains(body, "gateway.example") {
+			t.Fatalf("n=%d address\n%s", n, body)
+		}
+		if counter.targetIPQuery != 0 || counter.targetIPPoints != 0 {
+			t.Fatalf("n=%d scanned target_ip queries=%d points=%d", n, counter.targetIPQuery, counter.targetIPPoints)
+		}
+		if counter.targetIPLatest != 2 {
+			t.Fatalf("n=%d latest calls %d, want 2", n, counter.targetIPLatest)
+		}
+		reads = append(reads, counter.targetIPLatest)
+	}
+	if reads[0] != reads[1] {
+		t.Fatalf("latest-ip reads changed with history size: %v", reads)
+	}
+}
+
 func TestVersionInHeader(t *testing.T) {
 	oldV, oldC := version.Version, version.Commit
 	t.Cleanup(func() {
@@ -327,4 +376,43 @@ func TestRecoveredAlertIsGreen(t *testing.T) {
 	if !strings.Contains(status, "latency recovered") {
 		t.Fatal("recovery missing from status history")
 	}
+	if !strings.Contains(statusList(body), "alerts 0") {
+		t.Fatalf("recovered alert still counted\n%s", statusList(body))
+	}
+}
+
+func TestOpenAlertCount(t *testing.T) {
+	now := wireNow()
+
+	t.Run("home: two open warn alerts on one target and no other off-green tile count as alerts 2", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("pi", "192.0.2.11")
+		f.target("router", "192.0.2.10")
+		f.sample(t, "pi", now, 0)
+		f.sample(t, "router", now, 0)
+		f.alert(t, model.Alert{Time: now.Add(-10 * time.Minute), Target: "pi", Name: "latency", State: model.StateWarn, Message: "latency"})
+		f.alert(t, model.Alert{Time: now.Add(-8 * time.Minute), Target: "pi", Name: "loss", State: model.StateWarn, Message: "loss"})
+		f.alert(t, model.Alert{Time: now.Add(-6 * time.Minute), Target: "pi", Name: "disk", State: model.StateWarn, Message: "disk"})
+		f.alert(t, model.Alert{Time: now.Add(-time.Minute), Target: "pi", Name: "disk", State: model.StateRecovered, Message: "disk recovered"})
+		body := mustOK(t, f.handler(t), "/")
+		if strings.Count(body, "tile-yellow") != 1 || strings.Contains(body, "tile-red") {
+			t.Fatalf("tiles\n%s", body)
+		}
+		if !strings.Contains(statusList(body), "alerts 2") {
+			t.Fatalf("status %s", statusList(body))
+		}
+	})
+
+	t.Run("home: a degraded tile with zero open alerts counts as alerts 0", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("disk", "192.0.2.15")
+		f.sample(t, "disk", now, 1)
+		body := mustOK(t, f.handler(t), "/")
+		if !strings.Contains(body, `data-reason="degraded"`) || !strings.Contains(body, "tile-yellow") {
+			t.Fatalf("degraded tile\n%s", body)
+		}
+		if !strings.Contains(statusList(body), "alerts 0") {
+			t.Fatalf("status %s", statusList(body))
+		}
+	})
 }
