@@ -95,6 +95,14 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 
 	cfg := s.config()
 	monitors := cfg.Monitors()
+	var ips map[string][]model.Series
+	if len(monitors) > 0 {
+		series, err := s.store.ListSeries(ctx)
+		if err != nil {
+			return homeView{}, err
+		}
+		ips = indexTargetIP(series)
+	}
 	tiles := make([]tileView, 0, len(monitors))
 	collectorsOK := true
 	for _, monitor := range monitors {
@@ -110,7 +118,7 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 			collectorsOK = false
 		}
 		tile := classify(monitor.Name, now, outages, latest, sample, fresh)
-		resolved, err := s.lastIP(ctx, monitor.Name)
+		resolved, err := s.lastIP(ctx, ips[monitor.Name])
 		if err != nil {
 			return homeView{}, err
 		}
@@ -341,20 +349,26 @@ func tileText(name, configured, resolved string) (label, addr, title string) {
 	return name, shown, strings.TrimSpace(name + " " + shown)
 }
 
-func (s *Server) lastIP(ctx context.Context, name string) (string, error) {
-	if name == "" {
-		return "", nil
+// indexTargetIP groups stored target_ip series by target name.
+func indexTargetIP(series []model.Series) map[string][]model.Series {
+	out := make(map[string][]model.Series)
+	for _, item := range series {
+		if item.Name != model.MetricTargetIP {
+			continue
+		}
+		name := labelValue(item, model.LabelTarget)
+		if name == "" {
+			continue
+		}
+		out[name] = append(out[name], item)
 	}
-	series, err := s.store.ListSeries(ctx)
-	if err != nil {
-		return "", err
-	}
+	return out
+}
+
+func (s *Server) lastIP(ctx context.Context, series []model.Series) (string, error) {
 	var best time.Time
 	var ip string
 	for _, item := range series {
-		if item.Name != model.MetricTargetIP || labelValue(item, model.LabelTarget) != name {
-			continue
-		}
 		sample, ok, err := s.store.LatestSample(ctx, item, time.Time{})
 		if err != nil {
 			return "", err

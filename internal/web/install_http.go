@@ -166,7 +166,7 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 			}
 		}
 	}
-	if wantsInstallJSON(r) {
+	if wantsAPI(r) {
 		writeJSON(w, http.StatusOK, preflightJSON{
 			Checks: report.Checks, Pin: report.Pin, Saved: saved, Error: refused, Polling: polling,
 		})
@@ -183,7 +183,7 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 }
 
 func (s *Server) installError(w http.ResponseWriter, r *http.Request, status int, form installForm, msg string) {
-	if wantsInstallJSON(r) {
+	if wantsAPI(r) {
 		writeJSON(w, status, preflightJSON{Error: msg})
 		return
 	}
@@ -198,14 +198,10 @@ func (s *Server) installError(w http.ResponseWriter, r *http.Request, status int
 }
 
 func (s *Server) guardInstall(r *http.Request) error {
-	if wantsInstallJSON(r) {
+	if wantsAPI(r) {
 		return checkAPI(r)
 	}
 	return checkFormCSRF(r)
-}
-
-func wantsInstallJSON(r *http.Request) bool {
-	return strings.HasPrefix(r.URL.Path, "/api/") || strings.Contains(r.Header.Get("Content-Type"), "application/json")
 }
 
 func allowInstall(r *http.Request) error {

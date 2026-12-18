@@ -292,7 +292,9 @@ func TestLatestTargetIP(t *testing.T) {
 	for _, n := range []int{3, 400} {
 		f := newFixture(t, now)
 		f.target("gw", "gateway.example")
+		f.target("other", "198.51.100.8")
 		f.sample(t, "gw", now, 0)
+		f.sample(t, "other", now, 0)
 		old := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
 			{Name: model.LabelTarget, Value: "gw"},
 			{Name: model.LabelIP, Value: "192.0.2.1"},
@@ -324,6 +326,9 @@ func TestLatestTargetIP(t *testing.T) {
 		}
 		if counter.targetIPLatest != 2 {
 			t.Fatalf("n=%d latest calls %d, want 2", n, counter.targetIPLatest)
+		}
+		if counter.lists != 1 {
+			t.Fatalf("n=%d ListSeries calls %d, want 1", n, counter.lists)
 		}
 		reads = append(reads, counter.targetIPLatest)
 	}

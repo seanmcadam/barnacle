@@ -170,6 +170,12 @@ type sampleCounter struct {
 	targetIPQuery  int
 	targetIPPoints int
 	targetIPLatest int
+	lists          int
+}
+
+func (c *sampleCounter) ListSeries(ctx context.Context) ([]model.Series, error) {
+	c.lists++
+	return c.Store.ListSeries(ctx)
 }
 
 func (c *sampleCounter) QuerySamples(ctx context.Context, series model.Series, start, end time.Time) ([]model.Sample, error) {
