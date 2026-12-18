@@ -11,6 +11,9 @@
 // thermal zones under /sys. Disk sizes come from statfs, not from /proc.
 // Both trees are fs.FS values, and statfs is a function, so tests pass
 // fixtures instead of the host. The /proc parsers live in internal/parse.
+// statfs cannot be cancelled. Each mount is bounded by DefaultStatTimeout.
+// A mount still blocked from an earlier poll is reported and is not
+// started again until that call returns.
 //
 // CPU percent and network rates need two reads. The first poll stores the
 // counters and emits no rate. A later poll emits the delta. A counter that
@@ -24,6 +27,7 @@ package hoststat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
@@ -35,6 +39,11 @@ import (
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
+
+// DefaultStatTimeout is how long one statfs may block a poll when
+// Options.StatTimeout is zero. A local filesystem returns in well under
+// this. A wedged NFS or FUSE mount is reported and left in the background.
+const DefaultStatTimeout = 2 * time.Second
 
 // Disk is one statfs result, in bytes.
 // Free includes blocks reserved for root. Avail does not.
@@ -57,21 +66,36 @@ type Options struct {
 	SkipNet bool
 	StatFS  StatFS
 	Clock   clock.Clock
+	// StatTimeout bounds one StatFS call. Zero uses DefaultStatTimeout.
+	// The syscall keeps running after the timeout. Later polls report that
+	// mount without starting another call until the first one returns.
+	StatTimeout time.Duration
 }
 
 // Collector polls the local host.
 type Collector struct {
-	name    string
-	proc    fs.FS
-	sys     fs.FS
-	disks   []string
-	skipNet bool
-	statfs  StatFS
-	clock   clock.Clock
+	name        string
+	proc        fs.FS
+	sys         fs.FS
+	disks       []string
+	skipNet     bool
+	statfs      StatFS
+	clock       clock.Clock
+	statTimeout time.Duration
 
 	mu      sync.Mutex
 	prevCPU cpuPoint
 	prevNet map[string]netPoint
+
+	statMu  sync.Mutex
+	pending map[string]*statCall
+}
+
+// statCall is one statfs that may outlive the poll that started it.
+type statCall struct {
+	disk Disk
+	err  error
+	done chan struct{}
 }
 
 type cpuPoint struct {
@@ -101,15 +125,21 @@ func New(opt Options) (*Collector, error) {
 	if clk == nil {
 		clk = clock.Real{}
 	}
+	statTimeout := opt.StatTimeout
+	if statTimeout <= 0 {
+		statTimeout = DefaultStatTimeout
+	}
 	return &Collector{
-		name:    opt.Name,
-		proc:    opt.Proc,
-		sys:     opt.Sys,
-		disks:   append([]string(nil), opt.Disks...),
-		skipNet: opt.SkipNet,
-		statfs:  stat,
-		clock:   clk,
-		prevNet: map[string]netPoint{},
+		name:        opt.Name,
+		proc:        opt.Proc,
+		sys:         opt.Sys,
+		disks:       append([]string(nil), opt.Disks...),
+		skipNet:     opt.SkipNet,
+		statfs:      stat,
+		clock:       clk,
+		statTimeout: statTimeout,
+		prevNet:     map[string]netPoint{},
+		pending:     map[string]*statCall{},
 	}, nil
 }
 
@@ -175,8 +205,14 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	}
 	samples = append(samples, c.temperatures(now)...)
 	for _, mount := range c.disks {
-		disk, err := c.statfs(mount)
+		if err := ctx.Err(); err != nil {
+			return collect.Result{}, err
+		}
+		disk, err := c.statMount(ctx, mount)
 		if err != nil {
+			if ctx.Err() != nil {
+				return collect.Result{}, ctx.Err()
+			}
 			problems = append(problems, err)
 			continue
 		}
@@ -228,6 +264,59 @@ func (c *Collector) cpuPercent(next parse.CPU) (float64, bool) {
 		return 0, false
 	}
 	return 100 * float64(delta-idle) / float64(delta), true
+}
+
+// statMount reads one mount. A call that exceeds StatTimeout is reported
+// and remembered. The next poll does not start a second statfs for that
+// path until the first call returns.
+func (c *Collector) statMount(ctx context.Context, mount string) (Disk, error) {
+	if err := ctx.Err(); err != nil {
+		return Disk{}, err
+	}
+	c.statMu.Lock()
+	if _, ok := c.pending[mount]; ok {
+		c.statMu.Unlock()
+		return Disk{}, fmt.Errorf("hoststat: %s: statfs still running", mount)
+	}
+	call := &statCall{done: make(chan struct{})}
+	c.pending[mount] = call
+	c.statMu.Unlock()
+
+	go func() {
+		disk, err := c.statfs(mount)
+		c.statMu.Lock()
+		call.disk, call.err = disk, err
+		if c.pending[mount] == call {
+			delete(c.pending, mount)
+		}
+		close(call.done)
+		c.statMu.Unlock()
+	}()
+
+	timer := time.NewTimer(c.statTimeout)
+	defer stopTimer(timer)
+	select {
+	case <-call.done:
+		return call.disk, call.err
+	case <-ctx.Done():
+		return Disk{}, ctx.Err()
+	case <-timer.C:
+		select {
+		case <-call.done:
+			return call.disk, call.err
+		default:
+			return Disk{}, fmt.Errorf("hoststat: %s: statfs timed out after %s", mount, c.statTimeout)
+		}
+	}
+}
+
+func stopTimer(timer *time.Timer) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
 }
 
 func (c *Collector) network(now time.Time, problems *[]error) []model.Sample {
