@@ -122,12 +122,16 @@ process logs `stopping`, and exits.
 `fping`. Inspect a running store after a clean stop with `barnacle dump`
 against the same config and `storagePath`.
 
-`compose.yaml` mounts a volume at `/config`. That directory holds
-`config.json` and `keys/`. Mount the directory, not `config.json` by
-itself. A save replaces the file by rename, which a single-file bind
-mount rejects, so key generation and host-key pinning would fail.
-`BARNACLE_CONFIG` overrides the config file path; the default is
-`/config/config.json`.
+`compose.yaml` mounts named volumes at `/config`, `/data`, and
+`/configs`. `/config` holds `config.json` and `keys/`. Mount the
+directory, not `config.json` by itself. A save replaces the file by
+rename, which a single-file bind mount rejects, so key generation and
+host-key pinning would fail. `/data` is the metric store when
+`storagePath` is `/data` (`deploy/examples/lan.json`). `/configs` holds
+named configs, the directory beside the config file. Those volumes
+survive `docker compose pull && docker compose up -d`. An empty
+`storagePath` still keeps samples in memory. `BARNACLE_CONFIG`
+overrides the config file path; the default is `/config/config.json`.
 
 `/keys` generates an ed25519 login key and shows the public key with a
 `command=` `authorized_keys` line. The private key stays in the key store.
@@ -313,7 +317,8 @@ scripts/dev.sh down
 active file. `restore` restarts the container when it is up. The same
 files can be edited at `/config` in the browser, including a probe at
 `/probe`, without a restart for targets and checks. The URL
-printed by `up` is `http://127.0.0.1:8080/` unless `--port` is set.
+printed by `up` is `http://127.0.0.1:8080/` for a new dev directory.
+`--port` and the config's `listen` field change it.
 
 ## License
 

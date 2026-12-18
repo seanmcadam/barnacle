@@ -195,6 +195,11 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 	return 0
 }
 
+// listenAddress is the HTTP socket for this process.
+// options.Listen is the in-process override used by tests.
+// A non-empty BARNACLE_LISTEN is an explicit operator override and wins
+// over the saved config. An empty value does not, so a dev stack that
+// leaves the variable unset binds cfg.Listen.
 func listenAddress(cfg config.Config, opt options) string {
 	if opt.Listen != "" {
 		return opt.Listen

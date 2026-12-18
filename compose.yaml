@@ -34,10 +34,16 @@ services:
         max-file: "2"
     # Config and SSH private keys. Mount the directory, not config.json
     # alone: a save renames a new file into place, and a single-file
-    # mount cannot be replaced. Metric samples stay ephemeral until
-    # storagePath is set. A set path is a Pebble directory, created on boot.
+    # mount cannot be replaced. /data is the metric store when
+    # storagePath is /data, which deploy/examples/lan.json sets. An
+    # empty storagePath still keeps samples in memory. /configs is the
+    # named-config directory beside the config file. All three are
+    # named volumes, so `docker compose pull && docker compose up -d`
+    # keeps the config, samples, and saved names.
     volumes:
       - barnacle-config:/config
+      - barnacle-data:/data
+      - barnacle-configs:/configs
     #
     # Optional host-stat mounts. Leave them commented to measure the
     # container. Uncomment both, then set host.proc to /host/proc and
@@ -63,3 +69,5 @@ services:
 
 volumes:
   barnacle-config:
+  barnacle-data:
+  barnacle-configs:

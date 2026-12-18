@@ -19,7 +19,7 @@ ${XDG_DATA_HOME:-$HOME/.local/share}/barnacle-dev/
   config/keys/          key store, mounted at /config/keys
   data/                 metric store when storagePath is /data
   configs/<name>.json   named configs, mounted at /configs
-  stack.env             port, bind address, Grafana, host-stat mounts
+  stack.env             port, bind, listen pin, Grafana, host mounts
 ```
 
 `BARNACLE_DEV_DIR` moves that directory. `local/` inside the checkout is
@@ -43,9 +43,10 @@ image built from this tree, so the check matches the binary that will
 serve the UI. A failed check does not replace the active file.
 
 The container uses the host network so fping, DNS, HTTP, and SNMP can
-reach LAN addresses. It runs as root because ICMP needs `NET_RAW`. The
-UI binds `127.0.0.1:8080` unless you change it, so it is not published
-on the LAN. `--bind 0.0.0.0` listens on every interface. Stop a
+reach LAN addresses. It runs as root because ICMP needs `NET_RAW`. A
+new dev directory is seeded with listen `127.0.0.1:8080`, so the UI is
+not published on the LAN until that field changes. `--bind` and
+`--port` write a new listen address into the active config. Stop a
 production container that already publishes port 8080, or pass `--port`.
 
 Addresses below are the RFC 5737 documentation ranges
@@ -102,7 +103,10 @@ prompts for the same values. `--interactive` prompts even when flags
 are present. `--force` replaces a saved name.
 
 The command validates, writes `configs/lan.json`, copies it to the
-active file, and restarts the container when it is already up.
+active file, and restarts the container when it is already up. The
+generated file's `listen` is `:8080`, the same as the example. Restart
+binds that address. Set `listen` back to `127.0.0.1:8080` when the UI
+should stay on localhost.
 
 ## Save, restore, export, import
 
@@ -141,8 +145,13 @@ still restarts.
 Targets, checks, host stats, the ping burst, the poll interval, alert
 rules, and trap credentials apply on the next poll or the next packet.
 Changing `listen`, `storagePath`, `auth`, or the syslog and trap socket
-addresses is saved and takes effect after a restart. The process keeps
-serving the editor on the address it already bound. New SSH monitors
+addresses is saved and takes effect after a restart. The dev stack does
+not set `BARNACLE_LISTEN` for a normal `up`, so the saved `listen` is
+the address `restart` binds. `--bind` and `--port` write that field and
+do not pin the environment. `BARNACLE_DEV_BIND`, `BARNACLE_DEV_PORT`,
+and `BARNACLE_LISTEN` do pin the container, and the pin stays until the
+next `up` that does not set one. The process keeps serving the editor
+on the address it already bound. New SSH monitors
 need a host-key pin from `/preflight` before they can be saved. A
 preflight failure is not saved.
 
@@ -175,15 +184,25 @@ metrics it already has; they are drawn only when Display is graph.
 scripts/dev.sh down
 ```
 
-Containers are removed. The dev directory is kept.
+Containers are removed. `stack.env` is removed, so the next `up` starts
+from the default port, bind, and switches. The dev directory, including
+config and metrics, is kept.
 
 ## Grafana and host stats
 
 ```bash
 scripts/dev.sh up --grafana
 scripts/dev.sh up --host-stats
+scripts/dev.sh up --no-grafana --no-host-stats
 scripts/dev.sh config new workstation --host --ping 192.0.2.1=gateway
 ```
+
+`scripts/dev.sh up` without those flags turns Grafana and the host
+mounts off, including when an earlier `up` had turned them on.
+`--no-grafana` and `--no-host-stats` do that when
+`BARNACLE_DEV_GRAFANA` or `BARNACLE_DEV_HOST_STATS` is still `1`. When
+both an on flag and its `--no-` form are present, the last one wins.
+`down` forgets the choice, so the next `up` starts with both off.
 
 Grafana listens on `http://127.0.0.1:3000/` (anonymous viewer, or
 `admin` / `admin`). It uses the provisioned Barnacle dashboard. The
@@ -204,19 +223,31 @@ the `/host/proc` and `/host/sys` paths. `--host` writes those fields.
 | Variable | Default |
 | --- | --- |
 | `BARNACLE_DEV_DIR` | `$XDG_DATA_HOME/barnacle-dev` or `~/.local/share/barnacle-dev` |
-| `BARNACLE_DEV_PORT` | `8080` |
-| `BARNACLE_DEV_BIND` | `127.0.0.1` |
+| `BARNACLE_DEV_PORT` | `8080`; set, it pins `BARNACLE_LISTEN` |
+| `BARNACLE_DEV_BIND` | `127.0.0.1`; set, it pins `BARNACLE_LISTEN` |
+| `BARNACLE_DEV_GRAFANA` | unset off; `1` on; `0` off |
 | `BARNACLE_DEV_GRAFANA_PORT` | `3000` |
+| `BARNACLE_DEV_HOST_STATS` | unset off; `1` on; `0` off |
 | `BARNACLE_DEV_IMAGE` | `barnacle:dev` |
 | `BARNACLE_DEV_PROJECT` | `barnacle-dev` |
 | `BARNACLE_DEV_SKIP_BUILD` | unset; `1` reuses the image |
+| `BARNACLE_LISTEN` | unset; set, it pins the process listen address |
 
-`up` records the port, bind address, Grafana switch, and host-stat
-switch in `stack.env`. Later commands read that file. Environment
-variables override it. Flags on `up` win and are saved.
+`up` records the port, bind address, any listen pin, Grafana port, and
+the Grafana and host-stat switches in `stack.env`. `restart`, `logs`,
+and `status` read that file so they follow the stack that is up.
+`down` deletes it. Flags on `up` win over the environment.
 
-Port changes need `scripts/dev.sh up`. `restart` keeps the previous
-container settings and reloads the process.
+Grafana and the host mounts are decided by each `up`. They are off
+unless this invocation asks for them. `restart` does not turn them on
+or off by itself.
+
+The process binds `listen` from the active config. `--bind` and
+`--port` rewrite that field. `BARNACLE_DEV_BIND`, `BARNACLE_DEV_PORT`,
+and `BARNACLE_LISTEN` export `BARNACLE_LISTEN` for containers created
+by that `up` and leave the file alone. `restart` reloads the process
+in the existing container, so a saved listen address is used when no
+pin was set, and an env pin stays until the next `up` without one.
 
 ## Golden captures
 
@@ -303,3 +334,6 @@ invalid config is refused and that
 The smoke is `scripts/test.sh dev`. It is not part of `all`, so a
 default `scripts/test.sh` does not run it. The amd64 GitHub Actions job
 runs `scripts/test.sh all dev` after the `barnacle:ci` image exists.
+`scripts/stack.test.sh` checks the production volume mounts and the
+dev-script toggle and listen decisions without starting the stack.
+`scripts/test.sh unit` runs it before `go test`.

@@ -472,6 +472,51 @@ func TestServeListensAndStops(t *testing.T) {
 	}
 }
 
+func TestListenAddress(t *testing.T) {
+	cfg := config.Default()
+	cfg.Listen = "127.0.0.1:9090"
+
+	t.Run("saved config", func(t *testing.T) {
+		if got := listenAddress(cfg, options{}); got != "127.0.0.1:9090" {
+			t.Fatalf("listen %s", got)
+		}
+	})
+	t.Run("env overrides saved config", func(t *testing.T) {
+		t.Setenv("BARNACLE_LISTEN", "127.0.0.1:9091")
+		if got := listenAddress(cfg, options{}); got != "127.0.0.1:9091" {
+			t.Fatalf("listen %s", got)
+		}
+	})
+	t.Run("empty env does not override", func(t *testing.T) {
+		t.Setenv("BARNACLE_LISTEN", "")
+		if got := listenAddress(cfg, options{}); got != "127.0.0.1:9090" {
+			t.Fatalf("listen %s", got)
+		}
+	})
+	t.Run("flag overrides env and config", func(t *testing.T) {
+		t.Setenv("BARNACLE_LISTEN", "127.0.0.1:9091")
+		got := listenAddress(cfg, options{Listen: "127.0.0.1:9092"})
+		if got != "127.0.0.1:9092" {
+			t.Fatalf("listen %s", got)
+		}
+	})
+	t.Run("default when listen is empty", func(t *testing.T) {
+		blank := cfg
+		blank.Listen = ""
+		if got := listenAddress(blank, options{}); got != config.DefaultListen {
+			t.Fatalf("listen %s", got)
+		}
+	})
+	t.Run("env when config listen is empty", func(t *testing.T) {
+		t.Setenv("BARNACLE_LISTEN", ":9093")
+		blank := cfg
+		blank.Listen = ""
+		if got := listenAddress(blank, options{}); got != ":9093" {
+			t.Fatalf("listen %s", got)
+		}
+	})
+}
+
 func loggedListen(log string) string {
 	const mark = "listen "
 	i := strings.LastIndex(log, mark)
