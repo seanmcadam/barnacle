@@ -9,8 +9,9 @@ datasources:
     isDefault: true
     editable: false
     # timeInterval is Grafana's minimum query step. Keep it on the default
-    # poll interval (config.DefaultInterval, also written by scripts/dev.sh).
-    # A 5m floor makes the 1-day bandwidth panel step at least five minutes.
+    # poll interval (config.DefaultInterval, also written by scripts/dev.sh)
+    # for ranges shorter than a day. The 1-day panel is answered from
+    # 5-minute rollups regardless of this step.
     #
     # When auth.mode is local, set basicAuth, basicAuthUser, and
     # secureJsonData.basicAuthPassword to a configured user. Grafana's

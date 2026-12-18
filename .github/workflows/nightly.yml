@@ -23,6 +23,14 @@ jobs:
       - name: go test -fuzz
         run: scripts/nightly.sh fuzz
 
+      - name: Upload fuzz crashes
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
+
   bench:
     name: BenchmarkAppendSamples
     runs-on: ubuntu-24.04-arm
