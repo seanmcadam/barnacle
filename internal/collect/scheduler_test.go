@@ -12,6 +12,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -346,6 +349,227 @@ func TestReplace(t *testing.T) {
 			t.Fatalf("old %d new %d", first.calls, next.calls)
 		}
 	})
+}
+
+func TestPollWedgedCollectorDoesNotStall(t *testing.T) {
+	t.Run("scheduler: a wedged collector does not stall the rest of the poll", func(t *testing.T) {
+		ctx := context.Background()
+		store := openMem(t)
+		when := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		release := make(chan struct{})
+		var once sync.Once
+		unlatch := func() { once.Do(func() { close(release) }) }
+		wedged := &stallCollector{name: "wedged", release: release}
+		other := &stallCollector{name: "other", sample: true, when: when}
+		var logBuf bytes.Buffer
+		sched := newSchedInterval(t, store, clock.NewFake(when), []Collector{wedged, other}, 150*time.Millisecond, log.New(&logBuf, "", 0))
+		t.Cleanup(func() {
+			unlatch()
+			waitCollector(t, sched, &wedged.calls, 2)
+		})
+
+		started := time.Now()
+		err := sched.Poll(ctx)
+		elapsed := time.Since(started)
+		if err == nil || !strings.Contains(err.Error(), "wedged") || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("poll error %v", err)
+		}
+		if elapsed > time.Second {
+			t.Fatalf("poll waited %s for the wedged collector", elapsed)
+		}
+		if wedged.calls.Load() != 1 || other.calls.Load() != 1 {
+			t.Fatalf("wedged %d other %d", wedged.calls.Load(), other.calls.Load())
+		}
+		got, err := store.QuerySamples(ctx, other.series(), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Value != 1 {
+			t.Fatalf("other samples %+v", got)
+		}
+		miss, err := store.QuerySamples(ctx, wedged.series(), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(miss) != 0 {
+			t.Fatalf("wedged stored %+v while still blocked", miss)
+		}
+
+		again := time.Now()
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(again) > 500*time.Millisecond {
+			t.Fatalf("second poll waited %s", time.Since(again))
+		}
+		if wedged.calls.Load() != 1 || other.calls.Load() != 2 {
+			t.Fatalf("after skip wedged %d other %d", wedged.calls.Load(), other.calls.Load())
+		}
+		if !strings.Contains(logBuf.String(), "previous poll still running") {
+			t.Fatalf("log %q", logBuf.String())
+		}
+	})
+}
+
+func TestPollCancelDoesNotWait(t *testing.T) {
+	t.Run("scheduler: shutdown does not wait for a wedged collector", func(t *testing.T) {
+		store := openMem(t)
+		release := make(chan struct{})
+		var once sync.Once
+		unlatch := func() { once.Do(func() { close(release) }) }
+		wedged := &stallCollector{name: "wedged", release: release}
+		sched := newSchedInterval(t, store, clock.NewFake(time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)), []Collector{wedged}, time.Minute, nil)
+		t.Cleanup(func() {
+			unlatch()
+			waitCollector(t, sched, &wedged.calls, 2)
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() { errCh <- sched.Poll(ctx) }()
+		waitCalls(t, &wedged.calls, 1)
+		cancel()
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("poll error %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("shutdown waited for the wedged collector")
+		}
+	})
+}
+
+func TestPollConcurrentCollectors(t *testing.T) {
+	t.Run("scheduler: collectors in one poll store together", func(t *testing.T) {
+		ctx := context.Background()
+		store := openMem(t)
+		when := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		const n = 8
+		cols := make([]Collector, n)
+		policies := make(map[string]Policy, n)
+		for i := 0; i < n; i++ {
+			name := "t" + string(rune('a'+i))
+			cols[i] = &stallCollector{name: name, sample: true, when: when, value: float64(i + 1)}
+			policies[name] = Policy{
+				DownAfter: 2,
+				UpAfter:   2,
+				Metrics: []Metric{{
+					Series:    "other",
+					Name:      "latency",
+					Threshold: alert.Threshold{Warn: 0, Critical: 100},
+				}},
+			}
+		}
+		sched := newSchedInterval(t, store, clock.NewFake(when), cols, time.Minute, nil)
+		sched.policies = policies
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < n; i++ {
+			col := cols[i].(*stallCollector)
+			if col.calls.Load() != 1 {
+				t.Fatalf("%s calls %d", col.name, col.calls.Load())
+			}
+			got, err := store.QuerySamples(ctx, col.series(), time.Time{}, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Value != col.value {
+				t.Fatalf("%s samples %+v", col.name, got)
+			}
+		}
+		alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != n {
+			t.Fatalf("alerts %d %+v", len(alerts), alerts)
+		}
+	})
+}
+
+// stallCollector blocks until release. A nil release returns immediately.
+type stallCollector struct {
+	name    string
+	release <-chan struct{}
+	sample  bool
+	when    time.Time
+	value   float64
+	calls   atomic.Int32
+}
+
+func (s *stallCollector) Name() string { return s.name }
+
+func (s *stallCollector) series() model.Series {
+	return model.Series{Name: "other", Labels: []model.Label{{Name: "target", Value: s.name}}}
+}
+
+func (s *stallCollector) Collect(ctx context.Context) (Result, error) {
+	s.calls.Add(1)
+	if s.release != nil {
+		<-s.release
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if !s.sample {
+		return Result{Success: true}, nil
+	}
+	value := s.value
+	if value == 0 {
+		value = 1
+	}
+	when := s.when
+	if when.IsZero() {
+		when = time.Unix(0, 0).UTC()
+	}
+	return Result{Success: true, Samples: []model.Sample{{
+		Series: s.series(),
+		Time:   when,
+		Value:  value,
+	}}}, nil
+}
+
+func waitCalls(t *testing.T, calls *atomic.Int32, n int32) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for calls.Load() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("calls = %d, want %d", calls.Load(), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// waitCollector polls until calls reaches n, which means the previous
+// in-flight Collect has finished and a later one has run to completion.
+func waitCollector(t *testing.T, sched *Scheduler, calls *atomic.Int32, n int32) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() < n && time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		_ = sched.Poll(ctx)
+		cancel()
+	}
+	if calls.Load() < n {
+		t.Errorf("collector did not go idle, calls=%d", calls.Load())
+	}
+}
+
+func newSchedInterval(t *testing.T, store storage.Store, clk clock.Clock, cols []Collector, interval time.Duration, logger *log.Logger) *Scheduler {
+	t.Helper()
+	sched, err := New(Options{
+		Store:      store,
+		Notifier:   null.Notifier{},
+		Clock:      clk,
+		Interval:   interval,
+		Collectors: cols,
+		Log:        logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sched
 }
 
 func newSched(t *testing.T, store storage.Store, n notify.Notifier, clk clock.Clock, cols []Collector, policies map[string]Policy, logger *log.Logger) *Scheduler {

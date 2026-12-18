@@ -13,6 +13,8 @@
 // minimum, average, and maximum RTT in milliseconds, loss as a percent,
 // and unreachable as 0 or 1. A burst with no replies is a liveness failure
 // for up/down. Partial loss stays up and is alerted from the loss sample.
+// A hostname target is resolved with Timeout. A lookup that does not return
+// is reported on the burst and is not started again until it does.
 package ping
 
 import (
@@ -20,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/clock"
@@ -62,6 +65,12 @@ type Options struct {
 	Timeout time.Duration
 	Pinger  Pinger
 	Clock   clock.Clock
+	// Resolve looks up a hostname target. Nil uses the host resolver.
+	// An address that is already an IP is not looked up. The lookup is
+	// bounded by Timeout. A lookup that ignores cancellation stays in
+	// flight: later polls keep the burst and skip a second lookup until
+	// the first one returns.
+	Resolve func(ctx context.Context, network, host string) ([]net.IP, error)
 }
 
 // Collector polls one address.
@@ -73,6 +82,10 @@ type Collector struct {
 	timeout time.Duration
 	pinger  Pinger
 	clock   clock.Clock
+	resolve func(ctx context.Context, network, host string) ([]net.IP, error)
+
+	mu        sync.Mutex
+	resolving bool
 }
 
 var _ collect.Collector = (*Collector)(nil)
@@ -100,6 +113,7 @@ func New(opt Options) (*Collector, error) {
 		timeout: opt.Timeout,
 		pinger:  opt.Pinger,
 		clock:   clk,
+		resolve: opt.Resolve,
 	}, nil
 }
 
@@ -109,7 +123,9 @@ func (c *Collector) Name() string { return c.name }
 // Collect runs one burst.
 // A pinger or parser failure is a liveness failure with loss 100 and
 // unreachable 1, returned as Problem with a nil error, so the scheduler
-// stores it. A cancelled context is returned and nothing is stored.
+// stores it. A hostname lookup uses Timeout. Lookup failure is a Problem
+// on that result and does not drop the burst. A cancelled context is
+// returned and nothing is stored.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
@@ -128,21 +144,21 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
-		return c.failed(ctx, now, err), nil
+		return c.failed(ctx, now, err)
 	}
 	bursts, err := parse.ParseFping(out)
 	if err != nil {
-		return c.failed(ctx, now, err), nil
+		return c.failed(ctx, now, err)
 	}
 	for _, burst := range bursts {
 		if burst.Target == c.address {
-			return c.fromBurst(ctx, now, burst), nil
+			return c.fromBurst(ctx, now, burst)
 		}
 	}
-	return c.failed(ctx, now, fmt.Errorf("ping: no summary for %s", c.address)), nil
+	return c.failed(ctx, now, fmt.Errorf("ping: no summary for %s", c.address))
 }
 
-func (c *Collector) fromBurst(ctx context.Context, now time.Time, burst parse.Burst) collect.Result {
+func (c *Collector) fromBurst(ctx context.Context, now time.Time, burst parse.Burst) (collect.Result, error) {
 	unreachable := 0.0
 	if !burst.Reachable {
 		unreachable = 1
@@ -151,7 +167,11 @@ func (c *Collector) fromBurst(ctx context.Context, now time.Time, burst parse.Bu
 		{Series: Series(SeriesLoss, c.name), Time: now, Value: burst.Loss},
 		{Series: Series(SeriesUnreachable, c.name), Time: now, Value: unreachable},
 	}
-	samples = append(samples, c.resolvedSample(ctx, now)...)
+	resolved, err := c.resolvedSample(ctx, now)
+	if err != nil && ctx.Err() != nil {
+		return collect.Result{}, err
+	}
+	samples = append(samples, resolved...)
 	if burst.Received > 0 {
 		samples = append(samples,
 			model.Sample{Series: Series(SeriesRTTMin, c.name), Time: now, Value: burst.Min},
@@ -159,32 +179,95 @@ func (c *Collector) fromBurst(ctx context.Context, now time.Time, burst parse.Bu
 			model.Sample{Series: Series(SeriesRTTMax, c.name), Time: now, Value: burst.Max},
 		)
 	}
-	return collect.Result{Samples: samples, Success: burst.Reachable}
+	return collect.Result{Samples: samples, Success: burst.Reachable, Problem: err}, nil
 }
 
-func (c *Collector) failed(ctx context.Context, now time.Time, err error) collect.Result {
+func (c *Collector) failed(ctx context.Context, now time.Time, cause error) (collect.Result, error) {
+	resolved, err := c.resolvedSample(ctx, now)
+	if err != nil && ctx.Err() != nil {
+		return collect.Result{}, err
+	}
 	return collect.Result{
 		Samples: append([]model.Sample{
 			{Series: Series(SeriesLoss, c.name), Time: now, Value: 100},
 			{Series: Series(SeriesUnreachable, c.name), Time: now, Value: 1},
-		}, c.resolvedSample(ctx, now)...),
+		}, resolved...),
 		Success: false,
-		Problem: err,
-	}
+		Problem: errors.Join(cause, err),
+	}, nil
+}
+
+type resolveResult struct {
+	ips []net.IP
+	err error
 }
 
 // resolvedSample stores the IP a DNS-name target resolved to.
 // An address that is already an IP is shown from the config, so it is not stored.
-func (c *Collector) resolvedSample(ctx context.Context, now time.Time) []model.Sample {
+// The lookup uses Timeout. A lookup that does not return is reported and
+// left in flight so the next poll does not start another one.
+func (c *Collector) resolvedSample(ctx context.Context, now time.Time) ([]model.Sample, error) {
 	if net.ParseIP(c.address) != nil {
-		return nil
+		return nil, nil
 	}
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", c.address)
-	if err != nil || len(ips) == 0 {
-		return nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	ip := ips[0]
-	for _, candidate := range ips {
+	c.mu.Lock()
+	if c.resolving {
+		c.mu.Unlock()
+		return nil, fmt.Errorf("ping: resolve %s: previous lookup still running", c.address)
+	}
+	c.resolving = true
+	c.mu.Unlock()
+
+	lookupCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	done := make(chan resolveResult, 1)
+	go func() {
+		ips, err := c.lookupIP(lookupCtx, c.address)
+		c.mu.Lock()
+		c.resolving = false
+		c.mu.Unlock()
+		done <- resolveResult{ips: ips, err: err}
+	}()
+	select {
+	case res := <-done:
+		return c.ipSample(ctx, now, res)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-lookupCtx.Done():
+		select {
+		case res := <-done:
+			return c.ipSample(ctx, now, res)
+		default:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("ping: resolve %s: timed out after %s", c.address, c.timeout)
+		}
+	}
+}
+
+func (c *Collector) lookupIP(ctx context.Context, host string) ([]net.IP, error) {
+	if c.resolve != nil {
+		return c.resolve(ctx, "ip", host)
+	}
+	return net.DefaultResolver.LookupIP(ctx, "ip", host)
+}
+
+func (c *Collector) ipSample(ctx context.Context, now time.Time, res resolveResult) ([]model.Sample, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if res.err != nil {
+		return nil, fmt.Errorf("ping: resolve %s: %w", c.address, res.err)
+	}
+	if len(res.ips) == 0 {
+		return nil, fmt.Errorf("ping: resolve %s: no addresses", c.address)
+	}
+	ip := res.ips[0]
+	for _, candidate := range res.ips {
 		if candidate.To4() != nil {
 			ip = candidate
 			break
@@ -200,5 +283,5 @@ func (c *Collector) resolvedSample(ctx context.Context, now time.Time) []model.S
 		},
 		Time:  now,
 		Value: 1,
-	}}
+	}}, nil
 }
