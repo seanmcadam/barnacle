@@ -212,7 +212,7 @@ func TestInlineExportFlag(t *testing.T) {
 }
 
 func TestNoMetricStoreParameter(t *testing.T) {
-	roots := []string{".", "fs", "inline", "mem"}
+	roots := []string{".", "fs", "mem"}
 	for _, root := range roots {
 		entries, err := os.ReadDir(root)
 		if err != nil {

@@ -83,7 +83,7 @@ before the first parser.
 **Goal.** Types, time, config, and key storage, with no collectors.
 
 **Packages.** `internal/model`, `internal/clock`, `internal/timefmt`,
-`internal/config`, `internal/keystore` (`fs`, `inline`, `mem`).
+`internal/config`, `internal/keystore` (`fs`, `mem`).
 
 **Unit tests.**
 
@@ -101,7 +101,6 @@ before the first parser.
 - `keystore: a normal export contains no private key bytes`
 - `keystore: include-keys export restores only with the right passphrase`
 - `keystore: wrong passphrase writes no key files`
-- `keystore: inline without the acknowledgement flag is rejected`
 - `keystore: inline export is flagged so the download warning can be shown`
 
 **Integration tests.** None. Temp directories and a fake mount reader

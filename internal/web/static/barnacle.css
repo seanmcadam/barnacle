@@ -36,18 +36,7 @@ ol.status a { text-decoration: none; }
 ol.status a:hover { text-decoration: underline; }
 section.graph, section.board, main.page, main.login { padding: 0.75rem 1rem 0; }
 main.login, main.page { padding-bottom: 2rem; }
-a.region {
-  display: block;
-  min-height: 5.5rem;
-  padding: 0.75rem 1rem;
-  border: 1px dashed #94a3b8;
-  border-radius: 0.4rem;
-  background: #fff;
-  text-decoration: none;
-}
-a.region h2 { margin: 0 0 0.25rem; font-size: 1rem; }
-a.region .range { float: right; margin: 0; color: #57534e; }
-a.region .empty, p.empty { margin: 1.25rem 0 0; color: #78716c; }
+p.empty { margin: 1.25rem 0 0; color: #78716c; }
 h1 { font-size: 1.25rem; }
 ul.tiles {
   display: flex;

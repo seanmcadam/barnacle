@@ -79,7 +79,6 @@ internal/timefmt/             date and time formatting (8.5)
 internal/config/              JSON load, save, validate, defaults
 internal/keystore/            KeyStore interface
 internal/keystore/fs/         files under the config root, mode 0600
-internal/keystore/inline/     private key field inside the config JSON
 internal/keystore/mem/        in-memory fake for tests
 internal/storage/             Store interface and conformance suite
 internal/storage/pebble/      Pebble engine and key schema
@@ -183,11 +182,11 @@ status-bar item.
 
 Metric storage may be ephemeral. The config directory may not.
 
-`KeyStore` has three implementations. `fs` is the default: one file per
+`KeyStore` has two implementations. `fs` is the default: one file per
 key at `<config>/keys/<key-id>`, directory mode `0700`, file mode
-`0600`, config stores the id. `inline` stores the private key in a
-config field and refuses to enable itself unless the acknowledgement
-flag is set. `mem` is a map for tests and is not a config option.
+`0600`, config stores the id. `mem` is a map for tests and is not a
+config option. Inline mode stores the private key in a config field.
+Validation rejects that mode unless the acknowledgement flag is set.
 
 A normal download is the pretty-printed config with key ids and no
 private key bytes. "Include keys" is one pretty-printed JSON document
