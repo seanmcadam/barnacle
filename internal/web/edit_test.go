@@ -184,6 +184,83 @@ func TestCommitRollsBackWhenApplyFails(t *testing.T) {
 	}
 }
 
+func TestCommitDoesNotBlockReaders(t *testing.T) {
+	cases := []struct {
+		name string
+		fn   bool
+	}{
+		{name: "config: password hashing does not block a concurrent read", fn: true},
+		{name: "config: a collector reload does not block a concurrent read", fn: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC))
+			loc, err := timefmt.LoadZone("UTC")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := config.Save(path, f.cfg); err != nil {
+				t.Fatal(err)
+			}
+			started := make(chan struct{})
+			release := make(chan struct{})
+			block := func() {
+				close(started)
+				<-release
+			}
+			srv, err := New(Options{
+				Store: f.store, Config: f.cfg, Clock: f.clk, Location: loc,
+				Auth: f.authn, ConfigPath: path,
+				Apply: func(context.Context, config.Config) (ApplyResult, error) {
+					if !tc.fn {
+						block()
+					}
+					return ApplyResult{}, nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- srv.updateConfig(func(cfg *config.Config) error {
+					if tc.fn {
+						block()
+					}
+					cfg.Targets = append(cfg.Targets, config.Target{Name: "gw", Address: "192.0.2.1"})
+					return nil
+				})
+			}()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("commit did not reach the slow step")
+			}
+			read := make(chan int, 1)
+			go func() {
+				read <- len(srv.config().Targets)
+			}()
+			var saw int
+			select {
+			case saw = <-read:
+			case <-time.After(2 * time.Second):
+				t.Fatal("config read blocked during commit")
+			}
+			if saw != 0 {
+				t.Fatalf("read saw %d targets before publish", saw)
+			}
+			close(release)
+			if err := <-errCh; err != nil {
+				t.Fatal(err)
+			}
+			if got := srv.config(); len(got.Targets) != 1 || got.Targets[0].Name != "gw" {
+				t.Fatalf("published %+v", got.Targets)
+			}
+		})
+	}
+}
+
 func richConfig(t *testing.T) config.Config {
 	t.Helper()
 	cfg := config.Default()

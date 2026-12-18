@@ -48,17 +48,26 @@ func (s *Server) SetApply(fn ApplyFunc) {
 	s.mu.Unlock()
 }
 
+// commit writes the config file and reloads collectors.
+// saveMu orders overlapping commits. mu is held only to publish cfg, so a
+// password hash or collector reload does not block readers.
 func (s *Server) commit(ctx context.Context, fn func(*config.Config) error) (ApplyResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.path == "" {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
+	s.mu.RLock()
+	path := s.path
+	apply := s.apply
+	current := s.cfg
+	s.mu.RUnlock()
+	if path == "" {
 		return ApplyResult{}, errNoConfig
 	}
-	prev, err := roundTripConfig(s.cfg)
+	prev, err := roundTripConfig(current)
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	next, err := roundTripConfig(s.cfg)
+	next, err := roundTripConfig(current)
 	if err != nil {
 		return ApplyResult{}, err
 	}
@@ -77,23 +86,23 @@ func (s *Server) commit(ctx context.Context, fn func(*config.Config) error) (App
 	}
 	next = normalized
 	var note ApplyResult
-	if s.apply != nil {
-		note, err = s.apply(ctx, next)
+	if apply != nil {
+		note, err = apply(ctx, next)
 		if err != nil {
 			// The file is still prev. Put collectors and SSH slots back
 			// there too, including when Apply failed after publishing some
 			// of the new config.
-			_, _ = s.apply(ctx, prev)
+			_, _ = apply(ctx, prev)
 			return ApplyResult{}, err
 		}
 	}
-	if err := config.SaveKeeping(s.path, next, s.clock.Now()); err != nil {
-		if s.apply != nil {
-			_, _ = s.apply(ctx, prev)
+	if err := config.SaveKeeping(path, next, s.clock.Now()); err != nil {
+		if apply != nil {
+			_, _ = apply(ctx, prev)
 		}
 		return ApplyResult{}, err
 	}
-	data, err := os.ReadFile(s.path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return note, err
 	}
@@ -101,10 +110,13 @@ func (s *Server) commit(ctx context.Context, fn func(*config.Config) error) (App
 	if err != nil {
 		return note, err
 	}
+	loc, locErr := timefmt.LoadZone(loaded.Timezone)
+	s.mu.Lock()
 	s.cfg = loaded
-	if loc, locErr := timefmt.LoadZone(loaded.Timezone); locErr == nil {
+	if locErr == nil {
 		s.loc = loc
 	}
+	s.mu.Unlock()
 	return note, nil
 }
 

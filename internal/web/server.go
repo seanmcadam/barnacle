@@ -112,6 +112,7 @@ type Server struct {
 	limiter    *probe.Limiter
 	held       probeHold
 	mu         sync.RWMutex
+	saveMu     sync.Mutex
 	reach      grafanaCache
 	tmpl       *template.Template
 	static     http.Handler
