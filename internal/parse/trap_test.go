@@ -111,7 +111,7 @@ func TestTrapMalformed(t *testing.T) {
 		nil,
 		{},
 		{0x30, 0x03, 0x02, 0x01, 0x01},
-		bytesRepeat(maxTrapPacket + 1),
+		bytesRepeat(MaxTrapPacket + 1),
 	}
 	for i, in := range cases {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {

@@ -31,10 +31,12 @@ const (
 	// OIDAuthenticationFailure is the SNMPv2-MIB authenticationFailure notification.
 	OIDAuthenticationFailure = "1.3.6.1.6.3.1.1.5.5"
 
-	oidSnmpTrap   = "1.3.6.1.6.3.1.1.4.1.0"
-	oidSysUpTime  = "1.3.6.1.2.1.1.3.0"
-	oidIfIndex    = "1.3.6.1.2.1.2.2.1.1"
-	maxTrapPacket = 64 * 1024
+	oidSnmpTrap  = "1.3.6.1.6.3.1.1.4.1.0"
+	oidSysUpTime = "1.3.6.1.2.1.1.3.0"
+	oidIfIndex   = "1.3.6.1.2.1.2.2.1.1"
+
+	// MaxTrapPacket is the largest trap packet the parser accepts.
+	MaxTrapPacket = 64 * 1024
 )
 
 // VarBind is one variable binding from a trap.
@@ -115,7 +117,7 @@ func ParseTrap(packet []byte, sec Security) (Trap, error) {
 	if len(packet) == 0 {
 		return Trap{}, fmt.Errorf("parse: trap: empty")
 	}
-	if len(packet) > maxTrapPacket {
+	if len(packet) > MaxTrapPacket {
 		return Trap{}, fmt.Errorf("parse: trap: %d bytes", len(packet))
 	}
 	decoded, err := sec.decode(packet)

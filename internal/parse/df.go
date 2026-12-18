@@ -48,7 +48,7 @@ func ParseDF(b []byte) ([]Filesystem, error) {
 	first := true
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), "\r")
-		if strings.TrimSpace(line) == "" || dfWarning(line) {
+		if strings.TrimSpace(line) == "" || DFWarning(line) {
 			continue
 		}
 		fields := strings.Fields(line)
@@ -98,11 +98,11 @@ func ParseDF(b []byte) ([]Filesystem, error) {
 	return out, nil
 }
 
-// dfWarning reports a df diagnostic. GNU df writes these to stderr, and a
+// DFWarning reports a df diagnostic. GNU df writes these to stderr, and a
 // merged poll buffer can place them before a filesystem row.
 // "df:" followed by an integer is not a diagnostic: that is the shape of a
 // /proc/net/dev row for an interface named df.
-func dfWarning(line string) bool {
+func DFWarning(line string) bool {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "df:")
 	if !ok {
 		return false
