@@ -333,6 +333,62 @@ func TestSchedulerStoresCollectorAlerts(t *testing.T) {
 	}
 }
 
+func TestSchedulerNotifyReenters(t *testing.T) {
+	t.Run("a notifier can call back into the scheduler", func(t *testing.T) {
+		ctx := context.Background()
+		store := openMem(t)
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		series := model.Series{Name: "ping_rtt_avg_ms", Labels: []model.Label{{Name: "target", Value: "pi"}}}
+		col := &fakeCollector{name: "pi", result: Result{
+			Samples: []model.Sample{{Series: series, Time: when, Value: 150}},
+			Success: true,
+		}}
+		hook := &reenterNotifier{}
+		sched := newSched(t, store, hook, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"pi": {Metrics: []Metric{{
+				Series:    series.Name,
+				Name:      alert.NameLatency,
+				Threshold: alert.Threshold{Warn: 50, Critical: 100},
+			}}},
+		}, nil)
+		hook.sched = sched
+		errCh := make(chan error, 1)
+		go func() { errCh <- sched.Poll(ctx) }()
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("notifier re-entered the scheduler and stalled")
+		}
+		alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 3 {
+			t.Fatalf("alerts = %+v", alerts)
+		}
+	})
+}
+
+type reenterNotifier struct {
+	sched   *Scheduler
+	entered atomic.Bool
+}
+
+func (r *reenterNotifier) Notify(ctx context.Context, al model.Alert) error {
+	if !r.entered.CompareAndSwap(false, true) {
+		return nil
+	}
+	if err := r.sched.Alert(ctx, model.Alert{
+		Time: al.Time, Target: al.Target, Name: "hook", State: model.StateWarn, Message: "hook",
+	}); err != nil {
+		return err
+	}
+	return r.sched.ApplyLink(ctx, al.Target+"/eth0", false, al.Time)
+}
+
 func TestReplace(t *testing.T) {
 	t.Run("scheduler: replace swaps the collector used on the next poll", func(t *testing.T) {
 		store := openMem(t)

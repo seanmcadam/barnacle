@@ -237,7 +237,8 @@ func stopTimer(timer *time.Timer) {
 // the store is safe for that, and up/down state updates hold the scheduler
 // lock. Samples are written first. Thresholds are then evaluated against
 // those samples. Up/down runs on the liveness result. Each alert is stored
-// and then passed to Notify. Notify's error is logged and is not returned.
+// under that lock and passed to Notify after the lock is released.
+// Notify's error is logged and is not returned.
 func (s *Scheduler) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -346,28 +347,41 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 			return err
 		}
 	}
-	for _, al := range res.Alerts {
-		if err := s.emit(ctx, al); err != nil {
-			return err
-		}
-	}
 	now := s.clock.Now()
 	if len(res.Samples) > 0 {
 		now = res.Samples[0].Time
 	}
+	alerts, n, err := s.record(ctx, c.Name(), res, now)
+	s.notify(ctx, n, alerts)
+	return err
+}
+
+// record updates levels and stores alerts and outages for one poll.
+// Notify runs after record returns.
+func (s *Scheduler) record(ctx context.Context, name string, res Result, now time.Time) ([]model.Alert, notify.Notifier, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := s.notifier
+	var alerts []model.Alert
+	for _, al := range res.Alerts {
+		if err := s.emit(ctx, al); err != nil {
+			return alerts, n, err
+		}
+		alerts = append(alerts, al)
+	}
 	if err := s.load(ctx); err != nil {
-		return err
+		return alerts, n, err
 	}
-	if err := s.evaluate(ctx, c.Name(), res.Samples); err != nil {
-		return err
+	more, err := s.evaluate(ctx, name, res.Samples)
+	alerts = append(alerts, more...)
+	if err != nil {
+		return alerts, n, err
 	}
-	policy := s.policies[c.Name()]
-	step := updown.Step(s.states[c.Name()], res.Success, now, policy.DownAfter, policy.UpAfter, c.Name())
+	policy := s.policies[name]
+	step := updown.Step(s.states[name], res.Success, now, policy.DownAfter, policy.UpAfter, name)
 	if step.Outage != nil {
 		if err := s.store.PutOutage(ctx, *step.Outage); err != nil {
-			return err
+			return alerts, n, err
 		}
 		if step.Outage.End.IsZero() {
 			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
@@ -377,16 +391,18 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 				step.Outage.End.UTC().Format(time.RFC3339Nano), step.Outage.Duration())
 		}
 	}
-	s.states[c.Name()] = step.State
+	s.states[name] = step.State
 	if step.Alert != nil {
 		if err := s.emit(ctx, *step.Alert); err != nil {
-			return err
+			return alerts, n, err
 		}
+		alerts = append(alerts, *step.Alert)
 	}
-	return nil
+	return alerts, n, nil
 }
 
-func (s *Scheduler) evaluate(ctx context.Context, target string, samples []model.Sample) error {
+func (s *Scheduler) evaluate(ctx context.Context, target string, samples []model.Sample) ([]model.Alert, error) {
+	var alerts []model.Alert
 	for _, metric := range s.policies[target].Metrics {
 		sample, ok := latest(samples, metric)
 		if !ok {
@@ -399,11 +415,12 @@ func (s *Scheduler) evaluate(ctx context.Context, target string, samples []model
 			continue
 		}
 		if err := s.emit(ctx, *al); err != nil {
-			return err
+			return alerts, err
 		}
 		s.levels[key] = next
+		alerts = append(alerts, *al)
 	}
-	return nil
+	return alerts, nil
 }
 
 func latest(samples []model.Sample, metric Metric) (model.Sample, bool) {
@@ -435,12 +452,19 @@ func hasLabels(have, want []model.Label) bool {
 	return true
 }
 
-// Alert stores alert and then notifies. A notifier error is logged and
-// the stored alert stays. Receivers call this for rule matches.
+// Alert stores alert and then notifies. Notify runs after the scheduler
+// lock is released. A notifier error is logged and the stored alert stays.
+// Receivers call this for rule matches.
 func (s *Scheduler) Alert(ctx context.Context, al model.Alert) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.emit(ctx, al)
+	err := s.emit(ctx, al)
+	n := s.notifier
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.notify(ctx, n, []model.Alert{al})
+	return nil
 }
 
 // ApplyLink feeds one linkDown or linkUp into the up/down machine.
@@ -451,16 +475,23 @@ func (s *Scheduler) ApplyLink(ctx context.Context, target string, up bool, at ti
 	if target == "" {
 		return errors.New("collect: empty link target")
 	}
+	alerts, n, err := s.recordLink(ctx, target, up, at)
+	s.notify(ctx, n, alerts)
+	return err
+}
+
+func (s *Scheduler) recordLink(ctx context.Context, target string, up bool, at time.Time) ([]model.Alert, notify.Notifier, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := s.notifier
 	if err := s.load(ctx); err != nil {
-		return err
+		return nil, n, err
 	}
 	state, ok := s.states[target]
 	if !ok {
 		loaded, err := s.readState(ctx, target)
 		if err != nil {
-			return err
+			return nil, n, err
 		}
 		state = loaded
 	}
@@ -474,7 +505,7 @@ func (s *Scheduler) ApplyLink(ctx context.Context, target string, up bool, at ti
 	}
 	if step.Outage != nil {
 		if err := s.store.PutOutage(ctx, *step.Outage); err != nil {
-			return err
+			return nil, n, err
 		}
 		if step.Outage.End.IsZero() {
 			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
@@ -485,20 +516,26 @@ func (s *Scheduler) ApplyLink(ctx context.Context, target string, up bool, at ti
 		}
 	}
 	s.states[target] = step.State
-	if step.Alert != nil {
-		return s.emit(ctx, *step.Alert)
+	if step.Alert == nil {
+		return nil, n, nil
 	}
-	return nil
+	if err := s.emit(ctx, *step.Alert); err != nil {
+		return nil, n, err
+	}
+	return []model.Alert{*step.Alert}, n, nil
 }
 
+// emit stores al. The caller holds s.mu.
 func (s *Scheduler) emit(ctx context.Context, al model.Alert) error {
-	if err := s.store.AppendAlerts(ctx, []model.Alert{al}); err != nil {
-		return err
+	return s.store.AppendAlerts(ctx, []model.Alert{al})
+}
+
+func (s *Scheduler) notify(ctx context.Context, n notify.Notifier, alerts []model.Alert) {
+	for _, al := range alerts {
+		if err := n.Notify(ctx, al); err != nil {
+			s.logf("notify %s %s: %v", al.Target, al.Name, err)
+		}
 	}
-	if err := s.notifier.Notify(ctx, al); err != nil {
-		s.logf("notify %s %s: %v", al.Target, al.Name, err)
-	}
-	return nil
 }
 
 func (s *Scheduler) load(ctx context.Context) error {

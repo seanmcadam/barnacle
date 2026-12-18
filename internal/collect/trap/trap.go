@@ -221,7 +221,7 @@ func (r *Receiver) consume(ctx context.Context, packets <-chan datagram) {
 }
 
 func (r *Receiver) read(ctx context.Context, conn listen.PacketConn, packets chan<- datagram) error {
-	buf := make([]byte, parse.MaxSyslog)
+	buf := make([]byte, parse.MaxTrapPacket)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil

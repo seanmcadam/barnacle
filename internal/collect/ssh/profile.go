@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/seanmcadam/barnacle/internal/parse"
 )
 
 const (
@@ -297,7 +299,7 @@ func Split(out []byte, sections []Section) map[string][]byte {
 			cur = name
 			continue
 		}
-		if cur == "" || dfWarningLine(line) {
+		if cur == "" || parse.DFWarning(string(line)) {
 			continue
 		}
 		if buf.Len() > 0 {
@@ -311,24 +313,6 @@ func Split(out []byte, sections []Section) map[string][]byte {
 
 // Marker is the line a batched poll prints before a section.
 func Marker(name string) string { return "---barnacle-" + name + "---" }
-
-// dfWarningLine reports a GNU df diagnostic. stderr is kept off the poll
-// buffer, and Split also drops these lines so one that still lands in a
-// section does not fail meminfo, netdev, or df.
-// "df:" followed by an integer stays: that is /proc/net/dev for an
-// interface named df.
-func dfWarningLine(line []byte) bool {
-	rest, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("df:"))
-	if !ok {
-		return false
-	}
-	fields := bytes.Fields(rest)
-	if len(fields) == 0 {
-		return true
-	}
-	_, err := strconv.ParseUint(string(fields[0]), 10, 64)
-	return err != nil
-}
 
 // ForceCommand is the authorized_keys command= script for a profile.
 func ForceCommand(profile string, smart bool) (string, error) {
