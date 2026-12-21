@@ -23,6 +23,39 @@ import (
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
 
+func TestLoad(t *testing.T) {
+	t.Run("missing file is an error and is not created", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing.json")
+		if _, err := Load(path); err == nil {
+			t.Fatal("Load of a missing file succeeded")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("Load created a missing file")
+		}
+	})
+	t.Run("existing file is returned and not rewritten", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.json")
+		raw := []byte("{\"storagePath\":\"/data\",\"targets\":[{\"name\":\"gateway\",\"address\":\"192.0.2.1\"}]}\n")
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		file, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file.Config.StoragePath != "/data" || len(file.Config.Targets) != 1 || file.Config.Targets[0].Name != "gateway" {
+			t.Fatalf("loaded = %+v", file.Config)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, raw) {
+			t.Fatalf("Load rewrote the file:\n%s", got)
+		}
+	})
+}
+
 func TestOpen(t *testing.T) {
 	t.Run("missing file writes the blank default; a second open keeps it", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.json")

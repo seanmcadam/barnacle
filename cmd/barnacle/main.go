@@ -15,7 +15,8 @@
 // creating the directory when it is missing. The first boot writes a
 // blank config; the next boot reuses the file. "barnacle version" prints
 // the version and exits. "barnacle dump" prints devices, outages, alerts,
-// and the latest samples, then exits. "barnacle check" validates a config
+// and the latest samples, then exits. It does not create a missing config,
+// key directory, or metric store. "barnacle check" validates a config
 // file and exits. It does not create a missing file, open the store, or
 // start the scheduler. "barnacle capture" writes a redacted golden input
 // from an SSH profile, a smartctl document, or one syslog message.
@@ -214,13 +215,7 @@ func listenAddress(cfg config.Config, opt options) string {
 }
 
 func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.Clock, bool, string, error) {
-	path := opt.ConfigPath
-	if path == "" {
-		path = os.Getenv("BARNACLE_CONFIG")
-	}
-	if path == "" {
-		path = config.DefaultPath
-	}
+	path := configPath(opt)
 	file, created, err := config.Open(path)
 	if err != nil {
 		return nil, config.Config{}, nil, false, "", err
