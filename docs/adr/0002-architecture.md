@@ -93,6 +93,7 @@ internal/collect/smart/
 internal/collect/hoststat/
 internal/collect/syslog/
 internal/collect/trap/
+internal/collect/starlink/
 internal/parse/               pure parsers and golden files
 internal/alert/               pure warn/critical and rule evaluation
 internal/updown/              pure state machine

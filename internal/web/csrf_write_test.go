@@ -376,6 +376,19 @@ func TestApplyTargetRename(t *testing.T) {
 		if len(cfg.Targets) != 3 || cfg.Targets[0].Name != "gw" || cfg.Targets[0].Address != "192.0.2.9" {
 			t.Fatalf("edit %+v", cfg.Targets[0])
 		}
+		if err := applyStarlink(&cfg, url.Values{
+			"name": {"dish"}, "address": {"10.0.0.2:9200"}, "sourceIp": {"192.0.2.10"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := applyStarlink(&cfg, url.Values{
+			"orig_name": {"dish"}, "name": {"roof"}, "address": {"10.0.0.2:9200"}, "sourceIp": {"192.0.2.10"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(cfg.Starlink) != 1 || cfg.Starlink[0].Name != "roof" {
+			t.Fatalf("starlink rename %+v", cfg.Starlink)
+		}
 		if cfg.Targets[0].SNMP == nil || cfg.Targets[0].SSH == nil {
 			t.Fatalf("same-name edit dropped sections %+v", cfg.Targets[0])
 		}

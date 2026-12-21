@@ -23,19 +23,34 @@ import (
 const maxUpload = 1 << 20
 
 type configView struct {
-	Title    string
-	Error    string
-	Notice   string
-	Restart  []string
-	CSRF     string
-	Warning  string
-	SyslogOn bool
-	TrapsOn  bool
-	Config   config.Config
-	History  []config.Revision
-	Named    []string
-	Keys     []string
-	Form     targetForm
+	Title        string
+	Error        string
+	Notice       string
+	Restart      []string
+	CSRF         string
+	Warning      string
+	SyslogOn     bool
+	TrapsOn      bool
+	Config       config.Config
+	History      []config.Revision
+	Named        []string
+	Keys         []string
+	Form         targetForm
+	StarlinkForm starlinkForm
+}
+
+type starlinkForm struct {
+	Name            string
+	OrigName        string
+	Address         string
+	SourceIP        string
+	Display         string
+	DownAfter       string
+	UpAfter         string
+	Timeout         string
+	StatusInterval  string
+	HistoryInterval string
+	MapInterval     string
 }
 
 // targetForm is the add-or-replace target form. Uplink follows
@@ -96,7 +111,27 @@ func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText stri
 		view.Keys = append(view.Keys, key.ID)
 	}
 	view.Form = targetFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("edit")))
+	view.StarlinkForm = starlinkFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("starlink")))
 	return view
+}
+
+func starlinkFormFrom(cfg config.Config, name string) starlinkForm {
+	form := starlinkForm{Address: config.DefaultStarlinkAddress, Display: config.DisplayStatus}
+	if name == "" {
+		return form
+	}
+	for _, dish := range cfg.Starlink {
+		if dish.Name != name {
+			continue
+		}
+		return starlinkForm{
+			Name: dish.Name, OrigName: dish.Name, Address: dish.Address, SourceIP: dish.SourceIP,
+			Display: dish.Display, DownAfter: strconv.Itoa(dish.DownAfter), UpAfter: strconv.Itoa(dish.UpAfter),
+			Timeout: dish.Timeout, StatusInterval: dish.StatusInterval,
+			HistoryInterval: dish.HistoryInterval, MapInterval: dish.MapInterval,
+		}
+	}
+	return form
 }
 
 func targetFormFrom(cfg config.Config, name string) targetForm {
@@ -192,6 +227,16 @@ func (s *Server) configTarget(w http.ResponseWriter, r *http.Request) {
 func (s *Server) configTargetDelete(w http.ResponseWriter, r *http.Request) {
 	s.postSection(w, r, func(cfg *config.Config, v url.Values) error {
 		return deleteTarget(cfg, v.Get("name"))
+	})
+}
+
+func (s *Server) configStarlink(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyStarlink)
+}
+
+func (s *Server) configStarlinkDelete(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, func(cfg *config.Config, v url.Values) error {
+		return deleteStarlink(cfg, v.Get("name"))
 	})
 }
 

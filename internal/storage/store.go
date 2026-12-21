@@ -137,6 +137,14 @@ type Store interface {
 	// The scan holds one trap at a time.
 	ScanTraps(ctx context.Context, start, end time.Time, fn func(model.TrapEvent) error) error
 
+	// PutBlob stores one named payload for a target. A later blob of the
+	// same target, kind, and time replaces the earlier one.
+	PutBlob(ctx context.Context, blob model.Blob) error
+
+	// LatestBlob returns the newest blob for target and kind. ok is false
+	// when none has been stored.
+	LatestBlob(ctx context.Context, target, kind string) (model.Blob, bool, error)
+
 	// Close releases the database. A second Close is a no-op.
 	Close() error
 }

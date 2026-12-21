@@ -215,6 +215,8 @@ type Config struct {
 	Checks []Check `json:"checks"`
 	// Targets are the devices to ping. Thresholds are per target.
 	Targets []Target `json:"targets"`
+	// Starlink are dish gRPC collectors. Each dish is its own named target.
+	Starlink []StarlinkDish `json:"starlink"`
 	// Syslog receives RFC 3164 and RFC 5424. A missing enabled flag means on.
 	Syslog Syslog `json:"syslog"`
 	// Traps receives SNMP notifications. A missing enabled flag means on.
@@ -567,8 +569,9 @@ func Default() Config {
 			Sys:   DefaultSysPath,
 			Disks: []string{"/"},
 		},
-		Checks:  []Check{},
-		Targets: []Target{},
+		Checks:   []Check{},
+		Targets:  []Target{},
+		Starlink: []StarlinkDish{},
 		Syslog: Syslog{
 			Enabled: flag(true),
 			UDP:     DefaultSyslogUDP,
@@ -646,6 +649,17 @@ func (c Config) Monitors() []Monitor {
 	}
 	if c.Host.Enabled {
 		out = append(out, Monitor{Name: HostName, Display: DisplayStatus, Kind: KindHost})
+	}
+	for _, dish := range c.Starlink {
+		display := dish.Display
+		if display == "" {
+			display = DisplayStatus
+		}
+		host := dish.Address
+		if h, _, err := net.SplitHostPort(dish.Address); err == nil {
+			host = h
+		}
+		out = append(out, Monitor{Name: dish.Name, Display: display, Kind: KindStarlink, Address: host})
 	}
 	return out
 }
@@ -816,6 +830,7 @@ func (c Config) clone() Config {
 	c.Host.Disks = slices.Clone(c.Host.Disks)
 	c.Checks = cloneChecks(c.Checks)
 	c.Targets = cloneTargets(c.Targets)
+	c.Starlink = slices.Clone(c.Starlink)
 	c.Rules = cloneRules(c.Rules)
 	c.Syslog.Enabled = clonePtr(c.Syslog.Enabled)
 	c.Traps.Enabled = clonePtr(c.Traps.Enabled)
@@ -1014,6 +1029,9 @@ func (c *Config) prepare() {
 	if c.Checks == nil {
 		c.Checks = []Check{}
 	}
+	if c.Starlink == nil {
+		c.Starlink = []StarlinkDish{}
+	}
 	c.Syslog.prepare()
 	c.Traps.prepare()
 	if c.Rules == nil {
@@ -1045,6 +1063,9 @@ func (c *Config) prepare() {
 		if t.SSH != nil {
 			t.SSH.prepare()
 		}
+	}
+	for i := range c.Starlink {
+		c.Starlink[i].prepare()
 	}
 }
 
@@ -1223,6 +1244,18 @@ func (c Config) validate() error {
 		}
 		seenTarget[check.Name] = struct{}{}
 		if err := check.validate(); err != nil {
+			return err
+		}
+	}
+	for _, dish := range c.Starlink {
+		if err := validTargetName(dish.Name); err != nil {
+			return err
+		}
+		if _, ok := seenTarget[dish.Name]; ok {
+			return fmt.Errorf("config: duplicate target %q", dish.Name)
+		}
+		seenTarget[dish.Name] = struct{}{}
+		if err := dish.validate(); err != nil {
 			return err
 		}
 	}

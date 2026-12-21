@@ -166,6 +166,39 @@
 </section>
 
 <section>
+<h2>Starlink dishes</h2>
+{{range .Config.Starlink}}
+<form method="post" action="/config/starlink/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<p>{{.Name}} {{.Address}}{{if .SourceIP}} from {{.SourceIP}}{{end}} {{.Display}} <a href="/config?starlink={{.Name}}">Edit</a> <button type="submit">Delete</button></p>
+</form>
+{{end}}
+<h3>Add or replace a dish</h3>
+{{if .StarlinkForm.OrigName}}<p>Replacing {{.StarlinkForm.OrigName}}.</p>{{end}}
+<form method="post" action="/config/starlink">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .StarlinkForm.OrigName}}<input type="hidden" name="orig_name" value="{{.StarlinkForm.OrigName}}">{{end}}
+<label>Name <input name="name" value="{{.StarlinkForm.Name}}" required></label>
+<label>Address <input name="address" value="{{.StarlinkForm.Address}}" placeholder="192.168.100.1:9200"></label>
+<label>Source IP <input name="sourceIp" value="{{.StarlinkForm.SourceIP}}" placeholder="optional"></label>
+<label>Display
+<select name="display">
+<option value="status"{{if ne .StarlinkForm.Display "graph"}} selected{{end}}>status</option>
+<option value="graph"{{if eq .StarlinkForm.Display "graph"}} selected{{end}}>graph</option>
+</select>
+</label>
+<label>Down after <input name="downAfter" value="{{.StarlinkForm.DownAfter}}" inputmode="numeric"></label>
+<label>Up after <input name="upAfter" value="{{.StarlinkForm.UpAfter}}" inputmode="numeric"></label>
+<label>Timeout <input name="timeout" value="{{.StarlinkForm.Timeout}}" placeholder="5s"></label>
+<label>Status interval <input name="statusInterval" value="{{.StarlinkForm.StatusInterval}}" placeholder="15s"></label>
+<label>History interval <input name="historyInterval" value="{{.StarlinkForm.HistoryInterval}}" placeholder="5m"></label>
+<label>Map interval <input name="mapInterval" value="{{.StarlinkForm.MapInterval}}" placeholder="1h"></label>
+<button type="submit">Save dish</button>
+</form>
+</section>
+
+<section>
 <h2>Checks</h2>
 {{range .Config.Checks}}
 <form method="post" action="/config/check/delete">

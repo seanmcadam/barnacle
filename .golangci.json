@@ -9,6 +9,11 @@
       "errcheck",
       "govet",
       "staticcheck"
-    ]
+    ],
+    "exclusions": {
+      "paths": [
+        "internal/collect/starlink/devicepb"
+      ]
+    }
   }
 }

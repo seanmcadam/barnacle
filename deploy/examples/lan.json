@@ -99,6 +99,7 @@
       "uplinkMetrics": []
     }
   ],
+  "starlink": [],
   "syslog": {
     "enabled": true,
     "udp": ":514",

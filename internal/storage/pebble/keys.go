@@ -24,6 +24,7 @@ import (
 //	outages:      target|start
 //	alerts:       ts|seq
 //	traps:        ts|seq
+//	blobs:        target|kind|ts
 //
 // On disk each key is a kind byte plus fixed-width big-endian integers
 // or length-prefixed strings, so iteration order matches time order and
@@ -41,6 +42,7 @@ const (
 	prefixOutage   = byte(0x09)
 	prefixAlert    = byte(0x0a)
 	prefixTrap     = byte(0x0b)
+	prefixBlob     = byte(0x0c)
 
 	metaSeries = "series"
 	metaLog    = "log"

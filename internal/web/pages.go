@@ -8,11 +8,15 @@
 package web
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/auth"
+	"github.com/seanmcadam/barnacle/internal/collect/starlink"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 )
@@ -30,6 +34,19 @@ type detailView struct {
 	Outages  []outageRow
 	Links    []linkRow
 	Sections []sectionView
+	Starlink *starlinkView
+}
+
+type starlinkView struct {
+	Info    []metricRow
+	Outages []starlinkOutageRow
+	MapHref string
+}
+
+type starlinkOutageRow struct {
+	Cause    string
+	Start    string
+	Duration string
 }
 
 type linkRow struct {
@@ -288,6 +305,10 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 	if err != nil {
 		return detailView{}, err
 	}
+	star, err := s.starlinkDetail(ctx, name)
+	if err != nil {
+		return detailView{}, err
+	}
 	return detailView{
 		Title:    name,
 		Name:     name,
@@ -299,7 +320,91 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		Outages:  rows,
 		Links:    links,
 		Sections: sections,
+		Starlink: star,
 	}, nil
+}
+
+func (s *Server) starlinkDetail(ctx context.Context, name string) (*starlinkView, error) {
+	infoBlob, ok, err := s.store.LatestBlob(ctx, name, model.BlobStarlinkInfo)
+	if err != nil {
+		return nil, err
+	}
+	mapBlob, mapOK, err := s.store.LatestBlob(ctx, name, model.BlobStarlinkMap)
+	if err != nil {
+		return nil, err
+	}
+	outBlob, outOK, err := s.store.LatestBlob(ctx, name, model.BlobStarlinkOutages)
+	if err != nil {
+		return nil, err
+	}
+	if !ok && !mapOK && !outOK {
+		return nil, nil
+	}
+	view := &starlinkView{}
+	if ok {
+		var info starlink.Info
+		if err := json.Unmarshal(infoBlob.Data, &info); err != nil {
+			return nil, err
+		}
+		view.Info = []metricRow{
+			{Name: "device id", Value: info.ID},
+			{Name: "hardware", Value: info.HardwareVersion},
+			{Name: "firmware", Value: info.SoftwareVersion},
+			{Name: "country", Value: info.CountryCode},
+			{Name: "board rev", Value: strconv.FormatUint(uint64(info.BoardRev), 10)},
+			{Name: "state", Value: info.State},
+			{Name: "location", Value: info.Location},
+		}
+		if info.Location == "enabled" {
+			view.Info = append(view.Info,
+				metricRow{Name: "latitude", Value: strconv.FormatFloat(info.Latitude, 'f', -1, 64)},
+				metricRow{Name: "longitude", Value: strconv.FormatFloat(info.Longitude, 'f', -1, 64)},
+				metricRow{Name: "altitude", Value: strconv.FormatFloat(info.Altitude, 'f', -1, 64)},
+				metricRow{Name: "location source", Value: info.LocationSource},
+			)
+		}
+	}
+	if outOK {
+		var outages []starlink.Outage
+		if err := json.Unmarshal(outBlob.Data, &outages); err != nil {
+			return nil, err
+		}
+		for _, o := range outages {
+			start, err := s.stamp(o.Start)
+			if err != nil {
+				return nil, err
+			}
+			view.Outages = append(view.Outages, starlinkOutageRow{Cause: o.Cause, Start: start, Duration: o.Duration})
+		}
+	}
+	if mapOK && len(mapBlob.Data) > 0 {
+		view.MapHref = "/device/" + name + "/obstruction.png"
+	}
+	return view, nil
+}
+
+func (s *Server) obstructionPNG(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !s.known(name) {
+		http.NotFound(w, r)
+		return
+	}
+	blob, ok, err := s.store.LatestBlob(r.Context(), name, model.BlobStarlinkMap)
+	if err != nil {
+		s.fail(w, "obstruction", err)
+		return
+	}
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	png, err := starlink.RenderMapPNG(blob.Data)
+	if err != nil {
+		s.fail(w, "obstruction", err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(png)
 }
 
 func (s *Server) loadReport(r *http.Request) (reportView, error) {
