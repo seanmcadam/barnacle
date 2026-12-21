@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -19,11 +20,19 @@ import (
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
+	"github.com/seanmcadam/barnacle/internal/storage/mem"
+	"github.com/seanmcadam/barnacle/internal/storage/pebble"
 )
 
 func dump(stdout, stderr io.Writer, opt options) int {
 	logger := log.New(stderr, "barnacle: ", log.LstdFlags|log.LUTC|log.Lmsgprefix)
-	store, cfg, _, _, _, err := boot(logger, opt)
+	path := configPath(opt)
+	file, err := config.Load(path)
+	if err != nil {
+		logger.Print(err)
+		return 1
+	}
+	store, err := openDumpStore(file.Config)
 	if err != nil {
 		logger.Print(err)
 		return 1
@@ -33,11 +42,32 @@ func dump(stdout, stderr io.Writer, opt options) int {
 			logger.Printf("storage close: %v", err)
 		}
 	}()
-	if err := writeDump(stdout, store, cfg); err != nil {
+	if err := writeDump(stdout, store, file.Config); err != nil {
 		logger.Print(err)
 		return 1
 	}
 	return 0
+}
+
+func configPath(opt options) string {
+	path := opt.ConfigPath
+	if path == "" {
+		path = os.Getenv("BARNACLE_CONFIG")
+	}
+	if path == "" {
+		path = config.DefaultPath
+	}
+	return path
+}
+
+// openDumpStore opens metric storage for a dump.
+// A missing on-disk store is an error. The open does not create the
+// directory or any other file.
+func openDumpStore(cfg config.Config) (storage.Store, error) {
+	if cfg.Ephemeral() {
+		return mem.Open()
+	}
+	return pebble.OpenReadOnly(cfg.StoragePath)
 }
 
 func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
@@ -69,18 +99,17 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 			}
 		}
 	}
-	alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
-	if err != nil {
-		return err
-	}
-	latest := make(map[string]model.Alert, len(alerts))
-	order := make([]string, 0, len(alerts))
-	for _, al := range alerts {
+	latest := make(map[string]model.Alert)
+	var order []string
+	if err := store.ScanAlerts(ctx, time.Time{}, time.Time{}, func(al model.Alert) error {
 		key := al.Target + "\x00" + al.Name
 		if _, ok := latest[key]; !ok {
 			order = append(order, key)
 		}
 		latest[key] = al
+		return nil
+	}); err != nil {
+		return err
 	}
 	for _, key := range order {
 		al := latest[key]
@@ -93,25 +122,19 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	logs, err := store.ListLogs(ctx, time.Time{}, time.Time{})
-	if err != nil {
+	if err := store.ScanLogs(ctx, time.Time{}, time.Time{}, func(event model.LogEvent) error {
+		_, err := fmt.Fprintf(w, "log time=%s host=%s facility=%d severity=%d message=%s\n",
+			stamp(event.Time), event.Host, event.Facility, event.Severity, oneLine(event.Message))
+		return err
+	}); err != nil {
 		return err
 	}
-	for _, event := range logs {
-		if _, err := fmt.Fprintf(w, "log time=%s host=%s facility=%d severity=%d message=%s\n",
-			stamp(event.Time), event.Host, event.Facility, event.Severity, oneLine(event.Message)); err != nil {
-			return err
-		}
-	}
-	traps, err := store.QueryTraps(ctx, time.Time{}, time.Time{})
-	if err != nil {
+	if err := store.ScanTraps(ctx, time.Time{}, time.Time{}, func(event model.TrapEvent) error {
+		_, err := fmt.Fprintf(w, "trap time=%s source=%s oid=%s name=%s%s\n",
+			stamp(event.Time), event.Source, event.OID, event.Name, varBindText(event.VarBinds))
 		return err
-	}
-	for _, event := range traps {
-		if _, err := fmt.Fprintf(w, "trap time=%s source=%s oid=%s name=%s%s\n",
-			stamp(event.Time), event.Source, event.OID, event.Name, varBindText(event.VarBinds)); err != nil {
-			return err
-		}
+	}); err != nil {
+		return err
 	}
 	for _, target := range cfg.Targets {
 		if target.SNMP == nil {
@@ -147,14 +170,13 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 		}
 	}
 	for _, item := range series {
-		samples, err := store.QuerySamples(ctx, item, time.Time{}, time.Time{})
+		sample, ok, err := store.LatestSample(ctx, item, time.Time{})
 		if err != nil {
 			return err
 		}
-		if len(samples) == 0 {
+		if !ok {
 			continue
 		}
-		sample := samples[len(samples)-1]
 		if _, err := fmt.Fprintf(w, "sample series=%s%s time=%s value=%s\n",
 			item.Name, labelText(item), stamp(sample.Time), strconv.FormatFloat(sample.Value, 'f', -1, 64)); err != nil {
 			return err

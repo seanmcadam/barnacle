@@ -51,6 +51,21 @@ func Open(dir string) (*DB, error) {
 	return OpenFS(vfs.Default, dir)
 }
 
+// OpenReadOnly reopens an existing on-disk store at dir.
+// A missing directory is an error. The open does not create files.
+func OpenReadOnly(dir string) (*DB, error) {
+	if dir == "" {
+		return nil, errors.New("storage: path is empty")
+	}
+	opts := options(vfs.Default)
+	opts.ReadOnly = true
+	pdb, err := pebble.Open(dir, opts)
+	if err != nil {
+		return nil, fmt.Errorf("storage: open %s: %w", dir, err)
+	}
+	return &DB{pdb: pdb}, nil
+}
+
 // OpenFS creates or reopens a store on fs at dir. dir is a path on fs,
 // not necessarily on the host. The caller owns fs.
 func OpenFS(fs vfs.FS, dir string) (*DB, error) {

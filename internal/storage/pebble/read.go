@@ -9,6 +9,7 @@ package pebble
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
 )
+
+var errNilScan = errors.New("storage: nil scan")
 
 // SeriesID returns the stable id for series, creating it when needed.
 func (d *DB) SeriesID(ctx context.Context, series model.Series) (storage.SeriesID, error) {
@@ -310,18 +313,28 @@ func rollupKind(width time.Duration) (byte, int64, error) {
 
 // ListLogs returns events in the time range, ordered by time.
 func (d *DB) ListLogs(ctx context.Context, start, end time.Time) ([]model.LogEvent, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	var out []model.LogEvent
-	err := d.queryTimed(ctx, prefixLog, start, end, func(ts int64, v []byte) error {
-		event, err := decodeLog(v, instant(ts))
-		if err != nil {
-			return err
-		}
+	err := d.ScanLogs(ctx, start, end, func(event model.LogEvent) error {
 		out = append(out, event)
 		return nil
 	})
 	return out, err
+}
+
+// ScanLogs calls fn for each event in the time range, ordered by time.
+func (d *DB) ScanLogs(ctx context.Context, start, end time.Time, fn func(model.LogEvent) error) error {
+	if fn == nil {
+		return errNilScan
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.queryTimed(ctx, prefixLog, start, end, func(ts int64, v []byte) error {
+		event, err := decodeLog(v, instant(ts))
+		if err != nil {
+			return err
+		}
+		return fn(event)
+	})
 }
 
 // QueryLogs returns events for host and severity, ordered by time.
@@ -409,34 +422,54 @@ func (d *DB) ListOutages(ctx context.Context, target string) ([]model.Outage, er
 
 // QueryAlerts returns alerts in the time range, ordered by time.
 func (d *DB) QueryAlerts(ctx context.Context, start, end time.Time) ([]model.Alert, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	var out []model.Alert
-	err := d.queryTimed(ctx, prefixAlert, start, end, func(ts int64, v []byte) error {
-		alert, err := decodeAlert(v, instant(ts))
-		if err != nil {
-			return err
-		}
+	err := d.ScanAlerts(ctx, start, end, func(alert model.Alert) error {
 		out = append(out, alert)
 		return nil
 	})
 	return out, err
 }
 
-// QueryTraps returns traps in the time range, ordered by time.
-func (d *DB) QueryTraps(ctx context.Context, start, end time.Time) ([]model.TrapEvent, error) {
+// ScanAlerts calls fn for each alert in the time range, ordered by time.
+func (d *DB) ScanAlerts(ctx context.Context, start, end time.Time, fn func(model.Alert) error) error {
+	if fn == nil {
+		return errNilScan
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var out []model.TrapEvent
-	err := d.queryTimed(ctx, prefixTrap, start, end, func(ts int64, v []byte) error {
-		trap, err := decodeTrap(v, instant(ts))
+	return d.queryTimed(ctx, prefixAlert, start, end, func(ts int64, v []byte) error {
+		alert, err := decodeAlert(v, instant(ts))
 		if err != nil {
 			return err
 		}
+		return fn(alert)
+	})
+}
+
+// QueryTraps returns traps in the time range, ordered by time.
+func (d *DB) QueryTraps(ctx context.Context, start, end time.Time) ([]model.TrapEvent, error) {
+	var out []model.TrapEvent
+	err := d.ScanTraps(ctx, start, end, func(trap model.TrapEvent) error {
 		out = append(out, trap)
 		return nil
 	})
 	return out, err
+}
+
+// ScanTraps calls fn for each trap in the time range, ordered by time.
+func (d *DB) ScanTraps(ctx context.Context, start, end time.Time, fn func(model.TrapEvent) error) error {
+	if fn == nil {
+		return errNilScan
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.queryTimed(ctx, prefixTrap, start, end, func(ts int64, v []byte) error {
+		trap, err := decodeTrap(v, instant(ts))
+		if err != nil {
+			return err
+		}
+		return fn(trap)
+	})
 }
 
 func (d *DB) queryTimed(ctx context.Context, kind byte, start, end time.Time, fn func(ts int64, v []byte) error) error {

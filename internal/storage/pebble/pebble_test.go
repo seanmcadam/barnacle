@@ -10,6 +10,7 @@ package pebble
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,6 +77,70 @@ func TestReopen(t *testing.T) {
 			t.Fatalf("series id changed from %d to %d", id, id2)
 		}
 	})
+}
+
+func TestOpenReadOnly(t *testing.T) {
+	t.Run("store: OpenReadOnly of a missing directory does not create it", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "missing")
+		if _, err := OpenReadOnly(dir); err == nil {
+			t.Fatal("OpenReadOnly of a missing directory succeeded")
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatal("OpenReadOnly created a missing directory")
+		}
+	})
+	t.Run("store: OpenReadOnly reads an existing database and leaves the directory unchanged", func(t *testing.T) {
+		ctx := context.Background()
+		dir := t.TempDir()
+		db, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		if err := db.AppendSamples(ctx, []model.Sample{{Series: series, Time: when, Value: 7}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ro, err := OpenReadOnly(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ro.QuerySamples(ctx, series, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Value != 7 {
+			t.Fatalf("samples = %+v", got)
+		}
+		if err := ro.AppendSamples(ctx, []model.Sample{{Series: series, Time: when.Add(time.Second), Value: 8}}); err == nil {
+			t.Fatal("read-only store accepted a write")
+		}
+		if err := ro.Close(); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if names(before) != names(after) {
+			t.Fatalf("read-only open changed the directory from %s to %s", names(before), names(after))
+		}
+	})
+}
+
+func names(entries []os.DirEntry) string {
+	out := make([]string, len(entries))
+	for i, entry := range entries {
+		out[i] = entry.Name()
+	}
+	return strings.Join(out, ",")
 }
 
 func TestOpenEmptyDirectory(t *testing.T) {

@@ -638,6 +638,20 @@ func (c Config) HasInlinePrivateKey() bool {
 	return false
 }
 
+// Load reads the config at path.
+// A missing file is an error. Load does not create or rewrite the file.
+func Load(path string) (*File, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	cfg, err := Unmarshal(data)
+	if err != nil {
+		return nil, err
+	}
+	return &File{Path: path, Config: cfg}, nil
+}
+
 // Open reads the config at path.
 // A missing file is created as the blank default and created is true.
 // An existing file is returned as-is; Open does not rewrite it.

@@ -99,6 +99,10 @@ type Store interface {
 	// host and severity. The host/severity index is QueryLogs.
 	ListLogs(ctx context.Context, start, end time.Time) ([]model.LogEvent, error)
 
+	// ScanLogs calls fn for each event in the time range, ordered by time.
+	// The scan holds one event at a time.
+	ScanLogs(ctx context.Context, start, end time.Time, fn func(model.LogEvent) error) error
+
 	// PutOutage inserts or replaces the outage for this target and start.
 	// End may be zero while the outage is open.
 	PutOutage(ctx context.Context, outage model.Outage) error
@@ -112,12 +116,20 @@ type Store interface {
 	// QueryAlerts returns alerts in the time range, ordered by time.
 	QueryAlerts(ctx context.Context, start, end time.Time) ([]model.Alert, error)
 
+	// ScanAlerts calls fn for each alert in the time range, ordered by time.
+	// The scan holds one alert at a time.
+	ScanAlerts(ctx context.Context, start, end time.Time, fn func(model.Alert) error) error
+
 	// AppendTraps stores SNMP traps. Name may be empty; the standard-name
 	// map is applied by the trap parser, not here.
 	AppendTraps(ctx context.Context, traps []model.TrapEvent) error
 
 	// QueryTraps returns traps in the time range, ordered by time.
 	QueryTraps(ctx context.Context, start, end time.Time) ([]model.TrapEvent, error)
+
+	// ScanTraps calls fn for each trap in the time range, ordered by time.
+	// The scan holds one trap at a time.
+	ScanTraps(ctx context.Context, start, end time.Time, fn func(model.TrapEvent) error) error
 
 	// Close releases the database. A second Close is a no-op.
 	Close() error

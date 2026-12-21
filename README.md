@@ -33,7 +33,8 @@ a device bingo board. `graphRenderer` is `native` unless it is
 `grafana`. A new device is a Status tile until `display` is `graph`.
 `barnacle version` prints the version and exits. `barnacle check`
 loads the config and exits. `barnacle dump` prints devices, outages,
-alerts, syslog, traps, and the latest samples. Syslog listens on 514/udp
+alerts, syslog, traps, and the latest samples. Dump does not create a
+missing config, key directory, or metric store. Syslog listens on 514/udp
 and 514/tcp. SNMP traps listen on 162/udp. `linkDown` and `linkUp` update
 the matching interface. Log and trap rules live in the config; none are
 built in. The Logs page lists what was received. `/config` edits

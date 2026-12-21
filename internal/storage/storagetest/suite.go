@@ -37,6 +37,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: a 1-hour bucket stores that bucket's min, avg, and max", testRollup1h},
 		{"store: DeleteRange removes samples older than the horizon and keeps newer ones", testDeleteRange},
 		{"store: a log is fetched by host and severity", testLogs},
+		{"store: scans visit logs, alerts, and traps in time order", testScan},
 		{"store: an outage with start, end, and duration is listed for its target", testOutage},
 		{"store: an alert and a trap round-trip", testAlertAndTrap},
 		{"store: concurrent appends keep every sample", testConcurrent},
@@ -346,6 +347,99 @@ func testLogs(t *testing.T, s storage.Store) {
 		t.Fatalf("ranged = %+v", ranged)
 	}
 }
+
+func testScan(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	logs := []model.LogEvent{
+		{Time: at(17, 1, 0), Host: "pi", Facility: 16, Severity: 3, Message: "down"},
+		{Time: at(17, 2, 0), Host: "nas", Facility: 1, Severity: 4, Message: "warn"},
+	}
+	if err := s.AppendLogs(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	alerts := []model.Alert{
+		{Time: at(17, 3, 0), Target: "pi", Name: "latency", State: model.StateWarn, Message: "high"},
+		{Time: at(17, 4, 0), Target: "pi", Name: "latency", State: model.StateRecovered, Message: "ok"},
+	}
+	if err := s.AppendAlerts(ctx, alerts); err != nil {
+		t.Fatal(err)
+	}
+	traps := []model.TrapEvent{
+		{Time: at(17, 5, 0), Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
+		{Time: at(17, 6, 0), Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.4", Name: "linkUp"},
+	}
+	if err := s.AppendTraps(ctx, traps); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotLogs []model.LogEvent
+	if err := s.ScanLogs(ctx, time.Time{}, time.Time{}, func(event model.LogEvent) error {
+		gotLogs = append(gotLogs, event)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := s.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotLogs) != len(listed) || len(gotLogs) != 2 || gotLogs[0].Message != "down" || gotLogs[1].Host != "nas" {
+		t.Fatalf("scan logs = %+v list = %+v", gotLogs, listed)
+	}
+
+	var gotAlerts []model.Alert
+	if err := s.ScanAlerts(ctx, time.Time{}, time.Time{}, func(alert model.Alert) error {
+		gotAlerts = append(gotAlerts, alert)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queried, err := s.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotAlerts) != 2 || len(queried) != 2 || gotAlerts[0] != queried[0] || gotAlerts[1] != queried[1] {
+		t.Fatalf("scan alerts = %+v query = %+v", gotAlerts, queried)
+	}
+
+	var gotTraps []model.TrapEvent
+	if err := s.ScanTraps(ctx, time.Time{}, time.Time{}, func(trap model.TrapEvent) error {
+		gotTraps = append(gotTraps, trap)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	listedTraps, err := s.QueryTraps(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotTraps) != 2 || len(listedTraps) != 2 || gotTraps[0].Name != "linkDown" || gotTraps[1].Name != "linkUp" {
+		t.Fatalf("scan traps = %+v query = %+v", gotTraps, listedTraps)
+	}
+
+	stop := errString("stop")
+	seen := 0
+	err = s.ScanLogs(ctx, time.Time{}, time.Time{}, func(model.LogEvent) error {
+		seen++
+		return stop
+	})
+	if err != stop || seen != 1 {
+		t.Fatalf("aborted scan: seen %d err %v", seen, err)
+	}
+	if err := s.ScanAlerts(ctx, time.Time{}, time.Time{}, nil); err == nil {
+		t.Fatal("nil alert scan succeeded")
+	}
+	if err := s.ScanLogs(ctx, time.Time{}, time.Time{}, nil); err == nil {
+		t.Fatal("nil log scan succeeded")
+	}
+	if err := s.ScanTraps(ctx, time.Time{}, time.Time{}, nil); err == nil {
+		t.Fatal("nil trap scan succeeded")
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
 
 func testOutage(t *testing.T, s storage.Store) {
 	ctx := context.Background()
