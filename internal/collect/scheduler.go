@@ -240,7 +240,9 @@ func stopTimer(timer *time.Timer) {
 // The poll waits up to Interval for each collector. One that is still
 // inside Collect is left running and skipped on later polls until it
 // returns, so a wedged probe cannot stall the others or stack a goroutine
-// on every cycle. The wait does not cancel Collect; shutdown does, through
+// on every cycle. A target whose ping gate fails returns without starting
+// its later checks, so this budget is not spent on an SNMP or SSH timeout.
+// The wait does not cancel Collect; shutdown does, through
 // the parent context. Store writes from different collectors may overlap;
 // the store is safe for that, and up/down state updates hold the scheduler
 // lock. Samples are written first. Thresholds are then evaluated against

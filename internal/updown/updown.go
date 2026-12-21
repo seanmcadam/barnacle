@@ -57,7 +57,9 @@ type Result struct {
 // and upAfter is M. Values below 1 are treated as 1 so a single sample
 // still moves the machine. now is the caller's clock; Step does not
 // read the host clock. target is the canonical IP written on the outage
-// and the alert.
+// and the alert. A skipped service on the same target is not a Step.
+// The caller passes the ping result, so the outage records that gate
+// and the skipped check does not move this machine.
 func Step(state State, success bool, now time.Time, downAfter, upAfter int, target string) Result {
 	if downAfter < 1 {
 		downAfter = 1

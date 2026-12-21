@@ -92,6 +92,20 @@
       "unreachable": {
         "warn": 1,
         "critical": 1
+      },
+      "snmp": {
+        "port": 161,
+        "version": "2c",
+        "community": "public",
+        "timeout": "5s",
+        "retries": 1,
+        "interfaces": [
+          {
+            "name": "eth0",
+            "index": 1,
+            "metrics": []
+          }
+        ]
       }
     },
     {
