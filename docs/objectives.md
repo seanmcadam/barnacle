@@ -42,6 +42,37 @@ a configured interface by trap source address. How those pieces join
 one IP-keyed unit, including trap association beyond the current
 interface match, is listed under [Open items](#open-items).
 
+Objective 1 also defines two levels of reachability gating.
+
+1. **Device-to-device hierarchy.** A target can depend on an
+   upstream device, for example a gateway, router, or switch in
+   front of it. If that required upstream device is not up, checks
+   on the downstream device or devices behind it are skipped.
+2. **Within-target service hierarchy.** Services on one target run
+   in a defined order. Ping is the root gate when the target is
+   pinged. If the device cannot be pinged because it is unavailable,
+   downstream checks that need network connectivity to it are
+   skipped: SNMP, SSH, HTTP/HTTPS, and the other checks on that IP.
+
+In both cases the poll records the gate failure and moves on,
+without waiting on timeouts for checks that have no path, and
+without raising a cascade of failures from those skipped checks.
+
+`v0.2.0` already joins ping with later collectors on one device
+name. Ping supplies the up/down `Success` bit, and SNMP or SSH still
+run on that same poll even when ping failed. There is no parent
+reference between targets. The new hierarchy uses the upstream
+device state, then the ping result, to gate later work. Targets that
+block ICMP, or that opt out of ping as the root gate, are an
+[open item](#open-items). Whether a skipped check or a gated
+downstream device records a distinct skipped state or writes no
+sample is also open. Cycle detection, multiple upstream parents, and
+how gated devices render on the traffic-light page are open as well.
+
+The optional parent reference lives on the per-IP config entry.
+The illustrative field is under
+[Objective 2](#objective-2--reorganize-how-target-data-is-displayed-on-the-homepage-and-subpages).
+
 A current named target, for comparison with the IP-keyed unit above,
 looks like this in pretty-printed JSON:
 
@@ -96,8 +127,10 @@ Once an IP is identified as a target, every sub-configuration for
 the data collected on that IP lives under that single target entry.
 That includes `fping` ping, latency, and loss; SNMP polling and
 interfaces; SNMP traps associated with the target; SSH; HTTP/HTTPS
-and alternate-port web checks; device-specific checks; and display
-or traffic-light overrides. Those settings stay on the target entry.
+and alternate-port web checks; device-specific checks; display or
+traffic-light overrides; and an optional parent or depends-on IP
+for the device-to-device hierarchy. Those settings stay on the
+target entry.
 In `v0.2.0` the same kinds of settings live in separate top-level
 blocks such as `targets` and `checks`.
 
@@ -119,6 +152,7 @@ keys are required are TBD:
 {
   "address": "192.0.2.1",
   "name": "gateway.example",
+  "dependsOn": null,
   "display": {
     "trafficLight": {
       "reachability": true,
@@ -157,9 +191,13 @@ keys are required are TBD:
 ```
 
 `address` is the target identity after canonicalization. `name` is
-the optional display name. The nested objects stand for the
-capabilities collected on that IP. A saved file would use the
-pretty-printed JSON rules in requirement 4.5.
+the optional display name. `dependsOn` is an illustrative optional
+parent IP. A downstream target behind that gateway could use
+`"dependsOn": "192.0.2.1"`. The field name, whether the value is
+one IP or a list, and whether `null` means no parent are TBD. The
+nested objects stand for the capabilities collected on that IP. A
+saved file would use the pretty-printed JSON rules in requirement
+4.5.
 
 ## Objective 3 — Query targets on demand (with per-interface graphing)
 
@@ -395,9 +433,9 @@ record of M0 to M10.
 A PR that needs an [open item](#open-items) waits until that item is
 settled. Later PRs in the same objective depend on the earlier ones
 unless the Depends line says otherwise. Objective 2 display work
-waits on Objective 1 identity. Objective 3 waits on the per-IP
-config entry from Objective 2 and on IP-keyed series from
-Objective 1.
+waits on Objective 1 identity. O1-6 waits on O2-1 for the parent
+field. Objective 3 waits on the per-IP config entry from Objective 2
+and on IP-keyed series from Objective 1.
 
 The release split at the end of this section is a proposal for Sean
 to confirm.
@@ -498,6 +536,51 @@ outages, and alerts by canonical IP.
 - `prom: query_range returns the IP label`
 - `dump: devices and samples print the canonical IP`
 
+#### O1-5 Within-target service hierarchy
+
+**Goal.** On each target, run checks in the defined order. When ping
+fails because the device is unavailable, skip that target's
+downstream network checks.
+
+**Packages.** `internal/collect/scheduler.go`, `cmd/barnacle/wire.go`
+(`joined`), `internal/collect/ping`, `internal/updown`.
+
+**Depends on.** O1-3. Whether every target unit is pinged. Targets
+that block ICMP or opt out of ping as the root gate. Whether a
+skipped downstream check records a distinct skipped state or writes
+no sample. The order of downstream checks after ping succeeds.
+
+**Verification.**
+
+- `joined: a failed ping skips SNMP, SSH, and HTTP on that target`
+- `joined: a failed ping finishes without waiting on the SNMP or SSH timeout`
+- `joined: a successful ping still runs the configured downstream checks`
+- `joined: a skipped check follows the accepted skipped-state rule`
+- `integration/ping.sh` with a down target that also has an SNMP
+  block: the poll finishes without an SNMP timeout
+
+#### O1-6 Device-to-device reachability hierarchy
+
+**Goal.** A target can name an upstream device by IP. When that
+required upstream device is not up, skip checking the downstream
+targets behind it.
+
+**Packages.** `internal/config`, `internal/collect/scheduler.go`,
+`cmd/barnacle/wire.go`, `internal/updown`, `internal/web/home.go`.
+
+**Depends on.** O1-5, O2-1. The parent field name and whether a
+target may list more than one upstream parent. Cycle detection.
+How a gated downstream device renders on the traffic-light page,
+and whether it opens an outage or alert.
+
+**Verification.**
+
+- `config: a parent IP that is not a configured target fails validation`
+- `config: a parent cycle is rejected`
+- `scheduler: a down gateway skips ping and later checks on devices that depend on it`
+- `scheduler: an up gateway still polls the downstream devices`
+- `home: a gated downstream device follows the accepted traffic-light rule`
+
 ### Objective 2 — Homepage, subpages, and simplified per-IP config
 
 #### O2-1 Per-IP config schema
@@ -510,9 +593,10 @@ still loads, through the accepted migration.
 `cmd/barnacle/check.go`, `deploy/examples/lan.json`.
 
 **Depends on.** O1-1. The pretty-printed JSON schema: field names,
-nesting, required keys, whether `name` stays required. Migration of
-split top-level blocks into one entry per IP. Where host stats,
-Starlink, syslog, and the global trap listener live.
+nesting, required keys, whether `name` stays required. The optional
+parent or depends-on field. Migration of split top-level blocks
+into one entry per IP. Where host stats, Starlink, syslog, and the
+global trap listener live.
 
 **Verification.**
 
@@ -549,7 +633,7 @@ config or store metadata.
 **Packages.** `internal/web/home.go`, `internal/web/templates/home.html`,
 `internal/web/static/barnacle.css`, `internal/alert`.
 
-**Depends on.** O1-4, O2-1. Exact traffic-light thresholds. How the
+**Depends on.** O1-4, O1-5, O1-6, O2-1. Exact traffic-light thresholds. How the
 current home layout maps onto the overview. How homepage sections
 are chosen from configured capabilities.
 
@@ -733,7 +817,7 @@ those PRs starts.
 
 | Release | Pull requests | Outcome |
 | --- | --- | --- |
-| `v0.3.0` | O1-1 through O1-4, O2-1 through O2-5 | IP-keyed store and identity, per-IP config, traffic-light homepage, capability-driven target pages, interface graphs of scheduled SNMP series |
+| `v0.3.0` | O1-1 through O1-6, O2-1 through O2-5 | IP-keyed store and identity, within-target and device-to-device gating, per-IP config, traffic-light homepage, capability-driven target pages, interface graphs of scheduled SNMP series |
 | `v0.4.0` | O3-1 through O3-7 | On-demand scan, identification, saved capabilities, device-specific checks, on-demand interface samples and graphs |
 
 Objective 1 lands first because series labels, outage keys, and
@@ -767,6 +851,20 @@ These are undecided. Later work can settle them from this list.
   are stored and displayed.
 - Whether every target unit is pinged, including a unit that exists
   mainly for SNMP or traps.
+- Check hierarchy: targets that block ICMP, or that opt out of ping
+  as the root gate, and which check becomes the gate in that case.
+- Whether a skipped downstream check records a distinct skipped
+  state or writes no sample.
+- The order of downstream checks after the root gate succeeds.
+- Whether an on-demand scan (Objective 3) uses the same ping gate
+  before SNMP, SSH, and web checks.
+- Device-to-device parent field name, and whether a target may list
+  more than one upstream parent or redundant path.
+- Cycle detection in parent references.
+- How a gated or suppressed downstream device renders in the
+  traffic-light UI, and whether it opens an outage or alert.
+- Whether a gated downstream device records a distinct skipped
+  state or writes no sample.
 - How inbound SNMP traps are associated with a target, including
   traps whose source matches no target and traps other than
   `linkDown` and `linkUp`. Syslog association with a target is
