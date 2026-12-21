@@ -35,6 +35,9 @@ const (
 	// or its device name is resolved. The read loop hands the copy off
 	// and reads again; it does not wait for DNS.
 	trapQueue = 256
+	// resolveTTL is how long a hostname-to-IP answer is reused. A stale
+	// answer is still used on the trap path while a refresh runs.
+	resolveTTL = 30 * time.Second
 )
 
 type datagram struct {
@@ -91,6 +94,11 @@ type Receiver struct {
 
 	mu   sync.Mutex
 	conn listen.PacketConn
+
+	cacheMu sync.Mutex
+	names   map[string]cachedName
+	flight  map[string]*lookupCall
+	nameTTL time.Duration // tests; 0 uses resolveTTL
 }
 
 // Bind opens the UDP socket.
@@ -122,6 +130,7 @@ func (r *Receiver) Serve(ctx context.Context) error {
 	if conn == nil {
 		return nil
 	}
+	r.prefetch(r.devices())
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- r.serve(ctx, conn)
@@ -165,6 +174,8 @@ func (r *Receiver) SetDevices(devices []Device) {
 	r.mu.Lock()
 	r.Devices = cp
 	r.mu.Unlock()
+	r.dropUnusedNames(cp)
+	r.prefetch(cp)
 }
 
 // SetSecurity replaces the v1, v2c, and v3 credentials.
@@ -327,10 +338,6 @@ func (r *Receiver) applyLink(ctx context.Context, decoded parse.Trap, addr net.A
 
 func (r *Receiver) resolve(ctx context.Context, devices []Device) map[string][]net.IP {
 	out := map[string][]net.IP{}
-	resolver := r.Resolver
-	if resolver == nil {
-		resolver = GoResolver{}
-	}
 	for _, dev := range devices {
 		if dev.Address == "" || net.ParseIP(dev.Address) != nil {
 			continue
@@ -338,13 +345,7 @@ func (r *Receiver) resolve(ctx context.Context, devices []Device) map[string][]n
 		if _, ok := out[dev.Address]; ok {
 			continue
 		}
-		ips, err := resolver.Lookup(ctx, dev.Address)
-		if err != nil {
-			r.logf("trap: resolve %s: %v", dev.Address, err)
-			out[dev.Address] = nil
-			continue
-		}
-		out[dev.Address] = ips
+		out[dev.Address] = r.lookupHost(ctx, dev.Address)
 	}
 	return out
 }

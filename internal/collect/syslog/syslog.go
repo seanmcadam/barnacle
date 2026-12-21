@@ -27,7 +27,17 @@ import (
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
 
-const readWait = 500 * time.Millisecond
+const (
+	readWait = 500 * time.Millisecond
+	// tcpIdle is how long a TCP client may stay silent before the
+	// receiver closes the connection. Each successful read resets it.
+	tcpIdle = 2 * time.Minute
+	// maxTCPConns caps accepted syslog streams so idle or slow clients
+	// cannot exhaust file descriptors.
+	maxTCPConns    = 256
+	acceptRetryMin = 5 * time.Millisecond
+	acceptRetryMax = time.Second
+)
 
 // LogWriter is the storage write the receiver is allowed to call.
 type LogWriter interface {
@@ -51,9 +61,12 @@ type Receiver struct {
 	Alerts Alerter
 	Log    *log.Logger
 
-	mu  sync.Mutex
-	udp listen.PacketConn
-	tcp listen.Listener
+	mu     sync.Mutex
+	udp    listen.PacketConn
+	tcp    listen.Listener
+	conns  map[listen.Conn]struct{}
+	connWG sync.WaitGroup
+	idle   time.Duration // tests; 0 uses tcpIdle
 }
 
 // Bind opens the configured sockets. Serve reads them until Close or the
@@ -125,10 +138,9 @@ func (r *Receiver) Serve(ctx context.Context) error {
 	return nil
 }
 
-// Close closes the sockets. A second call is a no-op.
+// Close closes the sockets and accepted TCP connections. A second call is a no-op.
 func (r *Receiver) Close() error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	var err error
 	if r.udp != nil {
 		err = r.udp.Close()
@@ -140,6 +152,9 @@ func (r *Receiver) Close() error {
 		}
 		r.tcp = nil
 	}
+	conns := r.takeConnsLocked()
+	r.mu.Unlock()
+	closeConns(conns)
 	return err
 }
 
@@ -185,6 +200,8 @@ func (r *Receiver) serveUDP(ctx context.Context, conn listen.PacketConn) error {
 }
 
 func (r *Receiver) serveTCP(ctx context.Context, ln listen.Listener) error {
+	defer r.waitConns()
+	var backoff time.Duration
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
@@ -194,9 +211,32 @@ func (r *Receiver) serveTCP(ctx context.Context, ln listen.Listener) error {
 			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return nil
 			}
-			return err
+			r.logf("syslog tcp accept: %v", err)
+			if backoff == 0 {
+				backoff = acceptRetryMin
+			} else {
+				backoff *= 2
+				if backoff > acceptRetryMax {
+					backoff = acceptRetryMax
+				}
+			}
+			if !waitRetry(ctx, backoff) {
+				return nil
+			}
+			continue
 		}
-		go r.serveConn(ctx, conn)
+		backoff = 0
+		if !r.trackConn(conn) {
+			_ = conn.Close()
+			r.logf("syslog tcp: connection limit reached")
+			continue
+		}
+		r.connWG.Add(1)
+		go func() {
+			defer r.connWG.Done()
+			defer r.untrackConn(conn)
+			r.serveConn(ctx, conn)
+		}()
 	}
 }
 
@@ -205,10 +245,12 @@ func (r *Receiver) serveConn(ctx context.Context, conn listen.Conn) {
 	buf := make([]byte, 0, 1024)
 	tmp := make([]byte, 512)
 	remote := conn.RemoteAddr()
+	idle := r.tcpIdle()
 	for {
 		if err := ctx.Err(); err != nil {
 			return
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(idle))
 		n, err := conn.Read(tmp)
 		if n > 0 {
 			buf = append(buf, tmp[:n]...)
@@ -220,6 +262,10 @@ func (r *Receiver) serveConn(ctx context.Context, conn listen.Conn) {
 			}
 		}
 		if err != nil {
+			if isTimeout(err) {
+				r.logf("syslog tcp: idle timeout from %s", hostOf(remote))
+				return
+			}
 			if err == io.EOF {
 				frame, ferr := flushFrame(buf)
 				if ferr != nil {
@@ -234,6 +280,73 @@ func (r *Receiver) serveConn(ctx context.Context, conn listen.Conn) {
 			}
 			return
 		}
+	}
+}
+
+func (r *Receiver) tcpIdle() time.Duration {
+	if r.idle > 0 {
+		return r.idle
+	}
+	return tcpIdle
+}
+
+func (r *Receiver) trackConn(conn listen.Conn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tcp == nil {
+		return false
+	}
+	if len(r.conns) >= maxTCPConns {
+		return false
+	}
+	if r.conns == nil {
+		r.conns = map[listen.Conn]struct{}{}
+	}
+	r.conns[conn] = struct{}{}
+	return true
+}
+
+func (r *Receiver) untrackConn(conn listen.Conn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.conns, conn)
+}
+
+func (r *Receiver) takeConnsLocked() []listen.Conn {
+	if len(r.conns) == 0 {
+		r.conns = nil
+		return nil
+	}
+	out := make([]listen.Conn, 0, len(r.conns))
+	for conn := range r.conns {
+		out = append(out, conn)
+	}
+	r.conns = nil
+	return out
+}
+
+func (r *Receiver) waitConns() {
+	r.mu.Lock()
+	conns := r.takeConnsLocked()
+	r.mu.Unlock()
+	closeConns(conns)
+	r.connWG.Wait()
+}
+
+func closeConns(conns []listen.Conn) {
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+}
+
+func waitRetry(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

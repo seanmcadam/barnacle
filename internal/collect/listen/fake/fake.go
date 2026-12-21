@@ -92,43 +92,115 @@ func (n *Network) Listen(network, address string) (listen.Listener, error) {
 }
 
 // Stream is one accepted connection. Chunk is the largest Read.
-// A zero Chunk reads the whole remainder.
+// A zero Chunk reads the whole remainder. Hold keeps Read blocked after
+// Data is consumed until Close or the read deadline.
 type Stream struct {
 	Data   []byte
 	Chunk  int
 	Remote net.Addr
+	Hold   bool
 
-	mu  sync.Mutex
-	off int
+	mu       sync.Mutex
+	off      int
+	closed   bool
+	deadline time.Time
+	wake     chan struct{}
 }
 
 var _ listen.Conn = (*Stream)(nil)
 
 // Read copies the next chunk of Data.
 func (s *Stream) Read(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.off >= len(s.Data) {
-		return 0, io.EOF
+	for {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return 0, net.ErrClosed
+		}
+		if s.off < len(s.Data) {
+			n := len(s.Data) - s.off
+			if s.Chunk > 0 && n > s.Chunk {
+				n = s.Chunk
+			}
+			if n > len(p) {
+				n = len(p)
+			}
+			copy(p, s.Data[s.off:s.off+n])
+			s.off += n
+			s.mu.Unlock()
+			return n, nil
+		}
+		if !s.Hold {
+			s.mu.Unlock()
+			return 0, io.EOF
+		}
+		deadline := s.deadline
+		wake := s.wakeLocked()
+		s.mu.Unlock()
+		wait := 30 * time.Millisecond
+		if !deadline.IsZero() {
+			d := time.Until(deadline)
+			if d <= 0 {
+				return 0, timeoutError{}
+			}
+			if d < wait {
+				wait = d
+			}
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-wake:
+			timer.Stop()
+		case <-timer.C:
+			if !deadline.IsZero() && !time.Now().Before(deadline) {
+				return 0, timeoutError{}
+			}
+		}
 	}
-	n := len(s.Data) - s.off
-	if s.Chunk > 0 && n > s.Chunk {
-		n = s.Chunk
-	}
-	if n > len(p) {
-		n = len(p)
-	}
-	copy(p, s.Data[s.off:s.off+n])
-	s.off += n
-	return n, nil
 }
 
 // Close marks the stream finished.
 func (s *Stream) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
 	s.off = len(s.Data)
+	if s.wake != nil {
+		close(s.wake)
+		s.wake = nil
+	}
 	return nil
+}
+
+// Closed reports whether Close has been called.
+func (s *Stream) Closed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
+// SetReadDeadline sets the idle read deadline used when Hold is true.
+func (s *Stream) SetReadDeadline(t time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deadline = t
+	if s.wake != nil && !s.closed {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func (s *Stream) wakeLocked() chan struct{} {
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+	return s.wake
 }
 
 // RemoteAddr returns the configured peer.
