@@ -330,37 +330,58 @@ func snmpOne(ctx context.Context, dialer snmp.Dialer, host string, port int, cre
 			facts.HostResources = true
 		}
 	}
-	facts.Interfaces = interfaceNames(ctx, client)
+	facts.Interfaces, facts.Indexes = interfaceNames(ctx, client)
 	return facts, nil
 }
 
 // interfaceNames walks ifName, then ifDescr when that walk fails or
 // returns nothing. An empty result is left empty so the caller can decide
-// what to suggest.
-func interfaceNames(ctx context.Context, client snmp.Client) []string {
-	names, err := walkNames(ctx, client, snmp.OIDIfName)
+// what to suggest. Indexes are the ifIndex values from the walk OIDs.
+func interfaceNames(ctx context.Context, client snmp.Client) ([]string, []int) {
+	names, indexes, err := walkNames(ctx, client, snmp.OIDIfName)
 	if err == nil && len(names) > 0 {
-		return names
+		return names, indexes
 	}
-	descr, derr := walkNames(ctx, client, snmp.OIDIfDescr)
+	descr, descrIdx, derr := walkNames(ctx, client, snmp.OIDIfDescr)
 	if derr == nil && len(descr) > 0 {
-		return descr
+		return descr, descrIdx
 	}
-	return names
+	return names, indexes
 }
 
-func walkNames(ctx context.Context, client snmp.Client, oid string) ([]string, error) {
+func walkNames(ctx context.Context, client snmp.Client, oid string) ([]string, []int, error) {
 	walk, err := client.Walk(ctx, oid)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var names []string
+	var indexes []int
 	for _, v := range walk {
 		if v.OK && v.Text != "" {
 			names = append(names, v.Text)
+			index, _ := oidIndex(v.OID, oid)
+			indexes = append(indexes, index)
 		}
 	}
-	return names, nil
+	return names, indexes, nil
+}
+
+func oidIndex(oid, base string) (int, bool) {
+	oid = strings.TrimPrefix(oid, ".")
+	base = strings.TrimPrefix(base, ".")
+	prefix := base + "."
+	if !strings.HasPrefix(oid, prefix) {
+		return 0, false
+	}
+	rest := oid[len(prefix):]
+	if rest == "" || strings.Contains(rest, ".") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 var errSNMP = errString("probe: snmp")

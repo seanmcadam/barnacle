@@ -425,10 +425,12 @@ func TestEditorUplink(t *testing.T) {
 		if probed.StatusCode != http.StatusOK || !strings.Contains(body, `name="display.ping"`) || !strings.Contains(body, `name="display.starlink"`) {
 			t.Fatalf("probe %d %s", probed.StatusCode, body)
 		}
-		saved := postFormCookie(t, h, "/probe/apply", token, url.Values{
-			"csrf": {token}, "suggestion": {"ping", "starlink"},
-			"display.ping": {config.DisplayGraph}, "display.starlink": {config.DisplayGraph},
-		})
+		form := applyForm(body)
+		form.Set("csrf", token)
+		form["suggestion"] = []string{"ping", "starlink"}
+		form.Set("display.ping", config.DisplayGraph)
+		form.Set("display.starlink", config.DisplayGraph)
+		saved := postFormCookie(t, h, "/probe/apply", token, form)
 		if saved.StatusCode != http.StatusOK {
 			t.Fatalf("apply %d %s", saved.StatusCode, readBody(t, saved))
 		}
