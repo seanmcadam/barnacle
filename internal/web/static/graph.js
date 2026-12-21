@@ -4,6 +4,17 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  function seriesTarget(s) {
+    if (s && s.target) {
+      return s.target;
+    }
+    var m = /(?:^|[,{])target="((?:\\.|[^"\\])*)"/.exec((s && s.query) || "");
+    if (!m) {
+      return "";
+    }
+    return m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+  }
+
   function styleFor(role) {
     if (role === "in") {
       return { stroke: "#0f766e", fill: "rgba(15, 118, 110, 0.28)", width: 1 };
@@ -58,8 +69,8 @@
       var data = [times];
       var series = [{}];
       var loss = false;
-      var minI = -1;
-      var maxI = -1;
+      var mins = {};
+      var maxs = {};
       rows.forEach(function (row) {
         var byT = {};
         row.values.forEach(function (pt) { byT[pt[0]] = num(pt[1]); });
@@ -73,11 +84,12 @@
         if (row.series.role === "loss") {
           loss = true;
         }
+        var key = seriesTarget(row.series);
         if (row.series.role === "min") {
-          minI = series.length - 1;
+          mins[key] = series.length - 1;
         }
         if (row.series.role === "max") {
-          maxI = series.length - 1;
+          maxs[key] = series.length - 1;
         }
       });
       var width = el.clientWidth || 640;
@@ -98,8 +110,14 @@
         axes: axes,
         legend: { show: true }
       };
-      if (minI > 0 && maxI > 0) {
-        opts.bands = [{ series: [minI, maxI], fill: "rgba(29, 78, 216, 0.15)" }];
+      var bands = [];
+      Object.keys(mins).forEach(function (key) {
+        if (maxs[key] > 0) {
+          bands.push({ series: [mins[key], maxs[key]], fill: "rgba(29, 78, 216, 0.15)" });
+        }
+      });
+      if (bands.length) {
+        opts.bands = bands;
       }
       new uPlot(opts, data, el);
     }).catch(function () {

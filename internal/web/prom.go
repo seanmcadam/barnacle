@@ -24,8 +24,9 @@ import (
 // A day or longer, or a step of at least five minutes, is answered from
 // rollups. Shorter ranges return the stored samples. A step of at least
 // an hour, or a range longer than a week, uses the one-hour rollup.
-// The point value is the bucket average. The bucket min and max stay in
-// the store for the true range min and max (requirement 6.1).
+// ping_rtt_min and ping_rtt_max use the bucket min and max so a long-range
+// query still reports the true extremes (requirement 6.1). Other series
+// use the bucket average.
 
 type promPoint struct {
 	time  time.Time
@@ -82,7 +83,7 @@ func (s *Server) promQueryRange(w http.ResponseWriter, r *http.Request) {
 				if bucket.Count == 0 {
 					continue
 				}
-				points = append(points, promPoint{time: bucket.Start, value: bucket.Avg})
+				points = append(points, promPoint{time: bucket.Start, value: rollupValue(item.Name, bucket)})
 			}
 		} else {
 			samples, err := s.store.QuerySamples(r.Context(), item, start, end)
@@ -284,6 +285,17 @@ func (s *Server) instantQueryLookback() time.Duration {
 		lookback = 2 * period
 	}
 	return lookback
+}
+
+func rollupValue(name string, bucket storage.Rollup) float64 {
+	switch name {
+	case model.MetricPingRTTMin:
+		return bucket.Min
+	case model.MetricPingRTTMax:
+		return bucket.Max
+	default:
+		return bucket.Avg
+	}
 }
 
 func rollupWidth(start, end time.Time, step time.Duration) (time.Duration, bool) {
