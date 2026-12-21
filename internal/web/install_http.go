@@ -122,6 +122,9 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	if sshRunner == nil {
 		sshRunner = ssh.ClientRunner{}
 	}
+	if form.SMART {
+		extendWriteDeadline(w, 2*time.Minute)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	report, err := preflight.Run(ctx, sshRunner, preflight.Request{

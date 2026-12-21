@@ -221,6 +221,58 @@ func TestFailedPollDoesNotConsumeInterval(t *testing.T) {
 		}
 	})
 
+	t.Run("a per-disk timeout still reads the remaining disks", func(t *testing.T) {
+		scan := []byte(`{"devices":[{"name":"/dev/sda","type":"ata"},{"name":"/dev/sdb","type":"ata"},{"name":"/dev/sdc","type":"ata"}]}`)
+		sda, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sda", "ata")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sdb, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sdb", "ata")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sdc, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sdc", "ata")
+		if err != nil {
+			t.Fatal(err)
+		}
+		disk := []byte(`{"device":{"name":"/dev/sda","type":"ata"},"smart_status":{"passed":true}}`)
+		runner := &hangDiskRunner{
+			scan: scan,
+			hang: sdb,
+			out: map[string][]byte{
+				sda: disk,
+				sdc: []byte(`{"device":{"name":"/dev/sdc","type":"ata"},"smart_status":{"passed":true}}`),
+			},
+		}
+		col, clk := newTestCollector(t, hour, runner)
+		col.timeout = 40 * time.Millisecond
+		res, err := col.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Problem == nil || !strings.Contains(res.Problem.Error(), "/dev/sdb") {
+			t.Fatalf("problem %+v", res.Problem)
+		}
+		if !sawCall(runner.calls, sda) || !sawCall(runner.calls, sdc) {
+			t.Fatalf("remaining disks skipped, calls %q", runner.calls)
+		}
+		if findDisk(res.Samples, model.MetricSmartHealthOK, "/dev/sda") != 1 || findDisk(res.Samples, model.MetricSmartHealthOK, "/dev/sdc") != 1 {
+			t.Fatalf("samples %+v", res.Samples)
+		}
+		done := len(runner.calls)
+		clk.Advance(30 * time.Minute)
+		res, err = col.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(runner.calls) != done {
+			t.Fatalf("finished poll retried early, calls %q", runner.calls)
+		}
+		if len(res.Samples) != 0 {
+			t.Fatalf("interval skip stored %+v", res.Samples)
+		}
+	})
+
 	t.Run("a successful poll still waits for the interval", func(t *testing.T) {
 		scan := []byte(`{"devices":[{"name":"/dev/sda","type":"ata"}]}`)
 		cmd, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sda", "ata")
@@ -405,6 +457,61 @@ func find(samples []model.Sample, name string) float64 {
 		}
 	}
 	return -1
+}
+
+func findDisk(samples []model.Sample, name, disk string) float64 {
+	for _, sample := range samples {
+		if sample.Series.Name != name {
+			continue
+		}
+		for _, label := range sample.Series.Labels {
+			if label.Name == model.LabelDisk && label.Value == disk {
+				return sample.Value
+			}
+		}
+	}
+	return -1
+}
+
+func sawCall(calls []string, want string) bool {
+	for _, call := range calls {
+		if call == want {
+			return true
+		}
+	}
+	return false
+}
+
+// hangDiskRunner serves a scan and canned disks. The hang command waits
+// until the caller's context ends, which is how a stuck smartctl looks.
+type hangDiskRunner struct {
+	scan  []byte
+	hang  string
+	out   map[string][]byte
+	calls []string
+}
+
+func (r *hangDiskRunner) Run(ctx context.Context, _ ssh.Dial, commands []string) (ssh.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return ssh.Result{}, err
+	}
+	r.calls = append(r.calls, commands...)
+	if len(commands) == 1 && strings.Contains(commands[0], "--scan-open") {
+		return ssh.Result{Commands: []ssh.CommandResult{{Output: r.scan}}}, nil
+	}
+	if len(commands) == 1 && commands[0] == r.hang {
+		<-ctx.Done()
+		return ssh.Result{}, ctx.Err()
+	}
+	var res ssh.Result
+	for _, cmd := range commands {
+		out, ok := r.out[cmd]
+		if !ok {
+			return ssh.Result{}, errors.New("smart: unexpected command")
+		}
+		res.Commands = append(res.Commands, ssh.CommandResult{Output: out})
+	}
+	return res, nil
 }
 
 func readGolden(t *testing.T, name string) (string, []byte) {

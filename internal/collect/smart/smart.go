@@ -113,6 +113,8 @@ func (c *Collector) Name() string { return c.name }
 // Interval has elapsed; the first call does not skip. A dial error, a
 // runner error, a failed scan, or a canceled context does not start the
 // interval, so the next poll retries instead of waiting out the hour.
+// Each scan and each disk has its own Timeout, so one stuck disk does not
+// keep the remaining disks from being read.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
@@ -128,14 +130,14 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if slot.Pinned == "" {
 		return collect.Result{Success: true, Problem: errors.New("smart: host key is not pinned")}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
 	dial := ssh.Dial{
 		Address: c.address, Port: c.port, User: c.user,
 		Signer: slot.Signer, Timeout: c.timeout, Pinned: slot.Pinned,
 	}
 	scanCmd := ssh.SmartScanCommand(c.profile)
-	res, err := c.runner.Run(ctx, dial, []string{scanCmd})
+	scanCtx, scanCancel := context.WithTimeout(ctx, c.timeout)
+	res, err := c.runner.Run(scanCtx, dial, []string{scanCmd})
+	scanCancel()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return collect.Result{}, ctx.Err()
@@ -152,7 +154,18 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	var samples []model.Sample
 	var alerts []model.Alert
 	var problem error
+	finished := true
 	for _, dev := range devs {
+		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return collect.Result{}, err
+			}
+			finished = false
+			if problem == nil {
+				problem = fmt.Errorf("smart: %w", err)
+			}
+			break
+		}
 		if err := ssh.ValidDevice(dev.Name); err != nil {
 			if problem == nil {
 				problem = err
@@ -166,7 +179,9 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 			}
 			continue
 		}
-		one, err := c.runner.Run(ctx, dial, []string{cmd})
+		diskCtx, diskCancel := context.WithTimeout(ctx, c.timeout)
+		one, err := c.runner.Run(diskCtx, dial, []string{cmd})
+		diskCancel()
 		if err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return collect.Result{}, ctx.Err()
@@ -200,7 +215,9 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		alerts = append(alerts, Alerts(prev, disk, now, c.name, c.temp)...)
 		c.prev[disk.Name] = disk
 	}
-	c.last = now
+	if finished {
+		c.last = now
+	}
 	return collect.Result{Samples: samples, Success: true, Problem: problem, Alerts: alerts}, nil
 }
 

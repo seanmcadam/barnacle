@@ -143,8 +143,7 @@ func Run(ctx context.Context, runner ssh.Runner, req Request) (Report, error) {
 	if port == 0 {
 		port = 22
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	phaseCtx, cancel := context.WithTimeout(ctx, timeout)
 	commands := make([]string, len(steps))
 	for i, st := range steps {
 		commands[i] = st.command
@@ -153,7 +152,8 @@ func Run(ctx context.Context, runner ssh.Runner, req Request) (Report, error) {
 		Address: req.Address, Port: port, User: req.User,
 		Signer: req.Signer, Timeout: timeout, Pinned: req.Pinned,
 	}
-	res, err := runner.Run(ctx, dial, commands)
+	res, err := runner.Run(phaseCtx, dial, commands)
+	cancel()
 	if errors.Is(err, ssh.ErrHostKey) {
 		return Report{
 			Pin: req.Pinned,
@@ -197,7 +197,7 @@ func Run(ctx context.Context, runner ssh.Runner, req Request) (Report, error) {
 		}
 	}
 	if req.SMART && len(scan) > 0 {
-		diskChecks, err := readDisks(ctx, runner, dial, req, scan)
+		diskChecks, err := readDisks(ctx, runner, dial, req, scan, timeout)
 		if err != nil {
 			return Report{}, err
 		}
@@ -330,38 +330,83 @@ func scanCheck(cmd ssh.CommandResult) (Check, []parse.SmartDevice) {
 	return Check{Name: "smart-scan", Status: StatusPass, Detail: strings.Join(names, ", ")}, devs
 }
 
-func readDisks(ctx context.Context, runner ssh.Runner, dial ssh.Dial, req Request, devs []parse.SmartDevice) ([]Check, error) {
-	var checks []Check
-	for _, dev := range devs {
+func readDisks(ctx context.Context, runner ssh.Runner, dial ssh.Dial, req Request, devs []parse.SmartDevice, timeout time.Duration) ([]Check, error) {
+	checks := make([]Check, len(devs))
+	commands := make([]string, 0, len(devs))
+	index := make([]int, 0, len(devs))
+	for i, dev := range devs {
 		cmd, err := ssh.SmartDiskCommand(req.Profile, dev.Name, dev.Type)
 		if err != nil {
-			checks = append(checks, Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: err.Error(), Hint: "The device path was not a /dev name."})
+			checks[i] = Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: err.Error(), Hint: "The device path was not a /dev name."}
 			continue
 		}
-		res, err := runner.Run(ctx, dial, []string{cmd})
-		if err != nil {
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return nil, ctx.Err()
+		commands = append(commands, cmd)
+		index = append(index, i)
+	}
+	if len(commands) == 0 {
+		return compactChecks(checks), nil
+	}
+	budget := timeout * time.Duration(len(commands))
+	diskDial := dial
+	diskDial.Timeout = budget
+	diskCtx, cancel := diskPhaseContext(ctx, budget)
+	defer cancel()
+	res, err := runner.Run(diskCtx, diskDial, commands)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, ctx.Err()
+	}
+	for n, i := range index {
+		dev := devs[i]
+		cmd := commands[n]
+		if n >= len(res.Commands) {
+			detail := "no output"
+			runErr := err
+			if err != nil {
+				detail = err.Error()
 			}
-			checks = append(checks, Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: err.Error(), Hint: smartHint(req.User, "", err)})
+			checks[i] = Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: detail, Hint: smartHint(req.User, "", runErr)}
 			continue
 		}
-		if len(res.Commands) != 1 {
-			checks = append(checks, Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: "no output", Hint: smartHint(req.User, "", nil)})
-			continue
-		}
-		disk, err := parse.ParseSmartctl(res.Commands[0].Output)
-		if err != nil {
-			checks = append(checks, Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: err.Error(), Hint: "smartctl -j -a -n standby must print JSON."})
+		disk, parseErr := parse.ParseSmartctl(res.Commands[n].Output)
+		if parseErr != nil {
+			checks[i] = Check{Name: "smart:" + dev.Name, Status: StatusFail, Detail: parseErr.Error(), Hint: "smartctl -j -a -n standby must print JSON."}
 			continue
 		}
 		if disk.Skipped != "" {
-			checks = append(checks, Check{Name: "smart:" + dev.Name, Status: StatusPass, Detail: "skipped, disk in " + disk.Skipped})
+			checks[i] = Check{Name: "smart:" + dev.Name, Status: StatusPass, Detail: "skipped, disk in " + disk.Skipped}
 			continue
 		}
-		checks = append(checks, Check{Name: "smart:" + dev.Name, Status: StatusPass, Detail: cmd})
+		checks[i] = Check{Name: "smart:" + dev.Name, Status: StatusPass, Detail: cmd}
 	}
-	return checks, nil
+	return compactChecks(checks), nil
+}
+
+func compactChecks(checks []Check) []Check {
+	out := make([]Check, 0, len(checks))
+	for _, check := range checks {
+		if check.Name == "" {
+			continue
+		}
+		out = append(out, check)
+	}
+	return out
+}
+
+// diskPhaseContext gives SMART disk reads their own budget. The opening
+// preflight session may already have used the request timeout, and a
+// parent deadline from that session must not cancel the disk reads.
+// A canceled parent still stops the disk phase.
+func diskPhaseContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), timeout)
+	stop := context.AfterFunc(parent, func() {
+		if errors.Is(parent.Err(), context.Canceled) {
+			cancel()
+		}
+	})
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func shellCheck(req Request, cmd ssh.CommandResult) Check {
@@ -388,6 +433,9 @@ func smartHint(user, output string, err error) string {
 	text := strings.ToLower(output)
 	if err != nil {
 		text += " " + strings.ToLower(err.Error())
+	}
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(text, "deadline exceeded") || strings.Contains(text, "i/o timeout") {
+		return "The SMART check timed out. Retry preflight after the host and disks respond."
 	}
 	line := ssh.SudoersLine(user)
 	if strings.Contains(text, "password") || strings.Contains(text, "askpass") || strings.Contains(text, "terminal is required") {

@@ -108,6 +108,11 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 	if runner == nil {
 		runner = ssh.ClientRunner{}
 	}
+	timeout := 15 * time.Second
+	if form.SMART {
+		// Disk reads get their own budget after the opening session.
+		extendWriteDeadline(w, 2*time.Minute)
+	}
 	report, err := preflight.Run(r.Context(), runner, preflight.Request{
 		Address: form.Address,
 		Port:    form.Port,
@@ -118,7 +123,7 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 		Public:  pub,
 		From:    form.From,
 		SMART:   form.SMART,
-		Timeout: 15 * time.Second,
+		Timeout: timeout,
 	})
 	if err != nil {
 		s.preflightError(w, r, http.StatusBadRequest, form, err.Error())
@@ -158,6 +163,10 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 	page.Polling = polling
 	page.CSRF = s.csrfToken(w, r)
 	s.render(w, "preflight", page)
+}
+
+func extendWriteDeadline(w http.ResponseWriter, d time.Duration) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
 }
 
 func (s *Server) preflightError(w http.ResponseWriter, r *http.Request, status int, form preflightForm, msg string) {
