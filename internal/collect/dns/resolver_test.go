@@ -304,7 +304,7 @@ func startTruncatingDNS(t *testing.T, addr string) *truncatingDNS {
 }
 
 func serveDNSTCP(conn net.Conn, server *truncatingDNS) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 	var hdr [2]byte
 	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
