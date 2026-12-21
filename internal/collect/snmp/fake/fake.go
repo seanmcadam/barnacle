@@ -20,22 +20,26 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 )
 
-// Snapshot is one poll of an agent.
+// Snapshot is one poll of an agent. IfNameErr and IfDescrErr fail that walk.
 type Snapshot struct {
-	IfName    map[int]string
-	IfDescr   map[int]string
-	InOctets  map[int]uint64
-	OutOctets map[int]uint64
-	InErrors  map[int]uint64
-	OutErrors map[int]uint64
+	IfName     map[int]string
+	IfDescr    map[int]string
+	IfNameErr  error
+	IfDescrErr error
+	InOctets   map[int]uint64
+	OutOctets  map[int]uint64
+	InErrors   map[int]uint64
+	OutErrors  map[int]uint64
 }
 
 // Dialer returns snapshots in order. Gets records every Get OID list.
+// Walks records every Walk OID.
 type Dialer struct {
 	mu    sync.Mutex
 	snaps []Snapshot
 	n     int
 	Gets  [][]string
+	Walks []string
 	Err   error
 }
 
@@ -74,11 +78,20 @@ func (c *client) Walk(ctx context.Context, oid string) ([]snmp.Var, error) {
 		return nil, err
 	}
 	base := strings.TrimPrefix(oid, ".")
+	c.dialer.mu.Lock()
+	c.dialer.Walks = append(c.dialer.Walks, base)
+	c.dialer.mu.Unlock()
 	var src map[int]string
 	switch base {
 	case snmp.OIDIfName:
+		if c.snap.IfNameErr != nil {
+			return nil, c.snap.IfNameErr
+		}
 		src = c.snap.IfName
 	case snmp.OIDIfDescr:
+		if c.snap.IfDescrErr != nil {
+			return nil, c.snap.IfDescrErr
+		}
 		src = c.snap.IfDescr
 	default:
 		return nil, nil

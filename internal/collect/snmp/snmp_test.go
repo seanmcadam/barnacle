@@ -9,6 +9,7 @@ package snmp_test
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -234,7 +235,218 @@ func TestPartialInterface(t *testing.T) {
 	})
 }
 
+func TestResolveWalkFallback(t *testing.T) {
+	ifNameErr := errors.New("ifName walk failed")
+	ifDescrErr := errors.New("ifDescr walk failed")
+
+	t.Run("snmp: an ifName walk error falls back to ifDescr", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		clk := clock.NewFake(now)
+		d := fake.New(
+			fake.Snapshot{
+				IfNameErr: ifNameErr,
+				IfDescr:   map[int]string{1: "eth0"},
+				InOctets:  map[int]uint64{1: 1000},
+				OutOctets: map[int]uint64{1: 0},
+				InErrors:  map[int]uint64{1: 0},
+				OutErrors: map[int]uint64{1: 0},
+			},
+			fake.Snapshot{
+				IfNameErr: ifNameErr,
+				IfDescr:   map[int]string{1: "eth0"},
+				InOctets:  map[int]uint64{1: 2500},
+				OutOctets: map[int]uint64{1: 0},
+				InErrors:  map[int]uint64{1: 0},
+				OutErrors: map[int]uint64{1: 0},
+			},
+		)
+		col := newCol(t, clk, "eth0", d)
+		first, err := col.Collect(context.Background())
+		if err != nil || first.Problem != nil || !first.Success || len(first.Samples) != 0 {
+			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if !walked(d.Walks, snmp.OIDIfName) || !walked(d.Walks, snmp.OIDIfDescr) {
+			t.Fatalf("walks = %v", d.Walks)
+		}
+		clk.Advance(10 * time.Second)
+		second, err := col.Collect(context.Background())
+		if err != nil || second.Problem != nil || !second.Success {
+			t.Fatalf("second = %+v err=%v", second, err)
+		}
+		got := sample(t, second.Samples, model.MetricIfInOctets)
+		if got.Value != 150 || got.Series.Labels[1].Value != "eth0" {
+			t.Fatalf("inbound = %+v", got)
+		}
+	})
+
+	t.Run("snmp: an ifDescr walk error keeps interfaces resolved from ifName", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		clk := clock.NewFake(now)
+		d := fake.New(
+			fake.Snapshot{
+				IfName:     map[int]string{1: "eth0"},
+				IfDescrErr: ifDescrErr,
+				InOctets:   map[int]uint64{1: 1000},
+				OutOctets:  map[int]uint64{1: 0},
+				InErrors:   map[int]uint64{1: 0},
+				OutErrors:  map[int]uint64{1: 0},
+			},
+			fake.Snapshot{
+				IfName:     map[int]string{1: "eth0"},
+				IfDescrErr: ifDescrErr,
+				InOctets:   map[int]uint64{1: 2500},
+				OutOctets:  map[int]uint64{1: 0},
+				InErrors:   map[int]uint64{1: 0},
+				OutErrors:  map[int]uint64{1: 0},
+			},
+		)
+		col := newIfaces(t, clk, d, snmp.Iface{Name: "eth0"}, snmp.Iface{Name: "wan0"})
+		first, err := col.Collect(context.Background())
+		if err != nil || !first.Success || len(first.Samples) != 0 {
+			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if first.Problem == nil || !strings.Contains(first.Problem.Error(), ifDescrErr.Error()) {
+			t.Fatalf("problem = %v", first.Problem)
+		}
+		clk.Advance(10 * time.Second)
+		second, err := col.Collect(context.Background())
+		if err != nil || !second.Success {
+			t.Fatalf("second = %+v err=%v", second, err)
+		}
+		if second.Problem == nil || !strings.Contains(second.Problem.Error(), ifDescrErr.Error()) {
+			t.Fatalf("problem = %v", second.Problem)
+		}
+		got := sample(t, second.Samples, model.MetricIfInOctets)
+		if got.Value != 150 || got.Series.Labels[1].Value != "eth0" {
+			t.Fatalf("inbound = %+v", got)
+		}
+		for _, s := range second.Samples {
+			if s.Series.Labels[1].Value == "wan0" {
+				t.Fatalf("unresolved interface produced a sample: %+v", s)
+			}
+		}
+	})
+
+	t.Run("snmp: ifName and ifDescr both resolve names", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		clk := clock.NewFake(now)
+		d := fake.New(
+			fake.Snapshot{
+				IfName:    map[int]string{1: "eth0"},
+				IfDescr:   map[int]string{2: "wan0"},
+				InOctets:  map[int]uint64{1: 1000, 2: 4000},
+				OutOctets: map[int]uint64{1: 0, 2: 0},
+				InErrors:  map[int]uint64{1: 0, 2: 0},
+				OutErrors: map[int]uint64{1: 0, 2: 0},
+			},
+			fake.Snapshot{
+				IfName:    map[int]string{1: "eth0"},
+				IfDescr:   map[int]string{2: "wan0"},
+				InOctets:  map[int]uint64{1: 2500, 2: 7000},
+				OutOctets: map[int]uint64{1: 0, 2: 0},
+				InErrors:  map[int]uint64{1: 0, 2: 0},
+				OutErrors: map[int]uint64{1: 0, 2: 0},
+			},
+		)
+		col := newIfaces(t, clk, d, snmp.Iface{Name: "eth0"}, snmp.Iface{Name: "wan0"})
+		first, err := col.Collect(context.Background())
+		if err != nil || first.Problem != nil || !first.Success || len(first.Samples) != 0 {
+			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if !walked(d.Walks, snmp.OIDIfName) || !walked(d.Walks, snmp.OIDIfDescr) {
+			t.Fatalf("walks = %v", d.Walks)
+		}
+		clk.Advance(10 * time.Second)
+		second, err := col.Collect(context.Background())
+		if err != nil || second.Problem != nil || !second.Success {
+			t.Fatalf("second = %+v err=%v", second, err)
+		}
+		got := map[string]float64{}
+		for _, s := range second.Samples {
+			if s.Series.Name == model.MetricIfInOctets {
+				got[s.Series.Labels[1].Value] = s.Value
+			}
+		}
+		if got["eth0"] != 150 || got["wan0"] != 300 {
+			t.Fatalf("inbound = %+v", got)
+		}
+	})
+
+	t.Run("snmp: ifName and ifDescr walk errors leave no samples", func(t *testing.T) {
+		d := fake.New(fake.Snapshot{
+			IfNameErr:  ifNameErr,
+			IfDescrErr: ifDescrErr,
+			InOctets:   map[int]uint64{1: 1000},
+			OutOctets:  map[int]uint64{1: 0},
+			InErrors:   map[int]uint64{1: 0},
+			OutErrors:  map[int]uint64{1: 0},
+		})
+		col := newCol(t, clock.Real{}, "eth0", d)
+		res, err := col.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Success || res.Problem == nil || len(res.Samples) != 0 {
+			t.Fatalf("result = %+v", res)
+		}
+		if !strings.Contains(res.Problem.Error(), ifNameErr.Error()) || !strings.Contains(res.Problem.Error(), ifDescrErr.Error()) {
+			t.Fatalf("problem = %v", res.Problem)
+		}
+		if !walked(d.Walks, snmp.OIDIfName) || !walked(d.Walks, snmp.OIDIfDescr) {
+			t.Fatalf("walks = %v", d.Walks)
+		}
+		if len(d.Gets) != 0 {
+			t.Fatalf("gets = %v", d.Gets)
+		}
+	})
+
+	t.Run("snmp: walk errors keep an interface that already has an index", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		clk := clock.NewFake(now)
+		d := fake.New(
+			fake.Snapshot{
+				IfNameErr:  ifNameErr,
+				IfDescrErr: ifDescrErr,
+				InOctets:   map[int]uint64{7: 1000},
+				OutOctets:  map[int]uint64{7: 0},
+				InErrors:   map[int]uint64{7: 0},
+				OutErrors:  map[int]uint64{7: 0},
+			},
+			fake.Snapshot{
+				IfNameErr:  ifNameErr,
+				IfDescrErr: ifDescrErr,
+				InOctets:   map[int]uint64{7: 2500},
+				OutOctets:  map[int]uint64{7: 0},
+				InErrors:   map[int]uint64{7: 0},
+				OutErrors:  map[int]uint64{7: 0},
+			},
+		)
+		col := newIfaces(t, clk, d, snmp.Iface{Name: "eth0", Index: 7}, snmp.Iface{Name: "wan0"})
+		first, err := col.Collect(context.Background())
+		if err != nil || !first.Success || len(first.Samples) != 0 {
+			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if first.Problem == nil || !strings.Contains(first.Problem.Error(), ifNameErr.Error()) {
+			t.Fatalf("problem = %v", first.Problem)
+		}
+		clk.Advance(10 * time.Second)
+		second, err := col.Collect(context.Background())
+		if err != nil || !second.Success {
+			t.Fatalf("second = %+v err=%v", second, err)
+		}
+		got := sample(t, second.Samples, model.MetricIfInOctets)
+		if got.Value != 150 || got.Series.Labels[1].Value != "eth0" {
+			t.Fatalf("inbound = %+v", got)
+		}
+	})
+}
+
 func newCol(t *testing.T, clk clock.Clock, iface string, d snmp.Dialer) *snmp.Collector {
+	t.Helper()
+	return newIfaces(t, clk, d, snmp.Iface{Name: iface})
+}
+
+func newIfaces(t *testing.T, clk clock.Clock, d snmp.Dialer, ifaces ...snmp.Iface) *snmp.Collector {
 	t.Helper()
 	col, err := snmp.New(snmp.Options{
 		Name: "router",
@@ -246,7 +458,7 @@ func newCol(t *testing.T, clk clock.Clock, iface string, d snmp.Dialer) *snmp.Co
 			Timeout:   time.Second,
 			Retries:   1,
 		},
-		Interfaces: []snmp.Iface{{Name: iface}},
+		Interfaces: ifaces,
 		Dialer:     d,
 		Clock:      clk,
 	})
@@ -264,6 +476,15 @@ func snap(index int, name string, in, out, inErr, outErr uint64) fake.Snapshot {
 		InErrors:  map[int]uint64{index: inErr},
 		OutErrors: map[int]uint64{index: outErr},
 	}
+}
+
+func walked(walks []string, oid string) bool {
+	for _, walk := range walks {
+		if walk == oid {
+			return true
+		}
+	}
+	return false
 }
 
 func sample(t *testing.T, samples []model.Sample, name string) model.Sample {
