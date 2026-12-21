@@ -84,6 +84,96 @@ func TestQueryRangeRollup(t *testing.T) {
 	})
 }
 
+func TestQueryRangeRollupMinMax(t *testing.T) {
+	t.Run("prom: a day-long ping_rtt_min query returns the rollup min, not the bucket average", func(t *testing.T) {
+		start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+		f := newFixture(t, start)
+		minSeries := model.Series{
+			Name:   model.MetricPingRTTMin,
+			Labels: []model.Label{{Name: model.LabelTarget, Value: "gw"}},
+		}
+		maxSeries := model.Series{
+			Name:   model.MetricPingRTTMax,
+			Labels: []model.Label{{Name: model.LabelTarget, Value: "gw"}},
+		}
+		avgSeries := model.Series{
+			Name:   model.MetricPingRTTAvg,
+			Labels: []model.Label{{Name: model.LabelTarget, Value: "gw"}},
+		}
+		err := f.store.AppendSamples(context.Background(), []model.Sample{
+			{Series: minSeries, Time: start, Value: 10},
+			{Series: minSeries, Time: start.Add(time.Minute), Value: 100},
+			{Series: maxSeries, Time: start, Value: 10},
+			{Series: maxSeries, Time: start.Add(time.Minute), Value: 100},
+			{Series: avgSeries, Time: start, Value: 10},
+			{Series: avgSeries, Time: start.Add(time.Minute), Value: 100},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := start.Add(24 * time.Hour)
+		gotMin := queryRangeValue(t, f.handler(t), `ping_rtt_min_ms{target="gw"}`, start, end, "300")
+		if gotMin != "10" {
+			t.Fatalf("ping_rtt_min = %q, want rollup min 10 (average would be 55)", gotMin)
+		}
+		gotMax := queryRangeValue(t, f.handler(t), `ping_rtt_max_ms{target="gw"}`, start, end, "300")
+		if gotMax != "100" {
+			t.Fatalf("ping_rtt_max = %q, want rollup max 100 (average would be 55)", gotMax)
+		}
+		gotAvg := queryRangeValue(t, f.handler(t), `ping_rtt_avg_ms{target="gw"}`, start, end, "300")
+		if gotAvg != "55" {
+			t.Fatalf("ping_rtt_avg = %q, want rollup avg 55", gotAvg)
+		}
+	})
+
+	t.Run("prom: a week-long ping_rtt_max query returns the one-hour rollup max", func(t *testing.T) {
+		start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+		f := newFixture(t, start)
+		series := model.Series{
+			Name:   model.MetricPingRTTMax,
+			Labels: []model.Label{{Name: model.LabelTarget, Value: "gw"}},
+		}
+		err := f.store.AppendSamples(context.Background(), []model.Sample{
+			{Series: series, Time: start, Value: 12},
+			{Series: series, Time: start.Add(10 * time.Minute), Value: 80},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := start.Add(7 * 24 * time.Hour)
+		got := queryRangeValue(t, f.handler(t), `ping_rtt_max_ms{target="gw"}`, start, end, "3600")
+		if got != "80" {
+			t.Fatalf("ping_rtt_max 7d = %q, want rollup max 80 (average would be 46)", got)
+		}
+	})
+}
+
+func queryRangeValue(t *testing.T, h http.Handler, query string, start, end time.Time, step string) string {
+	t.Helper()
+	q := url.Values{}
+	q.Set("query", query)
+	q.Set("start", strconv.FormatInt(start.Unix(), 10))
+	q.Set("end", strconv.FormatInt(end.Unix(), 10))
+	q.Set("step", step)
+	body := mustOK(t, h, "/api/v1/query_range?"+q.Encode())
+	var parsed struct {
+		Status string `json:"status"`
+		Data   struct {
+			Result []struct {
+				Values [][]any `json:"values"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Status != "success" || len(parsed.Data.Result) != 1 || len(parsed.Data.Result[0].Values) == 0 {
+		t.Fatalf("query_range %s\n%s", query, body)
+	}
+	val, _ := parsed.Data.Result[0].Values[0][1].(string)
+	return val
+}
+
 func TestPromInstant(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 

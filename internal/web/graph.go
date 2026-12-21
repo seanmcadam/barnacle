@@ -76,9 +76,10 @@ type chartSpec struct {
 }
 
 type chartSeries struct {
-	Label string `json:"label"`
-	Query string `json:"query"`
-	Role  string `json:"role"`
+	Label  string `json:"label"`
+	Query  string `json:"query"`
+	Role   string `json:"role"`
+	Target string `json:"target,omitempty"`
 }
 
 type grafanaCache struct {
@@ -143,7 +144,7 @@ func chartJSON(kind, span string, series []seriesView) []byte {
 		Step:  int64(step / time.Second),
 	}
 	for _, item := range series {
-		spec.Series = append(spec.Series, chartSeries{Label: item.Legend, Query: item.Query, Role: item.Role})
+		spec.Series = append(spec.Series, chartSeries{Label: item.Legend, Query: item.Query, Role: item.Role, Target: item.Target})
 	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
