@@ -16,6 +16,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/testutil"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"github.com/seanmcadam/barnacle/internal/version"
@@ -138,8 +139,15 @@ func TestHome(t *testing.T) {
 	t.Run("home: warn, degraded, or flapping is a yellow tile; down or critical is a red tile", func(t *testing.T) {
 		now := wireNow()
 		f := newFixture(t, now)
-		for _, name := range []string{"router", "pi", "disk", "ap", "cam", "dns"} {
-			f.target(name, "192.0.2.10")
+		for _, item := range []struct{ name, address string }{
+			{"router", "192.0.2.10"},
+			{"pi", "192.0.2.11"},
+			{"disk", "192.0.2.13"},
+			{"ap", "192.0.2.14"},
+			{"cam", "192.0.2.12"},
+			{"dns", "192.0.2.53"},
+		} {
+			f.target(item.name, item.address)
 		}
 		for _, name := range []string{"router", "pi", "ap", "cam", "dns"} {
 			f.sample(t, name, now, 0)
@@ -245,25 +253,14 @@ func TestHome(t *testing.T) {
 func TestTileAddress(t *testing.T) {
 	now := wireNow()
 	f := newFixture(t, now)
+	f.resolve = func(context.Context, string) (string, error) {
+		return "192.0.2.50", nil
+	}
 	f.target("router", "192.0.2.10")
 	f.cfg.Targets = append(f.cfg.Targets, config.Target{Name: "", Address: "192.0.2.20", DownAfter: 1, UpAfter: 1})
 	f.cfg.Targets = append(f.cfg.Targets, config.Target{Name: "gw", Address: "gateway.example", DownAfter: 1, UpAfter: 1})
 	f.sample(t, "router", now, 0)
 	f.sample(t, "gw", now, 0)
-	err := f.store.AppendSamples(context.Background(), []model.Sample{{
-		Series: model.Series{
-			Name: model.MetricTargetIP,
-			Labels: []model.Label{
-				{Name: model.LabelTarget, Value: "gw"},
-				{Name: model.LabelIP, Value: "192.0.2.50"},
-			},
-		},
-		Time:  now,
-		Value: 1,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	body := mustOK(t, f.handler(t), "/")
 	named := tileByReason(body, "up")
 	if !strings.Contains(named, ">router<") || !strings.Contains(named, ">192.0.2.10<") || !strings.Contains(named, `title="router 192.0.2.10"`) {
@@ -286,55 +283,70 @@ func TestTileAddress(t *testing.T) {
 	}
 }
 
-func TestLatestTargetIP(t *testing.T) {
-	now := wireNow()
-	reads := make([]int, 0, 2)
-	for _, n := range []int{3, 400} {
+func TestHomeReadsCanonicalIP(t *testing.T) {
+	t.Run(`home: LatestSample uses {target="192.0.2.1"}`, func(t *testing.T) {
+		now := wireNow()
 		f := newFixture(t, now)
-		f.target("gw", "gateway.example")
-		f.target("other", "198.51.100.8")
-		f.sample(t, "gw", now, 0)
-		f.sample(t, "other", now, 0)
-		old := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
-			{Name: model.LabelTarget, Value: "gw"},
-			{Name: model.LabelIP, Value: "192.0.2.1"},
-		}}
-		next := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
-			{Name: model.LabelTarget, Value: "gw"},
-			{Name: model.LabelIP, Value: "192.0.2.50"},
-		}}
-		samples := make([]model.Sample, 0, n+1)
-		for i := 0; i < n; i++ {
-			samples = append(samples, model.Sample{
-				Series: old,
-				Time:   now.Add(-time.Duration(n-i) * time.Hour),
-				Value:  1,
-			})
-		}
-		samples = append(samples, model.Sample{Series: next, Time: now, Value: 1})
-		if err := f.store.AppendSamples(context.Background(), samples); err != nil {
-			t.Fatal(err)
-		}
-		counter := &sampleCounter{Store: f.store}
-		f.store = counter
+		f.target("gateway", "::ffff:192.0.2.1")
+		f.sample(t, "gateway", now, 0)
+		spy := &latestSpy{Store: f.store}
+		f.store = spy
 		body := mustOK(t, f.handler(t), "/")
-		if !strings.Contains(body, ">192.0.2.50<") || strings.Contains(body, "192.0.2.1") || strings.Contains(body, "gateway.example") {
-			t.Fatalf("n=%d address\n%s", n, body)
+		if !strings.Contains(body, ">gateway<") || !strings.Contains(body, ">192.0.2.1<") {
+			t.Fatalf("tile\n%s", body)
 		}
-		if counter.targetIPQuery != 0 || counter.targetIPPoints != 0 {
-			t.Fatalf("n=%d scanned target_ip queries=%d points=%d", n, counter.targetIPQuery, counter.targetIPPoints)
+		if strings.Contains(body, "::ffff:192.0.2.1") || strings.Contains(body, `target="gateway"`) {
+			t.Fatalf("page kept a non-canonical target\n%s", body)
 		}
-		if counter.targetIPLatest != 2 {
-			t.Fatalf("n=%d latest calls %d, want 2", n, counter.targetIPLatest)
+		var got []string
+		for _, series := range spy.series {
+			if series.Name != seriesUnreachable {
+				continue
+			}
+			got = append(got, labelValue(series, model.LabelTarget))
 		}
-		if counter.lists != 1 {
-			t.Fatalf("n=%d ListSeries calls %d, want 1", n, counter.lists)
+		if len(got) != 1 || got[0] != "192.0.2.1" {
+			t.Fatalf("LatestSample targets %q, want [192.0.2.1]", got)
 		}
-		reads = append(reads, counter.targetIPLatest)
-	}
-	if reads[0] != reads[1] {
-		t.Fatalf("latest-ip reads changed with history size: %v", reads)
-	}
+	})
+
+	t.Run("home: a resolved hostname is read by its canonical IP", func(t *testing.T) {
+		now := wireNow()
+		f := newFixture(t, now)
+		f.resolve = func(context.Context, string) (string, error) {
+			return "::ffff:198.51.100.8", nil
+		}
+		f.target("gw", "gateway.example")
+		f.sample(t, "gw", now, 0)
+		spy := &latestSpy{Store: f.store}
+		f.store = spy
+		body := mustOK(t, f.handler(t), "/")
+		if !strings.Contains(body, ">198.51.100.8<") || strings.Contains(body, "gateway.example") {
+			t.Fatalf("address\n%s", body)
+		}
+		var got []string
+		for _, series := range spy.series {
+			if series.Name == seriesUnreachable {
+				got = append(got, labelValue(series, model.LabelTarget))
+			}
+			if series.Name == model.MetricTargetIP {
+				t.Fatal("home read target_ip")
+			}
+		}
+		if len(got) != 1 || got[0] != "198.51.100.8" {
+			t.Fatalf("LatestSample targets %q", got)
+		}
+	})
+}
+
+type latestSpy struct {
+	storage.Store
+	series []model.Series
+}
+
+func (s *latestSpy) LatestSample(ctx context.Context, series model.Series, end time.Time) (model.Sample, bool, error) {
+	s.series = append(s.series, series)
+	return s.Store.LatestSample(ctx, series, end)
 }
 
 func TestVersionInHeader(t *testing.T) {

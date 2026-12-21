@@ -31,13 +31,19 @@ import (
 // wrote; it does not call the collector itself.
 type stubCollector struct {
 	name string
+	id   string
 	ok   bool
 	now  time.Time
 }
 
 func (s stubCollector) Name() string { return s.name }
 
-func (s stubCollector) Identity() string { return s.name }
+func (s stubCollector) Identity() string {
+	if s.id != "" {
+		return s.id
+	}
+	return s.name
+}
 
 func (s stubCollector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -52,7 +58,7 @@ func (s stubCollector) Collect(ctx context.Context) (collect.Result, error) {
 		Samples: []model.Sample{{
 			Series: model.Series{
 				Name:   "ping_unreachable",
-				Labels: []model.Label{{Name: "target", Value: s.name}},
+				Labels: []model.Label{{Name: "target", Value: s.Identity()}},
 			},
 			Time:  s.now,
 			Value: value,
@@ -85,8 +91,8 @@ func TestSchedulerFeedsHome(t *testing.T) {
 		Clock:    clk,
 		Interval: time.Second,
 		Collectors: []collect.Collector{
-			stubCollector{name: "up", ok: true, now: now},
-			stubCollector{name: "blackhole", ok: false, now: now},
+			stubCollector{name: "up", id: "127.0.0.1", ok: true, now: now},
+			stubCollector{name: "blackhole", id: "192.0.2.1", ok: false, now: now},
 		},
 		Policies: map[string]collect.Policy{
 			"up":        {DownAfter: 1, UpAfter: 1},

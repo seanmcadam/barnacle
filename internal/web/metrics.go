@@ -22,7 +22,8 @@ import (
 // more than one family; Kind on the monitor is only the liveness probe.
 var metricFamilyOrder = []string{"Ping", "DNS", "HTTP", "Host", "SSH", "SMART", "SNMP", "Starlink"}
 
-func (s *Server) metricSections(ctx context.Context, name string, start, end time.Time) ([]sectionView, error) {
+// metricSections lists fresh samples whose target label is the canonical IP.
+func (s *Server) metricSections(ctx context.Context, target string, start, end time.Time) ([]sectionView, error) {
 	series, err := s.store.ListSeries(ctx)
 	if err != nil {
 		return nil, err
@@ -30,7 +31,7 @@ func (s *Server) metricSections(ctx context.Context, name string, start, end tim
 	grouped := make(map[string][]metricRow)
 	for _, item := range series {
 		title, ok := metricFamily(item.Name)
-		if !ok || labelValue(item, model.LabelTarget) != name {
+		if !ok || labelValue(item, model.LabelTarget) != target {
 			continue
 		}
 		sample, ok, err := s.store.LatestSample(ctx, item, end)

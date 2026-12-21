@@ -110,16 +110,32 @@ awk -v days="$days" 'BEGIN { if (!(days+0 >= 29 && days+0 <= 31)) exit 1 }' || {
   exit 1
 }
 
-# Detail pages still look up series by config name until O1-4.
-curl -fsS "http://${addr}/device/web" >/dev/null
-curl -fsS "http://${addr}/device/resolver" >/dev/null
-curl -fsS "http://${addr}/device/host" >/dev/null
+web="$(curl -fsS "http://${addr}/device/web")"
+printf '%s\n' "$web" | grep -q 'id="metrics-HTTP"'
+printf '%s\n' "$web" | grep -q 'certificate days'
+resolver="$(curl -fsS "http://${addr}/device/resolver")"
+printf '%s\n' "$resolver" | grep -q 'id="metrics-DNS"'
+host="$(curl -fsS "http://${addr}/device/host")"
+printf '%s\n' "$host" | grep -q 'id="metrics-Host"'
+printf '%s\n' "$host" | grep -q 'memory total bytes'
 
 compose stop barnacle
 dump="$(compose run --rm -T --no-deps barnacle dump)"
 printf '%s\n' "$dump"
-printf '%s\n' "$dump" | grep -F 'device target=web state=up'
-printf '%s\n' "$dump" | grep -F 'device target=resolver state=up'
+printf '%s\n' "$dump" | grep -F 'device target=127.0.0.11 state=up'
+printf '%s\n' "$dump" | grep -F 'device target=127.0.0.1 state=up'
 # The dump prints the sample time between the target and the value.
-printf '%s\n' "$dump" | grep -E 'sample series=http_ok target=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ .* value=1$'
+http_ip="$(printf '%s\n' "$dump" | sed -n 's/.*sample series=http_ok target=\([0-9.]*\) .*/\1/p' | head -n 1)"
+if [ -z "$http_ip" ]; then
+  echo "web check has no http_ok sample" >&2
+  exit 1
+fi
+printf '%s\n' "$dump" | grep -F "device target=${http_ip} state=up"
+printf '%s\n' "$dump" | grep -E "sample series=http_ok target=${http_ip} .* value=1$"
 printf '%s\n' "$dump" | grep -E 'sample series=dns_ok target=127\.0\.0\.11 .* value=1$'
+if printf '%s\n' "$dump" | grep -q 'device target=web ' \
+  || printf '%s\n' "$dump" | grep -q 'device target=resolver ' \
+  || printf '%s\n' "$dump" | grep -q 'device target=host '; then
+  echo "dump still prints config names" >&2
+  exit 1
+fi

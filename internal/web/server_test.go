@@ -19,6 +19,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/auth"
 	"github.com/seanmcadam/barnacle/internal/auth/none"
 	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
@@ -35,6 +36,7 @@ type fixture struct {
 	extra      []StatusItem
 	authn      auth.Authenticator
 	login      auth.Login
+	resolve    func(context.Context, string) (string, error)
 }
 
 func newFixture(t *testing.T, now time.Time) *fixture {
@@ -74,6 +76,7 @@ func (f *fixture) handler(t *testing.T) http.Handler {
 		Auth:       f.authn,
 		Login:      f.login,
 		Extra:      f.extra,
+		Resolve:    f.resolve,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -90,12 +93,50 @@ func (f *fixture) target(name, address string) {
 	})
 }
 
+// identity is the canonical IP a configured monitor is stored under.
+// A hostname uses the fixture resolver when one is set. Otherwise the
+// config name is kept so a test that has not resolved it stays explicit.
+func (f *fixture) identity(name string) string {
+	for _, monitor := range f.cfg.Monitors() {
+		if monitor.Name != name {
+			continue
+		}
+		if monitor.Kind == config.KindHost {
+			return collect.HostIdentity
+		}
+		if ip := collect.LiteralIdentity(monitor.Address); ip != "" {
+			return ip
+		}
+		if f.resolve != nil {
+			ip, err := f.resolve(context.Background(), monitor.Address)
+			if err == nil {
+				if canon, err := model.CanonicalIP(ip); err == nil {
+					return canon
+				}
+			}
+		}
+		return name
+	}
+	if ip := collect.LiteralIdentity(name); ip != "" {
+		return ip
+	}
+	return name
+}
+
+func (f *fixture) storeTarget(target string) string {
+	device, iface, ok := model.SplitLinkTarget(target)
+	if !ok {
+		return f.identity(target)
+	}
+	return model.LinkTarget(f.identity(device), iface)
+}
+
 func (f *fixture) sample(t *testing.T, name string, at time.Time, unreachable float64) {
 	t.Helper()
 	err := f.store.AppendSamples(context.Background(), []model.Sample{{
 		Series: model.Series{
 			Name:   seriesUnreachable,
-			Labels: []model.Label{{Name: labelTarget, Value: name}},
+			Labels: []model.Label{{Name: labelTarget, Value: f.identity(name)}},
 		},
 		Time:  at,
 		Value: unreachable,
@@ -107,6 +148,7 @@ func (f *fixture) sample(t *testing.T, name string, at time.Time, unreachable fl
 
 func (f *fixture) outage(t *testing.T, outage model.Outage) {
 	t.Helper()
+	outage.Target = f.storeTarget(outage.Target)
 	if err := f.store.PutOutage(context.Background(), outage); err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +156,7 @@ func (f *fixture) outage(t *testing.T, outage model.Outage) {
 
 func (f *fixture) alert(t *testing.T, al model.Alert) {
 	t.Helper()
+	al.Target = f.identity(al.Target)
 	if err := f.store.AppendAlerts(context.Background(), []model.Alert{al}); err != nil {
 		t.Fatal(err)
 	}

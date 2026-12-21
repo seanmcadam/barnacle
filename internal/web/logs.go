@@ -128,8 +128,9 @@ func (s *Server) linkRows(ctx context.Context, device string) ([]linkRow, error)
 		if target.Name != device || target.SNMP == nil {
 			continue
 		}
+		key := s.targetKey(target.Address)
 		for _, iface := range target.SNMP.Interfaces {
-			state, err := s.linkState(ctx, model.LinkTarget(target.Name, iface.Name))
+			state, err := s.linkState(ctx, model.LinkTarget(key, iface.Name))
 			if err != nil {
 				return nil, err
 			}
@@ -145,8 +146,9 @@ func (s *Server) allLinks(ctx context.Context) ([]namedLink, error) {
 		if target.SNMP == nil {
 			continue
 		}
+		key := s.targetKey(target.Address)
 		for _, iface := range target.SNMP.Interfaces {
-			state, err := s.linkState(ctx, model.LinkTarget(target.Name, iface.Name))
+			state, err := s.linkState(ctx, model.LinkTarget(key, iface.Name))
 			if err != nil {
 				return nil, err
 			}

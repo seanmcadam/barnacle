@@ -81,21 +81,21 @@ func TestCheckDetailSections(t *testing.T) {
 	f := newFixture(t, now)
 	f.cfg.Checks = []config.Check{
 		{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.test", Type: "A", Timeout: "5s"},
-		{Name: "wiki", Kind: config.KindHTTP, URL: "https://wiki.example/", Timeout: "5s", Status: []int{200}},
+		{Name: "wiki", Kind: config.KindHTTP, URL: "https://192.0.2.80/", Timeout: "5s", Status: []int{200}},
 	}
 	f.cfg.Host.Enabled = true
 	err := f.store.AppendSamples(context.Background(), []model.Sample{
-		{Series: model.Series{Name: model.MetricDNSLookup, Labels: []model.Label{{Name: model.LabelTarget, Value: "resolver"}}}, Time: now, Value: 4.5},
-		{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "resolver"}}}, Time: now, Value: 1},
-		{Series: model.Series{Name: model.MetricProbeFail, Labels: []model.Label{{Name: model.LabelTarget, Value: "resolver"}}}, Time: now, Value: 0},
-		{Series: model.Series{Name: model.MetricHTTPTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 12.5},
-		{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 200},
-		{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 1},
-		{Series: model.Series{Name: model.MetricHTTPCertDays, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 30},
-		{Series: model.Series{Name: model.MetricHTTPCertValid, Labels: []model.Label{{Name: model.LabelTarget, Value: "wiki"}}}, Time: now, Value: 1},
-		{Series: model.Series{Name: model.MetricHostCPU, Labels: []model.Label{{Name: model.LabelTarget, Value: "host"}}}, Time: now, Value: 4},
-		{Series: model.Series{Name: model.MetricHostTemp, Labels: []model.Label{{Name: model.LabelTarget, Value: "host"}, {Name: model.LabelZone, Value: "cpu-thermal"}}}, Time: now, Value: 47.5},
-		{Series: model.Series{Name: model.MetricHostMemTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "host"}}}, Time: now, Value: 16777216},
+		{Series: model.Series{Name: model.MetricDNSLookup, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}}}, Time: now, Value: 4.5},
+		{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricProbeFail, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}}}, Time: now, Value: 0},
+		{Series: model.Series{Name: model.MetricHTTPTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 12.5},
+		{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 200},
+		{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricHTTPCertDays, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 30},
+		{Series: model.Series{Name: model.MetricHTTPCertValid, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricHostCPU, Labels: []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}}}, Time: now, Value: 4},
+		{Series: model.Series{Name: model.MetricHostTemp, Labels: []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}, {Name: model.LabelZone, Value: "cpu-thermal"}}}, Time: now, Value: 47.5},
+		{Series: model.Series{Name: model.MetricHostMemTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}}}, Time: now, Value: 16777216},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -130,13 +130,13 @@ func TestDeviceCollectorMetrics(t *testing.T) {
 	}}
 	f.sample(t, "router", now, 0)
 	err := f.store.AppendSamples(context.Background(), []model.Sample{
-		{Series: model.Series{Name: model.MetricLoad1, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 1.25},
-		{Series: model.Series{Name: model.MetricCPUPercent, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 37},
-		{Series: model.Series{Name: model.MetricMemUsedBytes, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 4096},
-		{Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now, Value: 2048},
-		{Series: model.Series{Name: model.MetricSmartTemperatureC, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}, {Name: model.LabelDisk, Value: "sda"}}}, Time: now, Value: 41},
-		{Series: model.Series{Name: model.MetricSmartHealthOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}, {Name: model.LabelDisk, Value: "sda"}}}, Time: now, Value: 1},
-		{Series: model.Series{Name: model.MetricHostCPU, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}}, Time: now, Value: 12},
+		{Series: model.Series{Name: model.MetricLoad1, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}}}, Time: now, Value: 1.25},
+		{Series: model.Series{Name: model.MetricCPUPercent, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}}}, Time: now, Value: 37},
+		{Series: model.Series{Name: model.MetricMemUsedBytes, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}}}, Time: now, Value: 4096},
+		{Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now, Value: 2048},
+		{Series: model.Series{Name: model.MetricSmartTemperatureC, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}, {Name: model.LabelDisk, Value: "sda"}}}, Time: now, Value: 41},
+		{Series: model.Series{Name: model.MetricSmartHealthOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}, {Name: model.LabelDisk, Value: "sda"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricHostCPU, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}}}, Time: now, Value: 12},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +156,39 @@ func TestDeviceCollectorMetrics(t *testing.T) {
 	}
 	if strings.Contains(body, `<p class="mode">Status</p>`) {
 		t.Fatalf("detail hardcoded Status\n%s", body)
+	}
+}
+
+func TestDetailReadsCanonicalIP(t *testing.T) {
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.target("router", "::ffff:192.0.2.10")
+	f.sample(t, "router", now, 0)
+	f.outage(t, model.Outage{Target: "router", Start: now.Add(-time.Hour), End: now.Add(-30 * time.Minute)})
+	err := f.store.AppendSamples(context.Background(), []model.Sample{{
+		Series: model.Series{Name: model.MetricPingRTTAvg, Labels: []model.Label{{Name: model.LabelTarget, Value: "router"}}},
+		Time:   now,
+		Value:  999,
+	}, {
+		Series: model.Series{Name: model.MetricPingRTTAvg, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.10"}}},
+		Time:   now,
+		Value:  3.5,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.PutOutage(context.Background(), model.Outage{Target: "router", Start: now.Add(-2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	body := mustOK(t, f.handler(t), "/device/router")
+	if !strings.Contains(body, "3.5") || strings.Contains(body, "999") {
+		t.Fatalf("detail did not read the canonical IP\n%s", body)
+	}
+	if strings.Contains(body, ">open<") {
+		t.Fatalf("name-keyed outage leaked onto the detail page\n%s", body)
+	}
+	if !strings.Contains(body, "30m0s") {
+		t.Fatalf("canonical outage missing\n%s", body)
 	}
 }
 
@@ -262,7 +295,7 @@ func TestStarlinkObstructionPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.store.PutBlob(context.Background(), model.Blob{
-		Target: "dish", Kind: model.BlobStarlinkMap, Time: now, Data: payload,
+		Target: "192.168.100.1", Kind: model.BlobStarlinkMap, Time: now, Data: payload,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +304,7 @@ func TestStarlinkObstructionPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.store.PutBlob(context.Background(), model.Blob{
-		Target: "dish", Kind: model.BlobStarlinkInfo, Time: now, Data: info,
+		Target: "192.168.100.1", Kind: model.BlobStarlinkInfo, Time: now, Data: info,
 	}); err != nil {
 		t.Fatal(err)
 	}

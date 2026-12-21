@@ -46,7 +46,7 @@ if [ "$code" != "200" ]; then
   cat "$home" >&2
   exit 1
 fi
-for part in 'id="status"' 'id="uplink"' 'id="bandwidth"' 'id="devices"' 'blackhole'; do
+for part in 'id="status"' 'id="uplink"' 'id="bandwidth"' 'id="devices"' 'tile-red' 'data-reason="down"' 'blackhole' 'No series yet.'; do
   if ! grep -q -F "$part" "$home"; then
     echo "home page missing $part" >&2
     cat "$home" >&2
@@ -61,11 +61,23 @@ sleep 3
 compose stop barnacle
 out="$(compose run --rm -T --no-deps barnacle dump)"
 printf '%s\n' "$out"
-# Dump still prints device rows by config name until O1-4. Sample labels
-# and the outage log already use the canonical IP.
-printf '%s\n' "$out" | grep -E 'sample series=ping_rtt_avg_ms target=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
+printf '%s\n' "$out" | grep -F 'device target=192.0.2.1 state=down'
+printf '%s\n' "$out" | grep -F 'outage target=192.0.2.1'
 printf '%s\n' "$out" | grep -F 'sample series=ping_unreachable target=192.0.2.1'
-if printf '%s\n' "$out" | grep -q 'sample series=ping_rtt_avg_ms target=up'; then
-  echo "ping series still labeled with the config name" >&2
+# The answering target is the hostname "answer". Its device row and
+# samples use the canonical IP, and it has no outage.
+up_ip="$(printf '%s\n' "$out" | sed -n 's/.*sample series=ping_rtt_avg_ms target=\([0-9.]*\) .*/\1/p' | head -n 1)"
+if [ -z "$up_ip" ]; then
+  echo "answering target has no RTT sample" >&2
+  exit 1
+fi
+printf '%s\n' "$out" | grep -F "device target=${up_ip} state=up"
+printf '%s\n' "$out" | grep -F "sample series=ping_rtt_avg_ms target=${up_ip}"
+if printf '%s\n' "$out" | grep -q "outage target=${up_ip} "; then
+  echo "up target has an outage" >&2
+  exit 1
+fi
+if printf '%s\n' "$out" | grep -q 'device target=up ' || printf '%s\n' "$out" | grep -q 'device target=blackhole '; then
+  echo "dump still prints config names" >&2
   exit 1
 fi

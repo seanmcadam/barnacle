@@ -38,10 +38,13 @@ func TestHomeGraphs(t *testing.T) {
 		f.target("pi", "192.0.2.2")
 		body := mustOK(t, f.handler(t), "/")
 		uplink := between(body, `id="uplink"`, `</section>`)
-		for _, part := range []string{"gw min", "gw avg", "gw max", "gw loss", `data-target="gw"`} {
+		for _, part := range []string{"gw min", "gw avg", "gw max", "gw loss", `data-target="gw"`, "192.0.2.1"} {
 			if !strings.Contains(uplink, part) {
 				t.Fatalf("uplink missing %q\n%s", part, uplink)
 			}
+		}
+		if strings.Contains(uplink, `target=&#34;gw&#34;`) {
+			t.Fatalf("uplink query still uses the config name\n%s", uplink)
 		}
 		if strings.Contains(uplink, "pi ") {
 			t.Fatalf("status device leaked\n%s", uplink)
@@ -59,10 +62,13 @@ func TestHomeGraphs(t *testing.T) {
 		}
 		body := mustOK(t, f.handler(t), "/")
 		band := between(body, `id="bandwidth"`, `</section>`)
-		for _, part := range []string{"router eth0 in", "router eth0 out", `data-interface="eth0"`, `data-metric="in"`, `data-metric="out"`} {
+		for _, part := range []string{"router eth0 in", "router eth0 out", `data-interface="eth0"`, `data-metric="in"`, `data-metric="out"`, "192.0.2.10"} {
 			if !strings.Contains(band, part) {
 				t.Fatalf("bandwidth missing %q\n%s", part, band)
 			}
+		}
+		if strings.Contains(band, `target=&#34;router&#34;`) {
+			t.Fatalf("bandwidth query still uses the config name\n%s", band)
 		}
 		uplink := between(body, `id="uplink"`, `</section>`)
 		if strings.Contains(uplink, "eth0") {

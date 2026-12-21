@@ -96,6 +96,9 @@ type Options struct {
 	Transport probe.Transport
 	// Password installs an SSH monitoring key. Nil dials with a password.
 	Password ssh.PasswordRunner
+	// Resolve turns a hostname into an IP. Nil uses the host resolver.
+	// IP literals never reach Resolve. The result is canonicalized.
+	Resolve func(context.Context, string) (string, error)
 }
 
 // Server serves the web UI. It reads the store and does not poll.
@@ -120,6 +123,9 @@ type Server struct {
 	transport  probe.Transport
 	limiter    *probe.Limiter
 	held       probeHold
+	resolve    func(context.Context, string) (string, error)
+	keysMu     sync.Mutex
+	resolved   map[string]resolvedAddr
 	mu         sync.RWMutex
 	saveMu     sync.Mutex
 	reach      grafanaCache
@@ -167,6 +173,7 @@ func New(opt Options) (*Server, error) {
 		apply:      opt.Apply,
 		configs:    opt.Configs,
 		transport:  opt.Transport,
+		resolve:    opt.Resolve,
 		limiter:    probe.NewLimiter(probe.RateWindow, clk),
 		tmpl:       tmpl,
 		static:     http.FileServer(http.FS(sub)),

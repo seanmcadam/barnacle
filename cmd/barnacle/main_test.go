@@ -252,11 +252,11 @@ func TestDumpOutage(t *testing.T) {
 	}
 	start := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 	ctx := context.Background()
-	if err := store.PutOutage(ctx, model.Outage{Target: "blackhole", Start: start}); err != nil {
+	if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: start}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.AppendSamples(ctx, []model.Sample{{
-		Series: ping.Series(ping.SeriesUnreachable, "up"),
+		Series: ping.Series(ping.SeriesUnreachable, "127.0.0.1"),
 		Time:   start,
 		Value:  0,
 	}}); err != nil {
@@ -264,7 +264,7 @@ func TestDumpOutage(t *testing.T) {
 	}
 	if err := store.AppendAlerts(ctx, []model.Alert{{
 		Time:    start,
-		Target:  "blackhole",
+		Target:  "192.0.2.1",
 		Name:    "updown",
 		State:   model.StateCritical,
 		Message: "down",
@@ -286,17 +286,17 @@ func TestDumpOutage(t *testing.T) {
 	}
 	got := stdout.String()
 	for _, part := range []string{
-		"device target=up state=up",
-		"device target=blackhole state=down",
-		"outage target=blackhole start=2026-12-10T17:00:00Z end=- duration=-",
-		"alert time=2026-12-10T17:00:00Z target=blackhole name=updown state=critical message=down",
-		"sample series=ping_unreachable target=up time=2026-12-10T17:00:00Z value=0",
+		"device target=127.0.0.1 state=up",
+		"device target=192.0.2.1 state=down",
+		"outage target=192.0.2.1 start=2026-12-10T17:00:00Z end=- duration=-",
+		"alert time=2026-12-10T17:00:00Z target=192.0.2.1 name=updown state=critical message=down",
+		"sample series=ping_unreachable target=127.0.0.1 time=2026-12-10T17:00:00Z value=0",
 	} {
 		if !strings.Contains(got, part) {
 			t.Fatalf("dump %q missing %q", got, part)
 		}
 	}
-	if strings.Contains(got, "outage target=up ") {
+	if strings.Contains(got, "outage target=127.0.0.1 ") {
 		t.Fatalf("up target has an outage:\n%s", got)
 	}
 }

@@ -80,7 +80,7 @@ func TestDumpDoesNotRewriteConfigOrCreateKeys(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "device target=gateway state=up") {
+	if !strings.Contains(stdout.String(), "device target=192.0.2.1 state=up") {
 		t.Fatalf("stdout %q", stdout.String())
 	}
 	got, err := os.ReadFile(path)
@@ -206,7 +206,7 @@ func TestDumpPrintsLogsTrapsAlertsAndLatestSample(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
 	start := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
-	series := model.Series{Name: "ping_rtt_avg_ms", Labels: []model.Label{{Name: model.LabelTarget, Value: "gateway"}}}
+	series := model.Series{Name: "ping_rtt_avg_ms", Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.1"}}}
 	if err := store.AppendSamples(ctx, []model.Sample{
 		{Series: series, Time: start, Value: 1.5},
 		{Series: series, Time: start.Add(time.Minute), Value: 2.25},
@@ -214,9 +214,9 @@ func TestDumpPrintsLogsTrapsAlertsAndLatestSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.AppendAlerts(ctx, []model.Alert{
-		{Time: start, Target: "gateway", Name: "latency", State: model.StateWarn, Message: "high"},
+		{Time: start, Target: "192.0.2.1", Name: "latency", State: model.StateWarn, Message: "high"},
 		{Time: start.Add(time.Minute), Target: "nas", Name: "disk", State: model.StateCritical, Message: "full"},
-		{Time: start.Add(2 * time.Minute), Target: "gateway", Name: "latency", State: model.StateRecovered, Message: "ok"},
+		{Time: start.Add(2 * time.Minute), Target: "192.0.2.1", Name: "latency", State: model.StateRecovered, Message: "ok"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestDumpPrintsLogsTrapsAlertsAndLatestSample(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutOutage(ctx, model.Outage{Target: "gateway/eth0", Start: start}); err != nil {
+	if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1/eth0", Start: start}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -248,20 +248,78 @@ func TestDumpPrintsLogsTrapsAlertsAndLatestSample(t *testing.T) {
 	}
 	got := out.String()
 	want := strings.Join([]string{
-		"device target=gateway state=up",
-		"alert time=2026-12-10T17:02:00Z target=gateway name=latency state=recovered message=ok",
+		"device target=192.0.2.1 state=up",
+		"alert time=2026-12-10T17:02:00Z target=192.0.2.1 name=latency state=recovered message=ok",
 		"alert time=2026-12-10T17:01:00Z target=nas name=disk state=critical message=full",
 		"log time=2026-12-10T17:00:00Z host=pi facility=16 severity=3 message=link down",
 		"log time=2026-12-10T17:01:00Z host=nas facility=1 severity=4 message=warn",
 		"trap time=2026-12-10T17:00:00Z source=192.0.2.1 oid=1.3.6.1.6.3.1.1.5.3 name=linkDown 1.3.6.1.2.1.2.2.1.1.2=2",
-		"interface device=gateway name=eth0 state=down",
-		"outage target=gateway/eth0 start=2026-12-10T17:00:00Z end=- duration=-",
-		"sample series=ping_rtt_avg_ms target=gateway time=2026-12-10T17:01:00Z value=2.25",
+		"interface device=192.0.2.1 name=eth0 state=down",
+		"outage target=192.0.2.1/eth0 start=2026-12-10T17:00:00Z end=- duration=-",
+		"sample series=ping_rtt_avg_ms target=192.0.2.1 time=2026-12-10T17:01:00Z value=2.25",
 		"",
 	}, "\n")
 	if got != want {
 		t.Fatalf("dump\n%s\nwant\n%s", got, want)
 	}
+}
+
+func TestDumpPrintsCanonicalIP(t *testing.T) {
+	t.Run("dump: devices and samples print the canonical IP", func(t *testing.T) {
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		ctx := context.Background()
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		v4 := model.Series{Name: "ping_rtt_avg_ms", Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.1"}}}
+		v6 := model.Series{Name: "ping_unreachable", Labels: []model.Label{{Name: model.LabelTarget, Value: "2001:db8::1"}}}
+		if err := store.AppendSamples(ctx, []model.Sample{
+			{Series: v4, Time: when, Value: 2.5},
+			{Series: v6, Time: when, Value: 0},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1/eth0", Start: when}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.Targets = []config.Target{
+			{
+				Name:    "gateway",
+				Address: "::ffff:192.0.2.1",
+				SNMP:    &config.SNMP{Interfaces: []config.Interface{{Name: "eth0"}}},
+			},
+			{Name: "edge", Address: "2001:0db8:0000:0000:0000:0000:0000:0001"},
+		}
+		var out bytes.Buffer
+		if err := writeDump(&out, store, cfg); err != nil {
+			t.Fatal(err)
+		}
+		got := out.String()
+		for _, part := range []string{
+			"device target=192.0.2.1 state=down",
+			"outage target=192.0.2.1 start=2026-12-10T17:00:00Z end=- duration=-",
+			"device target=2001:db8::1 state=up",
+			"interface device=192.0.2.1 name=eth0 state=down",
+			"outage target=192.0.2.1/eth0 start=2026-12-10T17:00:00Z end=- duration=-",
+			"sample series=ping_rtt_avg_ms target=192.0.2.1 time=2026-12-10T17:00:00Z value=2.5",
+			"sample series=ping_unreachable target=2001:db8::1 time=2026-12-10T17:00:00Z value=0",
+		} {
+			if !strings.Contains(got, part) {
+				t.Fatalf("dump missing %q\n%s", part, got)
+			}
+		}
+		for _, part := range []string{"target=gateway", "target=edge", "::ffff:192.0.2.1", "2001:0db8:"} {
+			if strings.Contains(got, part) {
+				t.Fatalf("dump kept %q\n%s", part, got)
+			}
+		}
+	})
 }
 
 func TestDumpStreamsHistoryWithoutBulkLoads(t *testing.T) {
