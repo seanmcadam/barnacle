@@ -820,7 +820,7 @@ func saveTarget(t *testing.T, h http.Handler, token string, form url.Values) {
 
 func assertUplink(t *testing.T, cfg config.Config, legends ...string) {
 	t.Helper()
-	series := uplinkSeries(cfg)
+	series := uplinkSeries(cfg, nil)
 	if len(series) != len(legends) {
 		t.Fatalf("series %+v", series)
 	}

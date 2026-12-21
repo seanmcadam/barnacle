@@ -36,7 +36,7 @@ func TestLogsPage(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.PutOutage(ctx, model.Outage{Target: model.LinkTarget("switch", "lo"), Start: now}); err != nil {
+	if err := f.store.PutOutage(ctx, model.Outage{Target: model.LinkTarget("192.0.2.9", "lo"), Start: now}); err != nil {
 		t.Fatal(err)
 	}
 	body := mustOK(t, f.handler(t), "/logs")
@@ -58,9 +58,9 @@ func TestLogsPage(t *testing.T) {
 func TestLogsSkipsTargetIPHistory(t *testing.T) {
 	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
 	f := newFixture(t, now)
-	f.target("gw", "gateway.example")
+	f.target("gw", "192.0.2.50")
 	series := model.Series{Name: model.MetricTargetIP, Labels: []model.Label{
-		{Name: model.LabelTarget, Value: "gw"},
+		{Name: model.LabelTarget, Value: "192.0.2.50"},
 		{Name: model.LabelIP, Value: "192.0.2.50"},
 	}}
 	const n = 400

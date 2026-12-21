@@ -95,34 +95,27 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 
 	cfg := s.config()
 	monitors := cfg.Monitors()
-	var ips map[string][]model.Series
-	if len(monitors) > 0 {
-		series, err := s.store.ListSeries(ctx)
-		if err != nil {
-			return homeView{}, err
-		}
-		ips = indexTargetIP(series)
-	}
 	tiles := make([]tileView, 0, len(monitors))
 	collectorsOK := true
 	for _, monitor := range monitors {
-		outages, err := s.store.ListOutages(ctx, monitor.Name)
+		key := s.monitorKey(monitor)
+		outages, err := s.store.ListOutages(ctx, key)
 		if err != nil {
 			return homeView{}, err
 		}
-		sample, fresh, err := s.latestSample(ctx, monitor.Name, failSeries(monitor.Kind), sampleStart, sampleEnd)
+		sample, fresh, err := s.latestSample(ctx, key, failSeries(monitor.Kind), sampleStart, sampleEnd)
 		if err != nil {
 			return homeView{}, err
 		}
 		if !fresh {
 			collectorsOK = false
 		}
-		tile := classify(monitor.Name, now, outages, latest, sample, fresh)
-		resolved, err := s.lastIP(ctx, ips[monitor.Name])
-		if err != nil {
-			return homeView{}, err
+		tile := classify(monitor.Name, key, now, outages, latest, sample, fresh)
+		shown := monitor.Address
+		if key != "" {
+			shown = key
 		}
-		tile.Name, tile.Addr, tile.Title = tileText(monitor.Name, monitor.Address, resolved)
+		tile.Name, tile.Addr, tile.Title = tileText(monitor.Name, shown, "")
 		tile.Mode = monitor.Display
 		if tile.Mode == "" {
 			tile.Mode = "status"
@@ -148,6 +141,8 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 	}, nil
 }
 
+// latestSample reads one series for a canonical target IP.
+// target is the store key, for example 192.0.2.1, not the config name.
 func (s *Server) latestSample(ctx context.Context, target, series string, start, end time.Time) (model.Sample, bool, error) {
 	sample, ok, err := s.store.LatestSample(ctx, model.Series{
 		Name:   series,
@@ -162,9 +157,8 @@ func (s *Server) latestSample(ctx context.Context, target, series string, start,
 	return sample, true, nil
 }
 
-// loadStatus is the status line without the bingo board. It does not
-// resolve target addresses, so a page that only needs the line does not
-// read target_ip history.
+// loadStatus is the status line without the bingo board. It still
+// checks that each monitor's canonical IP has a fresh sample.
 func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
 	now := s.now()
 	ctx := r.Context()
@@ -186,7 +180,7 @@ func (s *Server) collectorsFresh(ctx context.Context, now time.Time) (bool, erro
 	end := now.Add(time.Second)
 	ok := true
 	for _, monitor := range s.config().Monitors() {
-		_, fresh, err := s.latestSample(ctx, monitor.Name, failSeries(monitor.Kind), start, end)
+		_, fresh, err := s.latestSample(ctx, s.monitorKey(monitor), failSeries(monitor.Kind), start, end)
 		if err != nil {
 			return false, err
 		}
@@ -260,13 +254,15 @@ func latestAlerts(alerts []model.Alert) map[alertKey]model.Alert {
 }
 
 // classify colors one tile from stored outages and alerts.
+// name is the config name and the /device/ path. key is the canonical
+// IP used for outages, samples, and target-scoped alerts.
 // It does not re-evaluate thresholds. Warn and critical are the latest
 // stored alert states from internal/alert. Down is an open outage.
 // Flapping is two or more closed outages that ended inside flapWindow.
 // Degraded is an up target whose latest fresh unreachable sample is at
 // least 1, which is a failing probe that has not reached N yet.
 // A target with no display mode is Status: a tile, and not a graph series.
-func classify(name string, now time.Time, outages []model.Outage, latest map[alertKey]model.Alert, sample model.Sample, fresh bool) tileView {
+func classify(name, key string, now time.Time, outages []model.Outage, latest map[alertKey]model.Alert, sample model.Sample, fresh bool) tileView {
 	var open *model.Outage
 	var lastClose time.Time
 	var flaps []model.Outage
@@ -294,12 +290,12 @@ func classify(name string, now time.Time, outages []model.Outage, latest map[ale
 	case open != nil:
 		reason = reasonDown
 		since = open.Start
-	case alertTime(latest, name, model.StateCritical):
+	case alertTime(latest, key, model.StateCritical):
 		reason = reasonCritical
-		since, _ = alertWhen(latest, name, model.StateCritical)
-	case alertTime(latest, name, model.StateWarn):
+		since, _ = alertWhen(latest, key, model.StateCritical)
+	case alertTime(latest, key, model.StateWarn):
 		reason = reasonWarn
-		since, _ = alertWhen(latest, name, model.StateWarn)
+		since, _ = alertWhen(latest, key, model.StateWarn)
 	case len(flaps) >= flapMinOutages:
 		reason = reasonFlapping
 		since = flaps[0].Start
@@ -330,7 +326,8 @@ func classify(name string, now time.Time, outages []model.Outage, latest map[ale
 
 // tileText is the bingo label. A named target keeps its name and puts the
 // address on a second line. A target with no name shows that address once.
-// resolved replaces a DNS name when the last check stored an IP.
+// configured is the canonical IP when the read path knows one. resolved
+// replaces that address when a caller already has a more specific one.
 func tileText(name, configured, resolved string) (label, addr, title string) {
 	shown := configured
 	if resolved != "" {
@@ -347,41 +344,6 @@ func tileText(name, configured, resolved string) (label, addr, title string) {
 		return name, "", name
 	}
 	return name, shown, strings.TrimSpace(name + " " + shown)
-}
-
-// indexTargetIP groups stored target_ip series by target name.
-func indexTargetIP(series []model.Series) map[string][]model.Series {
-	out := make(map[string][]model.Series)
-	for _, item := range series {
-		if item.Name != model.MetricTargetIP {
-			continue
-		}
-		name := labelValue(item, model.LabelTarget)
-		if name == "" {
-			continue
-		}
-		out[name] = append(out[name], item)
-	}
-	return out
-}
-
-func (s *Server) lastIP(ctx context.Context, series []model.Series) (string, error) {
-	var best time.Time
-	var ip string
-	for _, item := range series {
-		sample, ok, err := s.store.LatestSample(ctx, item, time.Time{})
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			continue
-		}
-		if ip == "" || sample.Time.After(best) {
-			best = sample.Time
-			ip = labelValue(item, model.LabelIP)
-		}
-	}
-	return ip, nil
 }
 
 func alertTime(latest map[alertKey]model.Alert, target string, state model.State) bool {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
@@ -73,7 +74,8 @@ func openDumpStore(cfg config.Config) (storage.Store, error) {
 func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	ctx := context.Background()
 	for _, monitor := range cfg.Monitors() {
-		outages, err := store.ListOutages(ctx, monitor.Name)
+		key := readKey(monitor)
+		outages, err := store.ListOutages(ctx, key)
 		if err != nil {
 			return err
 		}
@@ -84,7 +86,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 				break
 			}
 		}
-		if _, err := fmt.Fprintf(w, "device target=%s state=%s\n", monitor.Name, state); err != nil {
+		if _, err := fmt.Fprintf(w, "device target=%s state=%s\n", key, state); err != nil {
 			return err
 		}
 		for _, outage := range outages {
@@ -140,8 +142,9 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 		if target.SNMP == nil {
 			continue
 		}
+		key := readKey(config.Monitor{Name: target.Name, Kind: config.KindPing, Address: target.Address})
 		for _, iface := range target.SNMP.Interfaces {
-			name := model.LinkTarget(target.Name, iface.Name)
+			name := model.LinkTarget(key, iface.Name)
 			outages, err := store.ListOutages(ctx, name)
 			if err != nil {
 				return err
@@ -153,7 +156,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 					break
 				}
 			}
-			if _, err := fmt.Fprintf(w, "interface device=%s name=%s state=%s\n", target.Name, iface.Name, state); err != nil {
+			if _, err := fmt.Fprintf(w, "interface device=%s name=%s state=%s\n", key, iface.Name, state); err != nil {
 				return err
 			}
 			for _, outage := range outages {
@@ -183,6 +186,20 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 		}
 	}
 	return nil
+}
+
+// readKey is the canonical IP dump uses for one monitor.
+// The local host has no configured address. A hostname is resolved
+// the same way the collectors resolve it. Samples print the label
+// stored on the series, which collectors write as this same key.
+func readKey(m config.Monitor) string {
+	if m.Kind == config.KindHost {
+		return collect.HostIdentity
+	}
+	if key := monitorIdentity(m.Address); key != "" {
+		return key
+	}
+	return m.Name
 }
 
 func labelText(series model.Series) string {

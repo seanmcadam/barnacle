@@ -210,9 +210,9 @@ func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config()
 	var series []seriesView
 	if kind == "uplink" {
-		series = uplinkSeries(cfg)
+		series = uplinkSeries(cfg, s.targetKey)
 	} else {
-		series = bandwidthSeries(cfg)
+		series = bandwidthSeries(cfg, s.targetKey)
 	}
 	_, note := s.effective(r, cfg)
 	band := s.bandForRequest(r, cfg, kind, title, series)
@@ -270,7 +270,12 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 	now := s.now()
 	ctx := r.Context()
-	outages, err := s.store.ListOutages(ctx, name)
+	monitor, ok := findMonitor(s.config(), name)
+	if !ok {
+		monitor = config.Monitor{Name: name, Kind: config.KindPing, Display: config.DisplayStatus}
+	}
+	key := s.monitorKey(monitor)
+	outages, err := s.store.ListOutages(ctx, key)
 	if err != nil {
 		return detailView{}, err
 	}
@@ -279,16 +284,12 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		return detailView{}, err
 	}
 	window := s.interval() * freshIntervals
-	monitor, ok := findMonitor(s.config(), name)
-	if !ok {
-		monitor = config.Monitor{Name: name, Kind: config.KindPing, Display: config.DisplayStatus}
-	}
-	sample, fresh, err := s.latestSample(ctx, name, failSeries(monitor.Kind), now.Add(-window), now.Add(time.Second))
+	sample, fresh, err := s.latestSample(ctx, key, failSeries(monitor.Kind), now.Add(-window), now.Add(time.Second))
 	if err != nil {
 		return detailView{}, err
 	}
-	tile := classify(name, now, outages, latestAlerts(alerts), sample, fresh)
-	sections, err := s.metricSections(ctx, name, now.Add(-24*time.Hour), now.Add(time.Second))
+	tile := classify(name, key, now, outages, latestAlerts(alerts), sample, fresh)
+	sections, err := s.metricSections(ctx, key, now.Add(-24*time.Hour), now.Add(time.Second))
 	if err != nil {
 		return detailView{}, err
 	}
@@ -305,7 +306,7 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 	if err != nil {
 		return detailView{}, err
 	}
-	star, err := s.starlinkDetail(ctx, name)
+	star, err := s.starlinkDetail(ctx, name, key)
 	if err != nil {
 		return detailView{}, err
 	}
@@ -324,16 +325,16 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 	}, nil
 }
 
-func (s *Server) starlinkDetail(ctx context.Context, name string) (*starlinkView, error) {
-	infoBlob, ok, err := s.store.LatestBlob(ctx, name, model.BlobStarlinkInfo)
+func (s *Server) starlinkDetail(ctx context.Context, name, key string) (*starlinkView, error) {
+	infoBlob, ok, err := s.store.LatestBlob(ctx, key, model.BlobStarlinkInfo)
 	if err != nil {
 		return nil, err
 	}
-	mapBlob, mapOK, err := s.store.LatestBlob(ctx, name, model.BlobStarlinkMap)
+	mapBlob, mapOK, err := s.store.LatestBlob(ctx, key, model.BlobStarlinkMap)
 	if err != nil {
 		return nil, err
 	}
-	outBlob, outOK, err := s.store.LatestBlob(ctx, name, model.BlobStarlinkOutages)
+	outBlob, outOK, err := s.store.LatestBlob(ctx, key, model.BlobStarlinkOutages)
 	if err != nil {
 		return nil, err
 	}
@@ -385,11 +386,12 @@ func (s *Server) starlinkDetail(ctx context.Context, name string) (*starlinkView
 
 func (s *Server) obstructionPNG(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if !s.known(name) {
+	monitor, known := findMonitor(s.config(), name)
+	if !known {
 		http.NotFound(w, r)
 		return
 	}
-	blob, ok, err := s.store.LatestBlob(r.Context(), name, model.BlobStarlinkMap)
+	blob, ok, err := s.store.LatestBlob(r.Context(), s.monitorKey(monitor), model.BlobStarlinkMap)
 	if err != nil {
 		s.fail(w, "obstruction", err)
 		return
@@ -422,7 +424,7 @@ func (s *Server) loadReport(r *http.Request) (reportView, error) {
 	rows := make([]reportRow, 0, len(monitors))
 	var listed []namedOutage
 	for _, monitor := range monitors {
-		outages, err := s.store.ListOutages(r.Context(), monitor.Name)
+		outages, err := s.store.ListOutages(r.Context(), s.monitorKey(monitor))
 		if err != nil {
 			return reportView{}, err
 		}

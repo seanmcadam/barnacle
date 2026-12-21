@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 )
@@ -92,8 +93,8 @@ type grafanaCache struct {
 func (s *Server) bands(r *http.Request, cfg config.Config) (uplink, bandwidth graphView, note string, charts bool) {
 	span := pageRange(r)
 	renderer, note := s.effective(r, cfg)
-	uplink = s.oneBand(r, "uplink", "Uplink latency", "/graph/uplink", "/", span, renderer, cfg, uplinkSeries(cfg))
-	bandwidth = s.oneBand(r, "bandwidth", "Interface bandwidth", "/graph/bandwidth", "/", span, renderer, cfg, bandwidthSeries(cfg))
+	uplink = s.oneBand(r, "uplink", "Uplink latency", "/graph/uplink", "/", span, renderer, cfg, uplinkSeries(cfg, s.targetKey))
+	bandwidth = s.oneBand(r, "bandwidth", "Interface bandwidth", "/graph/bandwidth", "/", span, renderer, cfg, bandwidthSeries(cfg, s.targetKey))
 	charts = renderer == config.RendererNative && (len(uplink.Series) > 0 || len(bandwidth.Series) > 0)
 	return uplink, bandwidth, note, charts
 }
@@ -162,12 +163,20 @@ func seriesKey(series []seriesView) string {
 	return strings.Join(parts, "\n")
 }
 
-func uplinkSeries(cfg config.Config) []seriesView {
+// uplinkSeries builds the homepage uplink queries.
+// key returns the canonical IP for a configured address. The legend and
+// the chart target stay the config name so min and max still band
+// together. The PromQL target label is the IP collectors write.
+func uplinkSeries(cfg config.Config, key func(string) string) []seriesView {
+	if key == nil {
+		key = collect.LiteralIdentity
+	}
 	var out []seriesView
 	for _, target := range cfg.Targets {
 		if target.Display != config.DisplayGraph {
 			continue
 		}
+		id := key(target.Address)
 		for _, metric := range target.UplinkMetrics {
 			name, ok := uplinkMetric(metric)
 			if !ok {
@@ -178,19 +187,25 @@ func uplinkSeries(cfg config.Config) []seriesView {
 				Target: target.Name,
 				Metric: metric,
 				Role:   metric,
-				Query:  name + `{target="` + promEscape(target.Name) + `"}`,
+				Query:  name + `{target="` + promEscape(id) + `"}`,
 			})
 		}
 	}
 	return out
 }
 
-func bandwidthSeries(cfg config.Config) []seriesView {
+// bandwidthSeries builds the homepage interface queries.
+// key returns the canonical IP for a configured address.
+func bandwidthSeries(cfg config.Config, key func(string) string) []seriesView {
+	if key == nil {
+		key = collect.LiteralIdentity
+	}
 	var out []seriesView
 	for _, target := range cfg.Targets {
 		if target.Display != config.DisplayGraph || target.SNMP == nil {
 			continue
 		}
+		id := key(target.Address)
 		for _, iface := range target.SNMP.Interfaces {
 			for _, metric := range iface.Metrics {
 				name, ok := bandwidthMetric(metric)
@@ -203,7 +218,7 @@ func bandwidthSeries(cfg config.Config) []seriesView {
 					Metric:    metric,
 					Interface: iface.Name,
 					Role:      metric,
-					Query:     name + `{interface="` + promEscape(iface.Name) + `",target="` + promEscape(target.Name) + `"}`,
+					Query:     name + `{interface="` + promEscape(iface.Name) + `",target="` + promEscape(id) + `"}`,
 				})
 			}
 		}

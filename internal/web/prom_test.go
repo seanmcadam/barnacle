@@ -393,6 +393,61 @@ func vectorValues(t *testing.T, body string) map[string]string {
 	return out
 }
 
+func TestQueryRangeIPLabel(t *testing.T) {
+	t.Run("prom: query_range returns the IP label", func(t *testing.T) {
+		start := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		f := newFixture(t, start)
+		series := model.Series{
+			Name: model.MetricPingRTTAvg,
+			Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.1"},
+			},
+		}
+		err := f.store.AppendSamples(context.Background(), []model.Sample{
+			{Series: series, Time: start, Value: 4.5},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := start.Add(time.Minute)
+		body := mustOK(t, f.handler(t), "/api/v1/query_range?"+url.Values{
+			"query": {`ping_rtt_avg_ms{target="192.0.2.1"}`},
+			"start": {strconv.FormatInt(start.Unix(), 10)},
+			"end":   {strconv.FormatInt(end.Unix(), 10)},
+			"step":  {"1"},
+		}.Encode())
+		var parsed struct {
+			Status string `json:"status"`
+			Data   struct {
+				ResultType string `json:"resultType"`
+				Result     []struct {
+					Metric map[string]string `json:"metric"`
+					Values [][]any           `json:"values"`
+				} `json:"result"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		if parsed.Status != "success" || parsed.Data.ResultType != "matrix" || len(parsed.Data.Result) != 1 {
+			t.Fatalf("parsed %+v\n%s", parsed, body)
+		}
+		if parsed.Data.Result[0].Metric["target"] != "192.0.2.1" || parsed.Data.Result[0].Metric["__name__"] != model.MetricPingRTTAvg {
+			t.Fatalf("metric %+v", parsed.Data.Result[0].Metric)
+		}
+		if len(parsed.Data.Result[0].Values) != 1 {
+			t.Fatalf("values %+v", parsed.Data.Result[0].Values)
+		}
+		values := mustOK(t, f.handler(t), "/api/v1/label/target/values")
+		if !strings.Contains(values, `"192.0.2.1"`) {
+			t.Fatalf("label values %s", values)
+		}
+		if strings.Contains(values, `"gateway"`) {
+			t.Fatalf("label values include a config name\n%s", values)
+		}
+	})
+}
+
 func TestPromLabels(t *testing.T) {
 	t.Run("prom: labels returns the label names for a series", func(t *testing.T) {
 		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
