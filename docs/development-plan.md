@@ -3,7 +3,8 @@
 Build order for the [requirements](requirements.md) and
 [ADR 0002](adr/0002-architecture.md). Each milestone is a shippable
 increment on the previous one. Milestone sizes are the package list,
-not a calendar.
+not a calendar. Work after `v0.2.0` is listed in
+[post-v0.2.0 objectives](objectives.md).
 
 The suggested order is kept. Placements that are easy to put in the
 wrong milestone:

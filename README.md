@@ -59,6 +59,7 @@ an ordinary uplink check.
 
 - [Requirements](docs/requirements.md)
 - [Development plan](docs/development-plan.md)
+- [Post-v0.2.0 objectives](docs/objectives.md)
 - [Local development](docs/development.md)
 - [Starlink dish collector](docs/starlink.md)
 - [v0.1.0 release checklist](docs/release-checklist.md)
