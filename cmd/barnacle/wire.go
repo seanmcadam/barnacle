@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -164,6 +165,7 @@ func (j joined) Name() string { return j.name }
 
 func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 	var out collect.Result
+	var problems []error
 	for i, part := range j.parts {
 		res, err := part.Collect(ctx)
 		if err != nil {
@@ -171,13 +173,14 @@ func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 		}
 		if i == 0 {
 			out.Success = res.Success
-			out.Problem = res.Problem
-		} else if out.Problem == nil {
-			out.Problem = res.Problem
 		}
+		problems = append(problems, res.Problem)
 		out.Samples = append(out.Samples, res.Samples...)
 		out.Alerts = append(out.Alerts, res.Alerts...)
 	}
+	// Join every child's problem so a later SSH or SNMP error is still
+	// logged and can trigger preflight.
+	out.Problem = errors.Join(problems...)
 	return out, nil
 }
 
