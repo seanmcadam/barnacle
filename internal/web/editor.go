@@ -42,6 +42,7 @@ type configView struct {
 // config.UplinkMin, UplinkAvg, UplinkMax, and UplinkLoss.
 type targetForm struct {
 	Name            string
+	OrigName        string
 	Address         string
 	Display         string
 	DownAfter       string
@@ -108,6 +109,7 @@ func targetFormFrom(cfg config.Config, name string) targetForm {
 			continue
 		}
 		form.Name = target.Name
+		form.OrigName = target.Name
 		form.Address = target.Address
 		form.Display = target.Display
 		form.DownAfter = strconv.Itoa(target.DownAfter)

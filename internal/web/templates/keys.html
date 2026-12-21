@@ -27,7 +27,7 @@
 <td class="line">
 <textarea class="key" id="line-{{.ID}}" readonly>{{.Line}}</textarea>
 <p><button type="button" data-copy="line-{{.ID}}">Copy authorized_keys line</button></p>
-<form method="post" action="/keys/{{.ID}}/delete"><button type="submit">Delete</button></form>
+<form method="post" action="/keys/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Delete</button></form>
 </td>
 </tr>{{end}}
 </tbody>
@@ -35,6 +35,7 @@
 {{else}}<p class="empty">No keys yet.</p>{{end}}
 <h2>Generate</h2>
 <form method="post" action="/keys">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Id <input name="id" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._-]*"></label>
 <label>Comment <input name="comment" value="barnacle"></label>
 <label>Profile
@@ -50,6 +51,7 @@
 </form>
 <h2>Include keys</h2>
 <form method="post" action="/api/keys/export">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Passphrase <input type="password" name="passphrase" autocomplete="off"></label>
 <button type="submit">Download encrypted keys</button>
 </form>

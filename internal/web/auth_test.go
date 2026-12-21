@@ -30,8 +30,13 @@ func TestAuth(t *testing.T) {
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("status %d", res.StatusCode)
 		}
-		if len(res.Cookies()) != 0 || res.Header.Get("Set-Cookie") != "" {
-			t.Fatalf("cookies %v header %q", res.Cookies(), res.Header.Get("Set-Cookie"))
+		for _, c := range res.Cookies() {
+			if c.Name != csrfCookie {
+				t.Fatalf("cookies %v header %q", res.Cookies(), res.Header.Get("Set-Cookie"))
+			}
+		}
+		if sessionCookie(res) != nil {
+			t.Fatal("session cookie was set")
 		}
 		body := mustRead(t, res)
 		if !strings.Contains(body, `id="status"`) {

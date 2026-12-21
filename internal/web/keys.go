@@ -24,6 +24,7 @@ type keysPage struct {
 	Error   string
 	Inline  bool
 	Warning string
+	CSRF    string
 	Rows    []keyRow
 	Fresh   *keyFresh
 }
@@ -48,12 +49,16 @@ type keyJSON struct {
 }
 
 func (s *Server) keysPage(w http.ResponseWriter, r *http.Request) {
-	s.renderKeys(w, http.StatusOK, "")
+	s.renderKeys(w, r, http.StatusOK, "")
 }
 
 func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if err := checkWriteCSRF(r); err != nil {
+		s.keysError(w, r, http.StatusForbidden, err.Error())
 		return
 	}
 	id := strings.TrimSpace(r.FormValue("id"))
@@ -118,10 +123,19 @@ func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
 	}
 	page := s.keyList("")
 	page.Fresh = &keyFresh{ID: id, Public: mat.Public, Line: line, Profile: profile}
+	page.CSRF = s.csrfToken(w, r)
 	s.render(w, "keys", page)
 }
 
 func (s *Server) keysDelete(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if err := checkWriteCSRF(r); err != nil {
+		s.keysError(w, r, http.StatusForbidden, err.Error())
+		return
+	}
 	id := r.PathValue("id")
 	if err := s.removeKey(id); err != nil {
 		s.keysError(w, r, http.StatusBadRequest, err.Error())
@@ -137,6 +151,10 @@ func (s *Server) keysDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) keysExport(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if err := checkWriteCSRF(r); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	passphrase := r.FormValue("passphrase")
@@ -160,11 +178,15 @@ func (s *Server) keysError(w http.ResponseWriter, r *http.Request, status int, m
 		writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
-	s.renderStatus(w, status, "keys", s.keyList(msg))
+	page := s.keyList(msg)
+	page.CSRF = s.csrfToken(w, r)
+	s.renderStatus(w, status, "keys", page)
 }
 
-func (s *Server) renderKeys(w http.ResponseWriter, status int, msg string) {
-	s.renderStatus(w, status, "keys", s.keyList(msg))
+func (s *Server) renderKeys(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	page := s.keyList(msg)
+	page.CSRF = s.csrfToken(w, r)
+	s.renderStatus(w, status, "keys", page)
 }
 
 func (s *Server) keyList(msg string) keysPage {

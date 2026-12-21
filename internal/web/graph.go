@@ -50,6 +50,7 @@ type graphView struct {
 	Other      string
 	OtherLabel string
 	Next       string
+	CSRF       string
 	Series     []seriesView
 	Drawing    template.HTML
 }
@@ -465,6 +466,10 @@ func (s *Server) postRenderer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	if err := checkWriteCSRF(r); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	next := safeNext(r.PostFormValue("next"))
 	if r.PostFormValue("save") == "1" {
 		choice := sessionRenderer(r)
@@ -511,6 +516,10 @@ func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if err := checkWriteCSRF(r); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	span := pageRangeValue(r.PostFormValue("range"))

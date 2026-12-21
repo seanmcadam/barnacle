@@ -363,7 +363,7 @@ func TestVersionInHeader(t *testing.T) {
 func TestHomeGolden(t *testing.T) {
 	_, h := wireframe(t)
 	body := mustOK(t, h, "/")
-	testutil.Golden(t, filepath.Join("testdata", "home.html"), []byte(body))
+	testutil.Golden(t, filepath.Join("testdata", "home.html"), []byte(stableCSRF(body)))
 }
 
 func TestRecoveredAlertIsGreen(t *testing.T) {

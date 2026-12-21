@@ -13,6 +13,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 const csrfCookie = "barnacle_csrf"
@@ -56,4 +57,18 @@ func checkAPI(r *http.Request) error {
 		return errCSRF
 	}
 	return nil
+}
+
+// checkWriteCSRF guards a state-changing POST. JSON bodies and API
+// clients that send X-Barnacle-Request use the API check. HTML forms,
+// including a form posted to an /api/ path, send the csrf field that
+// matches the barnacle_csrf cookie.
+func checkWriteCSRF(r *http.Request) error {
+	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		return checkAPI(r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("X-Barnacle-Request") == "1" {
+		return checkAPI(r)
+	}
+	return checkFormCSRF(r)
 }

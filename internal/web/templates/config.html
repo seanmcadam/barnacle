@@ -97,6 +97,7 @@
 {{if .Form.Name}}<p>Replacing {{.Form.Name}}.</p>{{end}}
 <form method="post" action="/config/target">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Form.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.OrigName}}">{{end}}
 <label>Name <input name="name" value="{{.Form.Name}}" required></label>
 <label>Address <input name="address" value="{{.Form.Address}}" required></label>
 <label>Display

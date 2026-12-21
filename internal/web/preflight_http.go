@@ -66,10 +66,22 @@ func (s *Server) preflightPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
+	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		if err := checkAPI(r); err != nil {
+			s.preflightError(w, r, http.StatusForbidden, preflightForm{}, err.Error())
+			return
+		}
+	}
 	form, err := decodePreflight(r)
 	if err != nil {
 		s.preflightError(w, r, http.StatusBadRequest, form, err.Error())
 		return
+	}
+	if !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		if err := checkWriteCSRF(r); err != nil {
+			s.preflightError(w, r, http.StatusForbidden, form, err.Error())
+			return
+		}
 	}
 	if form.Profile == "" {
 		form.Profile = ssh.ProfileLinux
