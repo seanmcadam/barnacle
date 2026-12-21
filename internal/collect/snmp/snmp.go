@@ -14,11 +14,12 @@
 //
 // Discards are an open decision and are not collected. The first poll
 // stores the counters and emits no rate. A later poll emits octets per
-// second and errors per second. A name that does not resolve is a
-// Problem and does not drop the interfaces that did. A poll failure is
-// a Problem with Success still true, so it does not move the ping
-// up/down state. This package writes no store of its own. The scheduler
-// does.
+// second and errors per second. Names come from ifName, then ifDescr
+// when that walk fails or leaves a name unmatched. A name that does
+// not resolve is a Problem and does not drop the interfaces that did.
+// A poll failure is a Problem with Success still true, so it does not
+// move the ping up/down state. This package writes no store of its
+// own. The scheduler does.
 package snmp
 
 import (
@@ -183,9 +184,11 @@ func (c *Collector) resolve(ctx context.Context, client Client) (map[string]int,
 	if len(missing) == 0 {
 		return indexes, nil
 	}
+	var nameErr error
 	names, err := nameTable(ctx, client, OIDIfName)
 	if err != nil {
-		return nil, err
+		nameErr = err
+		names = nil
 	}
 	still := matchNames(missing, names, indexes)
 	if len(still) == 0 {
@@ -193,7 +196,7 @@ func (c *Collector) resolve(ctx context.Context, client Client) (map[string]int,
 	}
 	descr, err := nameTable(ctx, client, OIDIfDescr)
 	if err != nil {
-		return nil, err
+		return indexes, errors.Join(nameErr, err)
 	}
 	still = matchNames(still, descr, indexes)
 	if len(still) == 0 {

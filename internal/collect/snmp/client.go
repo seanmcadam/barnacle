@@ -20,7 +20,7 @@ import (
 const (
 	// OIDIfName is ifName, indexed by ifIndex.
 	OIDIfName = "1.3.6.1.2.1.31.1.1.1.1"
-	// OIDIfDescr is ifDescr, used when ifName is empty.
+	// OIDIfDescr is ifDescr, used when ifName is empty or that walk fails.
 	OIDIfDescr = "1.3.6.1.2.1.2.2.1.2"
 	// OIDIfHCInOctets is the 64-bit inbound octet counter.
 	OIDIfHCInOctets = "1.3.6.1.2.1.31.1.1.1.6"
