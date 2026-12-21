@@ -49,6 +49,19 @@ func TestDownAfterN(t *testing.T) {
 	})
 }
 
+func TestOutageTargetIsCanonicalIP(t *testing.T) {
+	t.Run("updown: outage target is the canonical IP", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		got := Step(State{}, false, now, 1, 1, "192.0.2.1")
+		if got.Outage == nil || got.Alert == nil {
+			t.Fatal("missing down event")
+		}
+		if got.Outage.Target != "192.0.2.1" || got.Alert.Target != "192.0.2.1" {
+			t.Fatalf("outage %+v alert %+v", got.Outage, got.Alert)
+		}
+	})
+}
+
 func TestShortOfDown(t *testing.T) {
 	t.Run("N-1 failures stays Up and writes no outage", func(t *testing.T) {
 		clk := clock.NewFake(time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC))

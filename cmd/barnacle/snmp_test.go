@@ -72,7 +72,7 @@ func TestBandwidthFeedsAlert(t *testing.T) {
 	}
 	var found bool
 	for _, al := range alerts {
-		if al.Target == "router" && al.Name == "bandwidth-in/eth0" && al.State == model.StateCritical {
+		if al.Target == "192.0.2.10" && al.Name == "bandwidth-in/eth0" && al.State == model.StateCritical {
 			found = true
 		}
 	}

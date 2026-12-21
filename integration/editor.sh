@@ -76,11 +76,11 @@ while [ "$i" -lt 40 ]; do
   end="$(date +%s)"
   start="$((end - 600))"
   body="$(curl -fsS --get "http://${addr}/api/v1/query_range" \
-    --data-urlencode 'query=ping_unreachable{target="editor-a"}' \
+    --data-urlencode 'query=ping_unreachable{target="192.0.2.50"}' \
     --data-urlencode "start=${start}" \
     --data-urlencode "end=${end}" \
     --data-urlencode 'step=1' || true)"
-  if printf '%s' "$body" | grep -q 'ping_unreachable' && printf '%s' "$body" | grep -q 'editor-a'; then
+  if printf '%s' "$body" | grep -q 'ping_unreachable' && printf '%s' "$body" | grep -q '192.0.2.50'; then
     found=1
     break
   fi
@@ -98,12 +98,12 @@ while [ "$i" -lt 90 ]; do
   end="$(date +%s)"
   start="$((end - 600))"
   web_body="$(curl -fsS --get "http://${addr}/api/v1/query_range" \
-    --data-urlencode 'query=http_ok{target="web"}' \
+    --data-urlencode 'query=http_ok' \
     --data-urlencode "start=${start}" \
     --data-urlencode "end=${end}" \
     --data-urlencode 'step=1' || true)"
   snmp_body="$(curl -fsS --get "http://${addr}/api/v1/query_range" \
-    --data-urlencode 'query=if_in_octets_per_second{target="switch"}' \
+    --data-urlencode 'query=if_in_octets_per_second' \
     --data-urlencode "start=${start}" \
     --data-urlencode "end=${end}" \
     --data-urlencode 'step=1' || true)"

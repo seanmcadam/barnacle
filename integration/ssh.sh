@@ -112,8 +112,8 @@ PY
 stored=0
 i=0
 while [ "$i" -lt 40 ]; do
-  q="$(curl -sS -G "http://${addr}/api/v1/query" --data-urlencode 'query=load1{target="pc"}')"
-  s="$(curl -sS -G "http://${addr}/api/v1/query" --data-urlencode 'query=smart_health_ok{target="pc"}')"
+  q="$(curl -sS -G "http://${addr}/api/v1/query" --data-urlencode 'query=load1')"
+  s="$(curl -sS -G "http://${addr}/api/v1/query" --data-urlencode 'query=smart_health_ok')"
   if python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("data",{}).get("result") else 1)' "$q" \
     && python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("data",{}).get("result") else 1)' "$s"; then
     stored=1
@@ -126,6 +126,10 @@ if [ "$stored" != 1 ]; then
   echo "load or SMART sample was not stored" >&2
   printf 'load %s\n' "$q"
   printf 'smart %s\n' "$s"
+  exit 1
+fi
+if printf '%s' "$q" | grep -q '"target": "pc"' || printf '%s' "$s" | grep -q '"target": "pc"'; then
+  echo "SSH series still labeled with the config name" >&2
   exit 1
 fi
 echo "stored load and SMART"

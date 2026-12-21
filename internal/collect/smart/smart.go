@@ -45,6 +45,7 @@ type Options struct {
 // Collector polls SMART on one PC.
 type Collector struct {
 	name     string
+	identity string
 	address  string
 	port     int
 	user     string
@@ -96,7 +97,7 @@ func New(opt Options) (*Collector, error) {
 		temp = &cp
 	}
 	return &Collector{
-		name: opt.Name, address: opt.Address, port: port, user: opt.User,
+		name: opt.Name, identity: collect.LiteralIdentity(opt.Address), address: opt.Address, port: port, user: opt.User,
 		profile: opt.Profile, timeout: timeout, interval: interval, temp: temp,
 		slots: opt.Slots, runner: opt.Runner, clock: clk,
 		prev: map[string]parse.Disk{},
@@ -106,6 +107,9 @@ func New(opt Options) (*Collector, error) {
 // Name is the target name. The scheduler joins this collector with ping,
 // so the name here is not the scheduler name.
 func (c *Collector) Name() string { return c.name }
+
+// Identity is the canonical IP written on SMART samples and alerts.
+func (c *Collector) Identity() string { return c.identity }
 
 // Collect scans disks and reads each one with smartctl -j -a -n standby.
 // The scan device type is passed as -d when smartctl reported one.
@@ -118,6 +122,14 @@ func (c *Collector) Name() string { return c.name }
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
+	}
+	if id, err := collect.ResolveIdentity(ctx, c.address, nil); err != nil {
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		return collect.Result{Success: true, Problem: err}, nil
+	} else {
+		c.identity = id
 	}
 	now := c.clock.Now()
 	if !c.last.IsZero() && now.Sub(c.last) < c.interval {
@@ -207,12 +219,12 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		if disk.Skipped != "" {
 			continue
 		}
-		samples = append(samples, samplesOf(c.name, disk, now)...)
+		samples = append(samples, samplesOf(c.identity, disk, now)...)
 		var prev *parse.Disk
 		if old, ok := c.prev[disk.Name]; ok {
 			prev = &old
 		}
-		alerts = append(alerts, Alerts(prev, disk, now, c.name, c.temp)...)
+		alerts = append(alerts, Alerts(prev, disk, now, c.identity, c.temp)...)
 		c.prev[disk.Name] = disk
 	}
 	if finished {

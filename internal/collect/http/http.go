@@ -71,6 +71,7 @@ type Options struct {
 // Collector polls one URL.
 type Collector struct {
 	name      string
+	identity  string
 	url       string
 	method    string
 	status    []int
@@ -139,6 +140,7 @@ func New(opt Options) (*Collector, error) {
 	}
 	return &Collector{
 		name:      opt.Name,
+		identity:  collect.LiteralIdentity(collect.URLIdentity(opt.URL)),
 		url:       opt.URL,
 		method:    method,
 		status:    status,
@@ -156,12 +158,23 @@ func New(opt Options) (*Collector, error) {
 // Name is the check name. It is the scheduler target and the bingo tile.
 func (c *Collector) Name() string { return c.name }
 
+// Identity is the canonical IP of the URL host.
+func (c *Collector) Identity() string { return c.identity }
+
 // Collect requests the URL once.
 // A cancelled parent context is returned and nothing is stored. A timeout,
 // a status miss, or a content miss is stored as a failed check.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
+	}
+	if id, err := collect.ResolveIdentity(ctx, collect.URLIdentity(c.url), nil); err != nil {
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		return collect.Result{Success: !c.live, Problem: err}, nil
+	} else {
+		c.identity = id
 	}
 	now := c.clock.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -265,7 +278,7 @@ func (c *Collector) finish(now time.Time, sp *span, status int, cert *x509.Certi
 }
 
 func (c *Collector) sample(name string, extra []model.Label, now time.Time, value float64) model.Sample {
-	labels := []model.Label{{Name: model.LabelTarget, Value: c.name}}
+	labels := []model.Label{{Name: model.LabelTarget, Value: c.identity}}
 	labels = append(labels, extra...)
 	return model.Sample{Series: model.Series{Name: name, Labels: labels}, Time: now, Value: value}
 }

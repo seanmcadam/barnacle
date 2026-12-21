@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	// LabelTarget is the series label that holds the config target name.
+	// LabelTarget is the series label that holds the canonical target IP.
 	LabelTarget = model.LabelTarget
 
 	// SeriesRTTMin is the minimum RTT of one burst, in milliseconds.
@@ -86,6 +86,7 @@ type Collector struct {
 
 	mu        sync.Mutex
 	resolving bool
+	identity  string
 }
 
 var _ collect.Collector = (*Collector)(nil)
@@ -106,19 +107,29 @@ func New(opt Options) (*Collector, error) {
 		clk = clock.Real{}
 	}
 	return &Collector{
-		name:    opt.Name,
-		address: opt.Address,
-		count:   opt.Count,
-		period:  opt.Period,
-		timeout: opt.Timeout,
-		pinger:  opt.Pinger,
-		clock:   clk,
-		resolve: opt.Resolve,
+		name:     opt.Name,
+		address:  opt.Address,
+		count:    opt.Count,
+		period:   opt.Period,
+		timeout:  opt.Timeout,
+		pinger:   opt.Pinger,
+		clock:    clk,
+		resolve:  opt.Resolve,
+		identity: collect.LiteralIdentity(opt.Address),
 	}, nil
 }
 
 // Name is the target name.
 func (c *Collector) Name() string { return c.name }
+
+// Identity is the canonical IP of the last successful lookup.
+// An IP literal is known at construction. A hostname stays empty until
+// a lookup succeeds.
+func (c *Collector) Identity() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.identity
+}
 
 // Collect runs one burst.
 // A pinger or parser failure is a liveness failure with loss 100 and
@@ -159,39 +170,44 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 }
 
 func (c *Collector) fromBurst(ctx context.Context, now time.Time, burst parse.Burst) (collect.Result, error) {
+	id, err := c.refreshIdentity(ctx)
+	if err != nil && ctx.Err() != nil {
+		return collect.Result{}, err
+	}
+	if id == "" {
+		return collect.Result{Success: burst.Reachable, Problem: err}, nil
+	}
 	unreachable := 0.0
 	if !burst.Reachable {
 		unreachable = 1
 	}
 	samples := []model.Sample{
-		{Series: Series(SeriesLoss, c.name), Time: now, Value: burst.Loss},
-		{Series: Series(SeriesUnreachable, c.name), Time: now, Value: unreachable},
+		{Series: Series(SeriesLoss, id), Time: now, Value: burst.Loss},
+		{Series: Series(SeriesUnreachable, id), Time: now, Value: unreachable},
 	}
-	resolved, err := c.resolvedSample(ctx, now)
-	if err != nil && ctx.Err() != nil {
-		return collect.Result{}, err
-	}
-	samples = append(samples, resolved...)
 	if burst.Received > 0 {
 		samples = append(samples,
-			model.Sample{Series: Series(SeriesRTTMin, c.name), Time: now, Value: burst.Min},
-			model.Sample{Series: Series(SeriesRTTAvg, c.name), Time: now, Value: burst.Avg},
-			model.Sample{Series: Series(SeriesRTTMax, c.name), Time: now, Value: burst.Max},
+			model.Sample{Series: Series(SeriesRTTMin, id), Time: now, Value: burst.Min},
+			model.Sample{Series: Series(SeriesRTTAvg, id), Time: now, Value: burst.Avg},
+			model.Sample{Series: Series(SeriesRTTMax, id), Time: now, Value: burst.Max},
 		)
 	}
 	return collect.Result{Samples: samples, Success: burst.Reachable, Problem: err}, nil
 }
 
 func (c *Collector) failed(ctx context.Context, now time.Time, cause error) (collect.Result, error) {
-	resolved, err := c.resolvedSample(ctx, now)
+	id, err := c.refreshIdentity(ctx)
 	if err != nil && ctx.Err() != nil {
 		return collect.Result{}, err
 	}
+	if id == "" {
+		return collect.Result{Success: false, Problem: errors.Join(cause, err)}, nil
+	}
 	return collect.Result{
-		Samples: append([]model.Sample{
-			{Series: Series(SeriesLoss, c.name), Time: now, Value: 100},
-			{Series: Series(SeriesUnreachable, c.name), Time: now, Value: 1},
-		}, resolved...),
+		Samples: []model.Sample{
+			{Series: Series(SeriesLoss, id), Time: now, Value: 100},
+			{Series: Series(SeriesUnreachable, id), Time: now, Value: 1},
+		},
 		Success: false,
 		Problem: errors.Join(cause, err),
 	}, nil
@@ -202,21 +218,24 @@ type resolveResult struct {
 	err error
 }
 
-// resolvedSample stores the IP a DNS-name target resolved to.
-// An address that is already an IP is shown from the config, so it is not stored.
-// The lookup uses Timeout. A lookup that does not return is reported and
-// left in flight so the next poll does not start another one.
-func (c *Collector) resolvedSample(ctx context.Context, now time.Time) ([]model.Sample, error) {
-	if net.ParseIP(c.address) != nil {
-		return nil, nil
+// refreshIdentity records the canonical IP used as the series key.
+// An address that is already an IP is not looked up. The lookup uses
+// Timeout. A lookup that does not return is reported and left in flight
+// so the next poll does not start another one. A failed lookup keeps the
+// last successful identity.
+func (c *Collector) refreshIdentity(ctx context.Context) (string, error) {
+	if id := collect.LiteralIdentity(c.address); id != "" {
+		c.setIdentity(id)
+		return id, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return c.Identity(), err
 	}
 	c.mu.Lock()
 	if c.resolving {
+		id := c.identity
 		c.mu.Unlock()
-		return nil, fmt.Errorf("ping: resolve %s: previous lookup still running", c.address)
+		return id, fmt.Errorf("ping: resolve %s: previous lookup still running", c.address)
 	}
 	c.resolving = true
 	c.mu.Unlock()
@@ -233,18 +252,18 @@ func (c *Collector) resolvedSample(ctx context.Context, now time.Time) ([]model.
 	}()
 	select {
 	case res := <-done:
-		return c.ipSample(ctx, now, res)
+		return c.applyLookup(ctx, res)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return c.Identity(), ctx.Err()
 	case <-lookupCtx.Done():
 		select {
 		case res := <-done:
-			return c.ipSample(ctx, now, res)
+			return c.applyLookup(ctx, res)
 		default:
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return c.Identity(), err
 			}
-			return nil, fmt.Errorf("ping: resolve %s: timed out after %s", c.address, c.timeout)
+			return c.Identity(), fmt.Errorf("ping: resolve %s: timed out after %s", c.address, c.timeout)
 		}
 	}
 }
@@ -256,15 +275,15 @@ func (c *Collector) lookupIP(ctx context.Context, host string) ([]net.IP, error)
 	return net.DefaultResolver.LookupIP(ctx, "ip", host)
 }
 
-func (c *Collector) ipSample(ctx context.Context, now time.Time, res resolveResult) ([]model.Sample, error) {
+func (c *Collector) applyLookup(ctx context.Context, res resolveResult) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return c.Identity(), err
 	}
 	if res.err != nil {
-		return nil, fmt.Errorf("ping: resolve %s: %w", c.address, res.err)
+		return c.Identity(), fmt.Errorf("ping: resolve %s: %w", c.address, res.err)
 	}
 	if len(res.ips) == 0 {
-		return nil, fmt.Errorf("ping: resolve %s: no addresses", c.address)
+		return c.Identity(), fmt.Errorf("ping: resolve %s: no addresses", c.address)
 	}
 	ip := res.ips[0]
 	for _, candidate := range res.ips {
@@ -273,15 +292,16 @@ func (c *Collector) ipSample(ctx context.Context, now time.Time, res resolveResu
 			break
 		}
 	}
-	return []model.Sample{{
-		Series: model.Series{
-			Name: model.MetricTargetIP,
-			Labels: []model.Label{
-				{Name: model.LabelTarget, Value: c.name},
-				{Name: model.LabelIP, Value: ip.String()},
-			},
-		},
-		Time:  now,
-		Value: 1,
-	}}, nil
+	id, err := model.CanonicalIP(ip.String())
+	if err != nil {
+		return c.Identity(), err
+	}
+	c.setIdentity(id)
+	return id, nil
+}
+
+func (c *Collector) setIdentity(id string) {
+	c.mu.Lock()
+	c.identity = id
+	c.mu.Unlock()
 }

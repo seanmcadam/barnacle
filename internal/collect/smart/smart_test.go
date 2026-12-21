@@ -109,7 +109,7 @@ func TestSmartArgv(t *testing.T) {
 		slots.Put(ssh.Slot{Target: "pc", KeyID: "ci", Signer: user, Pinned: gossh.FingerprintSHA256(host.PublicKey())})
 		clk := clock.NewFake(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 		col, err := New(Options{
-			Name: "pc", Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+			Name: "pc", Address: "192.0.2.20", User: "barnacle", Profile: ssh.ProfileLinux,
 			Interval: time.Millisecond, Slots: slots, Runner: runner, Clock: clk,
 		})
 		if err != nil {
@@ -441,7 +441,7 @@ func newTestCollector(t *testing.T, interval time.Duration, runner ssh.Runner) (
 	slots.Put(ssh.Slot{Target: "pc", KeyID: "ci", Signer: user, Pinned: gossh.FingerprintSHA256(host.PublicKey())})
 	clk := clock.NewFake(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 	col, err := New(Options{
-		Name: "pc", Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+		Name: "pc", Address: "192.0.2.20", User: "barnacle", Profile: ssh.ProfileLinux,
 		Interval: interval, Slots: slots, Runner: runner, Clock: clk,
 	})
 	if err != nil {

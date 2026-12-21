@@ -44,15 +44,16 @@ type Options struct {
 // adds samples. A missing pin or key is a problem and not a down event
 // when the scheduler joins it after ping.
 type Collector struct {
-	name    string
-	address string
-	port    int
-	user    string
-	profile string
-	timeout time.Duration
-	slots   *Slots
-	runner  Runner
-	clock   clock.Clock
+	name     string
+	identity string
+	address  string
+	port     int
+	user     string
+	profile  string
+	timeout  time.Duration
+	slots    *Slots
+	runner   Runner
+	clock    clock.Clock
 
 	haveCPU   bool
 	prevCPU   parse.CPU
@@ -94,7 +95,7 @@ func New(opt Options) (*Collector, error) {
 		timeout = 10 * time.Second
 	}
 	return &Collector{
-		name: opt.Name, address: opt.Address, port: port, user: opt.User,
+		name: opt.Name, identity: collect.LiteralIdentity(opt.Address), address: opt.Address, port: port, user: opt.User,
 		profile: opt.Profile, timeout: timeout, slots: opt.Slots, runner: opt.Runner, clock: clk,
 		prevNet: map[string]netSnap{},
 	}, nil
@@ -103,12 +104,23 @@ func New(opt Options) (*Collector, error) {
 // Name is the target name.
 func (c *Collector) Name() string { return c.name }
 
+// Identity is the canonical IP written on SSH samples.
+func (c *Collector) Identity() string { return c.identity }
+
 // Collect runs one batched poll.
 // A cancelled context is returned and nothing is stored. Any other failure
 // is a Problem with Success true, so a joined ping collector keeps liveness.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
+	}
+	if id, err := collect.ResolveIdentity(ctx, c.address, nil); err != nil {
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		return collect.Result{Success: true, Problem: err}, nil
+	} else {
+		c.identity = id
 	}
 	slot, ok := c.slots.Get(c.name)
 	if !ok || slot.Signer == nil {
@@ -184,7 +196,7 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 			Value:  value,
 		})
 	}
-	target := []model.Label{{Name: model.LabelTarget, Value: c.name}}
+	target := []model.Label{{Name: model.LabelTarget, Value: c.identity}}
 	if b, ok := parts["loadavg"]; ok {
 		load, err := parse.ParseLoadavg(b)
 		note(err)

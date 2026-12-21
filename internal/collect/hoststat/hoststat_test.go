@@ -223,10 +223,10 @@ func TestBlockedStatFSDoesNotStallPoll(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("poll did not finish after statfs returned")
 		}
-		if n := countSamples(t, store, diskSeries("host", "/data")); n != 1 {
+		if n := countSamples(t, store, diskSeries(collect.HostIdentity, "/data")); n != 1 {
 			t.Fatalf("healthy disk samples %d", n)
 		}
-		if n := countSamples(t, store, diskSeries("host", "/mnt/wedged")); n != 1 {
+		if n := countSamples(t, store, diskSeries(collect.HostIdentity, "/mnt/wedged")); n != 1 {
 			t.Fatalf("wedged disk samples %d", n)
 		}
 		if n := countSamples(t, store, other.series()); n != 1 {
@@ -267,10 +267,10 @@ func TestBlockedStatFSDoesNotStallPoll(t *testing.T) {
 		if other.calls.Load() != 1 {
 			t.Fatalf("other calls %d", other.calls.Load())
 		}
-		if n := countSamples(t, store, diskSeries("host", "/data")); n != 1 {
+		if n := countSamples(t, store, diskSeries(collect.HostIdentity, "/data")); n != 1 {
 			t.Fatalf("healthy disk samples %d", n)
 		}
-		if n := countSamples(t, store, diskSeries("host", "/mnt/wedged")); n != 0 {
+		if n := countSamples(t, store, diskSeries(collect.HostIdentity, "/mnt/wedged")); n != 0 {
 			t.Fatalf("wedged disk samples %d", n)
 		}
 		if n := countSamples(t, store, other.series()); n != 1 {
@@ -289,7 +289,7 @@ func TestBlockedStatFSDoesNotStallPoll(t *testing.T) {
 		if wedged.Load() != 1 || other.calls.Load() != 2 {
 			t.Fatalf("wedged %d other %d", wedged.Load(), other.calls.Load())
 		}
-		if n := countSamples(t, store, diskSeries("host", "/data")); n != 2 {
+		if n := countSamples(t, store, diskSeries(collect.HostIdentity, "/data")); n != 2 {
 			t.Fatalf("healthy disk samples %d", n)
 		}
 		logText := logBuf.String()
@@ -299,7 +299,7 @@ func TestBlockedStatFSDoesNotStallPoll(t *testing.T) {
 
 		unlatch()
 		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) && countSamples(t, store, diskSeries("host", "/mnt/wedged")) == 0 {
+		for time.Now().Before(deadline) && countSamples(t, store, diskSeries(collect.HostIdentity, "/mnt/wedged")) == 0 {
 			if err := sched.Poll(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -308,7 +308,7 @@ func TestBlockedStatFSDoesNotStallPoll(t *testing.T) {
 		if wedged.Load() < 2 {
 			t.Fatalf("statfs calls %d", wedged.Load())
 		}
-		if countSamples(t, store, diskSeries("host", "/mnt/wedged")) == 0 {
+		if countSamples(t, store, diskSeries(collect.HostIdentity, "/mnt/wedged")) == 0 {
 			t.Fatal("wedged mount never stored a size")
 		}
 	})
@@ -477,6 +477,8 @@ type otherCollector struct {
 }
 
 func (o *otherCollector) Name() string { return o.name }
+
+func (o *otherCollector) Identity() string { return o.name }
 
 func (o *otherCollector) series() model.Series {
 	return model.Series{Name: "other", Labels: []model.Label{{Name: "target", Value: o.name}}}

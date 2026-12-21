@@ -46,7 +46,7 @@ func TestCounterRate(t *testing.T) {
 		if got.Value != 150 {
 			t.Fatalf("inbound = %v", got.Value)
 		}
-		if got.Series.Labels[0].Value != "router" || got.Series.Labels[1].Value != "eth0" {
+		if got.Series.Labels[0].Value != "192.0.2.10" || got.Series.Labels[1].Value != "eth0" {
 			t.Fatalf("labels = %+v", got.Series.Labels)
 		}
 	})

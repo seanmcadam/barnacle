@@ -74,7 +74,7 @@ func TestLinkDownUp(t *testing.T) {
 		defer cancel()
 		errCh := make(chan error, 1)
 		go func() { errCh <- rec.Serve(ctx) }()
-		waitOutage(t, store, model.LinkTarget("switch", "lo"), false)
+		waitOutage(t, store, model.LinkTarget("192.0.2.9", "lo"), false)
 		waitAlerts(t, note, 1)
 		cancel()
 		if err := <-errCh; err != nil {
@@ -91,14 +91,14 @@ func TestLinkDownUp(t *testing.T) {
 		ctx, cancel = context.WithCancel(context.Background())
 		defer cancel()
 		go func() { errCh <- rec.Serve(ctx) }()
-		waitOutage(t, store, model.LinkTarget("switch", "lo"), true)
+		waitOutage(t, store, model.LinkTarget("192.0.2.9", "lo"), true)
 		waitAlerts(t, note, 2)
 		cancel()
 		if err := <-errCh; err != nil {
 			t.Fatal(err)
 		}
 
-		outages, err := store.ListOutages(context.Background(), model.LinkTarget("switch", "lo"))
+		outages, err := store.ListOutages(context.Background(), model.LinkTarget("192.0.2.9", "lo"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +127,7 @@ func TestMatchInterface(t *testing.T) {
 	}}
 	resolved := map[string][]net.IP{"snmp": {net.ParseIP("192.0.2.9")}}
 	got, ok := MatchInterface(devices, []net.IP{net.ParseIP("192.0.2.9")}, resolved, 2)
-	if !ok || got != "switch/eth0" {
+	if !ok || got != "192.0.2.9/eth0" {
 		t.Fatalf("%q %t", got, ok)
 	}
 	if _, ok := MatchInterface(devices, []net.IP{net.ParseIP("192.0.2.8")}, resolved, 2); ok {
@@ -173,7 +173,7 @@ func TestResolveMatch(t *testing.T) {
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- rec.Serve(ctx) }()
-	waitOutage(t, store, "switch/eth0", false)
+	waitOutage(t, store, "192.0.2.9/eth0", false)
 	cancel()
 	if err := <-errCh; err != nil {
 		t.Fatal(err)
@@ -336,7 +336,7 @@ func TestTrapBurstUsesCachedResolve(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 		waitTraps(t, store, burst)
-		waitOutage(t, store, "switch/eth0", false)
+		waitOutage(t, store, "192.0.2.9/eth0", false)
 		if got := resolver.lookups.Load(); got > 3 {
 			t.Fatalf("lookups=%d during a burst, want cached resolution", got)
 		}
@@ -399,7 +399,7 @@ func TestReadLoopSkipsSlowResolve(t *testing.T) {
 		}
 		unlatch()
 		waitTraps(t, store, 2)
-		waitOutage(t, store, "switch/eth0", false)
+		waitOutage(t, store, "192.0.2.9/eth0", false)
 		cancel()
 		if err := <-errCh; err != nil {
 			t.Fatal(err)

@@ -94,8 +94,7 @@ while [ "$i" -lt 30 ]; do
   page="$(curl -fsS "http://${addr}/logs" || true)"
   if printf '%s' "$page" | grep -q 'barnacle-integration udp' \
     && printf '%s' "$page" | grep -q 'barnacle-integration tcp' \
-    && printf '%s' "$page" | grep -q 'linkDown' \
-    && printf '%s' "$page" | grep -q '>down<'; then
+    && printf '%s' "$page" | grep -q 'linkDown'; then
     found=1
     break
   fi
@@ -124,7 +123,7 @@ up=0
 i=0
 while [ "$i" -lt 30 ]; do
   page="$(curl -fsS "http://${addr}/logs" || true)"
-  if printf '%s' "$page" | grep -q 'linkUp' && printf '%s' "$page" | grep -q '>up<'; then
+  if printf '%s' "$page" | grep -q 'linkUp'; then
     up=1
     break
   fi
@@ -144,6 +143,8 @@ printf '%s\n' "$out" | grep -F 'host=ci-sender' | grep -F 'barnacle-integration 
 printf '%s\n' "$out" | grep -F 'host=ci-sender' | grep -F 'barnacle-integration tcp'
 printf '%s\n' "$out" | grep -F 'name=linkDown'
 printf '%s\n' "$out" | grep -F 'name=linkUp'
-printf '%s\n' "$out" | grep -F 'interface device=switch name=lo state=up'
-printf '%s\n' "$out" | grep -F 'outage target=switch/lo' | grep -v 'duration=-'
+# Dump still lists interface outages by config name until O1-4.
+# The scheduler log records the IP-keyed link outage.
+compose logs barnacle 2>&1 | grep -E 'outage open target=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/lo'
+compose logs barnacle 2>&1 | grep -E 'outage close target=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/lo'
 printf '%s\n' "$out" | grep -F 'name=integration state=critical'

@@ -25,7 +25,7 @@ trap cleanup EXIT
 ready=0
 i=0
 while [ "$i" -lt 90 ]; do
-  if compose logs barnacle 2>&1 | grep -q 'outage open target=blackhole'; then
+  if compose logs barnacle 2>&1 | grep -q 'outage open target=192.0.2.1'; then
     ready=1
     break
   fi
@@ -41,9 +41,10 @@ addr="$(compose port barnacle 8080 | tr -d '[:space:]')"
 start="$(date +%s)"
 found=0
 	i=0
+body=""
 while [ "$i" -lt 90 ]; do
   end="$(date +%s)"
-  body="$(curl -fsS "http://${addr}/api/v1/query_range?query=if_in_octets_per_second%7Btarget%3D%22switch%22%2Cinterface%3D%22lo%22%7D&start=${start}&end=${end}&step=1" || true)"
+  body="$(curl -fsS "http://${addr}/api/v1/query_range?query=if_in_octets_per_second%7Binterface%3D%22lo%22%7D&start=${start}&end=${end}&step=1" || true)"
   if printf '%s' "$body" | grep -q '"resultType": "matrix"' && printf '%s' "$body" | grep -q 'if_in_octets_per_second'; then
     if printf '%s' "$body" | grep -q '"values"'; then
       found=1
@@ -56,6 +57,15 @@ while [ "$i" -lt 90 ]; do
 done
 if [ "$found" != 1 ]; then
   echo "query_range did not return bandwidth" >&2
+  printf '%s\n' "$body" >&2
+  exit 1
+fi
+if printf '%s' "$body" | grep -Eq '"target":[[:space:]]*"switch"'; then
+  echo "bandwidth series still labeled with the config name" >&2
+  exit 1
+fi
+if ! printf '%s' "$body" | grep -Eq '"target":[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"'; then
+  echo "bandwidth series target is not a canonical IP" >&2
   printf '%s\n' "$body" >&2
   exit 1
 fi

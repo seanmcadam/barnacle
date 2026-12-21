@@ -29,6 +29,8 @@ type partCollector struct {
 
 func (p partCollector) Name() string { return p.name }
 
+func (p partCollector) Identity() string { return p.name }
+
 func (p partCollector) Collect(ctx context.Context) (collect.Result, error) {
 	if p.collect != nil {
 		return p.collect(ctx)

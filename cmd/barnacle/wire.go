@@ -172,6 +172,13 @@ type joined struct {
 
 func (j joined) Name() string { return j.name }
 
+func (j joined) Identity() string {
+	if len(j.parts) == 0 {
+		return ""
+	}
+	return j.parts[0].Identity()
+}
+
 func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 	var out collect.Result
 	var problems []error
@@ -193,6 +200,10 @@ func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 	return out, nil
 }
 
+// Keep the compiler checking Identity on joined collectors.
+var _ collect.Collector = joined{}
+var _ collect.Collector = (*recheck)(nil)
+
 type recheck struct {
 	name  string
 	inner collect.Collector
@@ -202,6 +213,8 @@ type recheck struct {
 }
 
 func (r *recheck) Name() string { return r.name }
+
+func (r *recheck) Identity() string { return r.inner.Identity() }
 
 func (r *recheck) Collect(ctx context.Context) (collect.Result, error) {
 	res, err := r.inner.Collect(ctx)
@@ -346,8 +359,9 @@ func policyFor(target config.Target) collect.Policy {
 	}
 	if target.SNMP != nil {
 		for _, iface := range target.SNMP.Interfaces {
+			id := monitorIdentity(target.Address)
 			labels := []model.Label{
-				{Name: model.LabelTarget, Value: target.Name},
+				{Name: model.LabelTarget, Value: id},
 				{Name: model.LabelInterface, Value: iface.Name},
 			}
 			if iface.Bandwidth != nil {
@@ -436,7 +450,12 @@ func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, err
 
 func policyForCheck(check config.Check) collect.Policy {
 	policy := collect.Policy{DownAfter: check.DownAfter, UpAfter: check.UpAfter}
-	labels := []model.Label{{Name: model.LabelTarget, Value: check.Name}}
+	host := check.Server
+	if check.Kind == config.KindHTTP {
+		host = collect.URLIdentity(check.URL)
+	}
+	id := monitorIdentity(host)
+	labels := []model.Label{{Name: model.LabelTarget, Value: id}}
 	if !check.Liveness {
 		policy.Metrics = append(policy.Metrics, collect.Metric{
 			Series:    model.MetricProbeFail,
@@ -614,6 +633,19 @@ func trapSecurity(cfg config.Traps) parse.Security {
 		PrivPass:     cfg.PrivPass,
 		EngineID:     cfg.EngineID,
 	}
+}
+
+func monitorIdentity(address string) string {
+	if id := collect.LiteralIdentity(address); id != "" {
+		return id
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	id, err := collect.ResolveIdentity(ctx, address, nil)
+	if err != nil {
+		return address
+	}
+	return id
 }
 
 func debugEnabled() bool {

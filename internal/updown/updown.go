@@ -56,7 +56,8 @@ type Result struct {
 // success is true when the liveness probe got a reply. downAfter is N
 // and upAfter is M. Values below 1 are treated as 1 so a single sample
 // still moves the machine. now is the caller's clock; Step does not
-// read the host clock.
+// read the host clock. target is the canonical IP written on the outage
+// and the alert.
 func Step(state State, success bool, now time.Time, downAfter, upAfter int, target string) Result {
 	if downAfter < 1 {
 		downAfter = 1

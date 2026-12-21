@@ -51,8 +51,12 @@ type Result struct {
 }
 
 // Collector polls one target.
+// Name is the config name: scheduler uniqueness, policy lookup, and logs.
+// Identity is the canonical IP written to series, outages, and
+// target-scoped alerts. An empty Identity falls back to Name.
 type Collector interface {
 	Name() string
+	Identity() string
 	Collect(ctx context.Context) (Result, error)
 }
 
@@ -100,11 +104,12 @@ type Scheduler struct {
 	policies   map[string]Policy
 	log        *log.Logger
 
-	mu      sync.Mutex
-	loaded  bool
-	running map[string]struct{}
-	states  map[string]updown.State
-	levels  map[levelKey]alert.Level
+	mu          sync.Mutex
+	loaded      bool
+	stateLoaded map[string]struct{}
+	running     map[string]struct{}
+	states      map[string]updown.State
+	levels      map[levelKey]alert.Level
 }
 
 type levelKey struct {
@@ -134,16 +139,17 @@ func New(opt Options) (*Scheduler, error) {
 		return nil, err
 	}
 	return &Scheduler{
-		store:      opt.Store,
-		notifier:   n,
-		clock:      clk,
-		interval:   opt.Interval,
-		collectors: cols,
-		policies:   policies,
-		log:        opt.Log,
-		running:    make(map[string]struct{}),
-		states:     make(map[string]updown.State, len(cols)),
-		levels:     make(map[levelKey]alert.Level),
+		store:       opt.Store,
+		notifier:    n,
+		clock:       clk,
+		interval:    opt.Interval,
+		collectors:  cols,
+		policies:    policies,
+		log:         opt.Log,
+		running:     make(map[string]struct{}),
+		stateLoaded: make(map[string]struct{}, len(cols)),
+		states:      make(map[string]updown.State, len(cols)),
+		levels:      make(map[levelKey]alert.Level),
 	}, nil
 }
 
@@ -195,6 +201,7 @@ func (s *Scheduler) Replace(cols []Collector, policies map[string]Policy, interv
 	s.interval = interval
 	s.notifier = n
 	s.loaded = false
+	s.stateLoaded = make(map[string]struct{}, len(prepared))
 	return nil
 }
 
@@ -357,14 +364,20 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 	if len(res.Samples) > 0 {
 		now = res.Samples[0].Time
 	}
-	alerts, n, err := s.record(ctx, c.Name(), res, now)
+	identity := StoreKey(c)
+	if ip, err := model.CanonicalIP(identity); err == nil {
+		if err := s.store.PutTargetMeta(ctx, model.TargetMeta{IP: ip, Name: c.Name()}); err != nil {
+			return err
+		}
+	}
+	alerts, n, err := s.record(ctx, c.Name(), identity, res, now)
 	s.notify(ctx, n, alerts)
 	return err
 }
 
 // record updates levels and stores alerts and outages for one poll.
 // Notify runs after record returns.
-func (s *Scheduler) record(ctx context.Context, name string, res Result, now time.Time) ([]model.Alert, notify.Notifier, error) {
+func (s *Scheduler) record(ctx context.Context, name, identity string, res Result, now time.Time) ([]model.Alert, notify.Notifier, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := s.notifier
@@ -378,13 +391,21 @@ func (s *Scheduler) record(ctx context.Context, name string, res Result, now tim
 	if err := s.load(ctx); err != nil {
 		return alerts, n, err
 	}
-	more, err := s.evaluate(ctx, name, res.Samples)
+	if _, ok := s.stateLoaded[name]; !ok {
+		state, err := s.readState(ctx, identity)
+		if err != nil {
+			return alerts, n, err
+		}
+		s.states[name] = state
+		s.stateLoaded[name] = struct{}{}
+	}
+	more, err := s.evaluate(ctx, name, identity, res.Samples)
 	alerts = append(alerts, more...)
 	if err != nil {
 		return alerts, n, err
 	}
 	policy := s.policies[name]
-	step := updown.Step(s.states[name], res.Success, now, policy.DownAfter, policy.UpAfter, name)
+	step := updown.Step(s.states[name], res.Success, now, policy.DownAfter, policy.UpAfter, identity)
 	if step.Outage != nil {
 		if err := s.store.PutOutage(ctx, *step.Outage); err != nil {
 			return alerts, n, err
@@ -407,15 +428,15 @@ func (s *Scheduler) record(ctx context.Context, name string, res Result, now tim
 	return alerts, n, nil
 }
 
-func (s *Scheduler) evaluate(ctx context.Context, target string, samples []model.Sample) ([]model.Alert, error) {
+func (s *Scheduler) evaluate(ctx context.Context, name, identity string, samples []model.Sample) ([]model.Alert, error) {
 	var alerts []model.Alert
-	for _, metric := range s.policies[target].Metrics {
+	for _, metric := range s.policies[name].Metrics {
 		sample, ok := latest(samples, metric)
 		if !ok {
 			continue
 		}
-		key := levelKey{target: target, name: metric.Name}
-		next, al := alert.Evaluate(s.levels[key], sample.Value, metric.Threshold, sample.Time, target, metric.Name)
+		key := levelKey{target: identity, name: metric.Name}
+		next, al := alert.Evaluate(s.levels[key], sample.Value, metric.Threshold, sample.Time, identity, metric.Name)
 		if al == nil {
 			s.levels[key] = next
 			continue
@@ -547,13 +568,6 @@ func (s *Scheduler) notify(ctx context.Context, n notify.Notifier, alerts []mode
 func (s *Scheduler) load(ctx context.Context) error {
 	if s.loaded {
 		return nil
-	}
-	for _, c := range s.collectors {
-		state, err := s.readState(ctx, c.Name())
-		if err != nil {
-			return err
-		}
-		s.states[c.Name()] = state
 	}
 	alerts, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
 	if err != nil {
