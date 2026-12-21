@@ -195,14 +195,16 @@ target config are [open items](#open-items).
 ## Storage substructure rework
 
 Objective 1 stores a target by IP. In `v0.2.0` the Pebble store
-identifies that same target by config name. Changing the identity
-rewrites series labels, outage keys, blob keys, and the `Target`
-field on stored alerts. Sample chunks, rollups, and time-ordered
-event keys can stay on their current layout once the identity they
-point at is the IP.
+identifies that same target by config name. Sean's decision for
+this objective: no backwards compatibility or migration of existing
+`v0.2.0` stored data is required. The next store is a new IP-keyed
+schema. A schema-version marker detects a pre-`v0.3.0` data
+directory and refuses to open it as the new layout.
 
-The layout below is a working outline. Choices that are still open
-are marked as such and repeated under [Open items](#open-items).
+The `v0.2.0` layout below is the baseline the new schema replaces.
+Choices that are still open are marked as such and repeated under
+[Open items](#open-items). Config-file migration is a separate
+open item under Objective 2.
 
 ### Current storage layout (`v0.2.0` baseline)
 
@@ -297,8 +299,7 @@ Series identity uses the IP as the `target` label value:
 - Device outage key: `0x09` plus the canonical IP plus start.
   Interface outages need a key that cannot collide with an IPv6
   address. Two length-prefixed fields, IP then interface, are the
-  working shape. The `v0.2.0` `<name>/<iface>` string stays a
-  migration input.
+  working shape.
 - Traps keep the time-ordered `0x0b` primary key and the source IP
   in the value. Association with a target is source IP equal to the
   canonical target key. A source index, `source|ts|seq`, would make
@@ -341,10 +342,8 @@ that IP. A per-interface subpage reads the SNMP series for that IP
 and interface, including samples written by an on-demand scan.
 
 Prometheus keeps listing series and matching labels. The `target`
-label value becomes the canonical IP, so a query written against
-`v0.2.0` names such as `{target="gateway"}` needs a compatibility
-rule. That rule is open. `/api/v1/labels` would then report IP
-values for `target`.
+label value is the canonical IP. `/api/v1/labels` reports IP
+values for `target`. Queries use those IP labels.
 
 Retention keeps the current horizons and the current `DeleteRange`
 shape. Sample and rollup deletion still walks series ids, so an
@@ -356,36 +355,35 @@ name metadata stays until the target is removed.
 Removing a target from config, and whether its series ids are
 deleted then or left for retention, is open.
 
-### Migration and cutover options
+### Clean-slate IP-keyed schema
 
-`v0.2.0` history is name-keyed. Two current targets may share an
-address, a target `address` may be a hostname, and `target_ip`
-records the last address a ping used. Ephemeral storage starts empty
-on each boot, so a cutover there is a fresh store.
+Settled: `v0.3.0` writes a new store. Existing `v0.2.0` samples,
+outages, alerts, traps, logs, and blobs are not rewritten, dual-read,
+or kept as a compatibility layer.
 
-Practical paths:
+On create, the store writes a schema-version marker. `0x01` meta
+already holds named counters (`series`, `log`, `alert`, `trap`). The
+new marker can sit beside those names, for example `schema`. The
+exact key and value are open. Open of an on-disk directory reads
+that marker first:
 
-1. **Rewrite on startup.** Build a name-to-IP map from config, using
-   a literal address when it is already an IP and the latest
-   `target_ip` sample when the address is a hostname. Rewrite series
-   index and reverse rows so `target` holds the canonical IP, keeping
-   the existing series id when one name maps to one IP. Rewrite
-   outage keys, blob keys, and alert `Target` values the same way.
-   Sample chunks and rollups stay on their series ids. A hostname
-   with no stored IP, and two names that share one IP, need a
-   documented merge or skip rule.
-2. **Dual-read.** New samples write IP-labeled series. Pages and the
-   Prometheus API read the IP series and fall back to the old
-   name-labeled series for the same config target. History stays
-   split across two series ids until a later rewrite or until
-   retention drops the old samples.
-3. **Clean cutover.** Open a new store for IP-keyed writes. Keep the
-   `v0.2.0` directory read-only for a stated window, or leave it
-   unused and start empty. `OpenReadOnly` already exists for a
-   read-only Pebble open.
+- A missing directory, or an empty directory, becomes a new
+  IP-keyed store and writes the marker.
+- A directory whose marker matches the current schema opens
+  normally.
+- A directory with no marker, or with a different marker, is a
+  pre-`v0.3.0` or otherwise incompatible store. Boot stops with a
+  clear error before any `v0.2.0` key is read as the new layout.
 
-Which path ships, how long dual-read or a legacy directory lasts,
-and how Grafana queries are translated during that window are open.
+Ephemeral storage starts empty on each boot, so it always creates
+the new schema. An operator who wants a persistent store after the
+upgrade points `storagePath` at a new directory, or replaces the old
+directory after the version check has refused it.
+
+The new schema uses the IP-keyed layout in the previous subsection:
+series labels, outage keys, blob keys, alert `Target` values, and
+display-name metadata. Sample chunks, rollups, and time-ordered
+event keys keep the current Gorilla and `DeleteRange` shapes.
 
 ## Development plan (PR breakdown)
 
@@ -426,21 +424,27 @@ units may share an IP.
 - `canonical: a hostname is rejected as a store key`
 - `go test` on `internal/model`
 
-#### O1-2 Store metadata and IP-keyed event keys
+#### O1-2 Clean IP-keyed Pebble schema
 
-**Goal.** Pebble can store a mutable display name beside a canonical
-IP, and outage, blob, and interface-outage keys can use that IP.
-Collectors still write `v0.2.0` name labels in this PR.
+**Goal.** Implement the new store: IP-keyed series labels, outage
+keys, blob keys, alert `Target` values, and display-name metadata,
+plus the schema-version marker. A pre-`v0.3.0` data directory is
+refused. The new schema starts empty.
 
 **Packages.** `internal/storage`, `internal/storage/pebble`,
 `internal/storage/mem`, `internal/storage/storagetest`,
-`internal/model` (`LinkTarget`).
+`internal/model` (`LinkTarget`), `cmd/barnacle` boot.
 
 **Depends on.** O1-1. Where display-name metadata lives in Pebble.
 Interface outage key encoding. Whether traps gain a source-IP index.
+The schema-version key and value.
 
 **Verification.**
 
+- conformance: a new store writes the schema marker and accepts
+  IP-labeled series
+- `open: a v0.2.0 data directory fails the schema check with a clear error`
+- `open: an empty directory creates the new schema`
 - conformance: rename of display-name metadata leaves series ids
   unchanged
 - `outage: ListOutages on a canonical IP returns that IP's rows`
@@ -449,29 +453,7 @@ Interface outage key encoding. Whether traps gain a source-IP index.
 - `Retain` still keeps an open outage and still `DeleteRange`s
   time-ordered logs, alerts, and traps
 
-#### O1-3 Store migration and cutover
-
-**Goal.** A `v0.2.0` on-disk store can be read or rewritten under
-the migration path Sean accepts. Ephemeral storage starts empty.
-
-**Packages.** `internal/storage/pebble`, `cmd/barnacle` boot,
-`integration/upgrade.sh`.
-
-**Depends on.** O1-2. Which migration path ships. Startup rewrite
-rules when a hostname has no stored IP, and when two `v0.2.0` names
-share one address. How long dual-read or a legacy read-only store
-lasts.
-
-**Verification.**
-
-- rewrite fixture: name-labeled series, outages, alerts, and blobs
-  become IP-keyed, and sample chunks stay on their series ids
-- dual-read fixture, if that path is accepted: a page query finds
-  both the old name series and the new IP series
-- `integration/upgrade.sh`: config, on-disk samples, and keys
-  survive the image that performs the cutover
-
-#### O1-4 Collectors, outages, and alerts write IP identity
+#### O1-3 Collectors, outages, and alerts write IP identity
 
 **Goal.** Ping, SNMP, SSH, HTTP, DNS, host, and Starlink collectors
 write `{target="<canonical-ip>"}`. Outages and target-scoped alerts
@@ -485,7 +467,7 @@ label set.
 `internal/collect/scheduler.go`, `internal/updown`,
 `internal/alert`, `internal/collect/trap`, `cmd/barnacle/wire.go`.
 
-**Depends on.** O1-1, O1-3. Whether every target unit is pinged.
+**Depends on.** O1-1, O1-2. Whether every target unit is pinged.
 How inbound traps associate with a target. How DNS, HTTP, SSH,
 SMART, host stats, and Starlink map onto the unified unit. Whether
 `target_ip` stays.
@@ -499,25 +481,21 @@ SMART, host stats, and Starlink map onto the unified unit. Whether
 - `integration/ping.sh` and `integration/snmp.sh` against the
   updated labels
 
-#### O1-5 Read paths, dump, and Prometheus labels
+#### O1-4 Read paths, dump, and Prometheus labels
 
 **Goal.** Home, detail, dump, and the Prometheus API read series,
-outages, and alerts by canonical IP. A compatibility rule covers
-`v0.2.0` queries that still name `{target="gateway"}`.
+outages, and alerts by canonical IP.
 
 **Packages.** `internal/web/home.go`, `internal/web/pages.go`,
 `internal/web/metrics.go`, `internal/web/prom.go`,
 `internal/web/logs.go`, `cmd/barnacle/dump.go`.
 
-**Depends on.** O1-4. Prometheus and Grafana compatibility while
-`target` label values change. Target subpage URLs once identity is
-the IP.
+**Depends on.** O1-3. Target subpage URLs once identity is the IP.
 
 **Verification.**
 
 - `home: LatestSample uses {target="192.0.2.1"}`
 - `prom: query_range returns the IP label`
-- `prom: a v0.2.0 name selector follows the accepted compatibility rule`
 - `dump: devices and samples print the canonical IP`
 
 ### Objective 2 — Homepage, subpages, and simplified per-IP config
@@ -571,7 +549,7 @@ config or store metadata.
 **Packages.** `internal/web/home.go`, `internal/web/templates/home.html`,
 `internal/web/static/barnacle.css`, `internal/alert`.
 
-**Depends on.** O1-5, O2-1. Exact traffic-light thresholds. How the
+**Depends on.** O1-4, O2-1. Exact traffic-light thresholds. How the
 current home layout maps onto the overview. How homepage sections
 are chosen from configured capabilities.
 
@@ -717,7 +695,7 @@ bandwidth and error samples under the canonical IP.
 **Packages.** `internal/collect/snmp`, `internal/probe`,
 `internal/collect/scheduler.go`, `internal/model`.
 
-**Depends on.** O1-4, O3-2. Whether scheduled SNMP polling continues
+**Depends on.** O1-3, O3-2. Whether scheduled SNMP polling continues
 beside the scan. Whether on-demand samples share the existing rate
 metric names.
 
@@ -755,7 +733,7 @@ those PRs starts.
 
 | Release | Pull requests | Outcome |
 | --- | --- | --- |
-| `v0.3.0` | O1-1 through O1-5, O2-1 through O2-5 | IP-keyed store and identity, per-IP config, traffic-light homepage, capability-driven target pages, interface graphs of scheduled SNMP series |
+| `v0.3.0` | O1-1 through O1-4, O2-1 through O2-5 | IP-keyed store and identity, per-IP config, traffic-light homepage, capability-driven target pages, interface graphs of scheduled SNMP series |
 | `v0.4.0` | O3-1 through O3-7 | On-demand scan, identification, saved capabilities, device-specific checks, on-demand interface samples and graphs |
 
 Objective 1 lands first because series labels, outage keys, and
@@ -770,28 +748,17 @@ These are undecided. Later work can settle them from this list.
 - Exact traffic-light thresholds, including the latency value that
   moves a reachable target to yellow, and which other samples can
   move a target to yellow or red.
-- Migration from the current name-keyed config, series labels,
-  outages, alerts, Prometheus `target` label, and `/device/<name>`
-  pages to IP-keyed targets. `v0.2.0` stores `LabelTarget` as the
-  config name. Duplicate names are rejected. Two targets may share
-  an address. The Pebble rewrite, dual-read, and clean-cutover paths
-  are in [Storage substructure rework](#storage-substructure-rework).
 - Canonical IP text form, including IPv6 compression, IPv4-mapped
   addresses, and zone identifiers.
 - Where mutable display-name metadata is stored in Pebble, and
   whether the store copy is required when config already holds the
   name.
+- Schema-version marker key and value on the new store.
 - Interface outage key encoding once the device key is an IP.
 - Whether traps gain a source-IP index for target subpages.
 - Whether `target_ip` stays after series identity is the IP.
-- Prometheus and Grafana compatibility while `target` label values
-  change from config names to canonical IPs.
-- Startup rewrite rules when a hostname has no stored IP, and when
-  two `v0.2.0` names share one address.
 - Whether removing a target from config deletes its series ids or
   leaves them for retention.
-- Which migration path ships, and how long dual-read or a legacy
-  read-only store lasts.
 - How the optional user-defined name works when it is DNS-based:
   the store key is the resolved IP, and a later change of that
   resolved address needs a rule for the old IP's history and for
@@ -811,9 +778,10 @@ These are undecided. Later work can settle them from this list.
 - The pretty-printed JSON schema for an IP-keyed target. The
   Objective 2 example is illustrative. Exact field names, nesting,
   required keys, and whether `name` stays required are TBD.
-- Migration of `v0.2.0` config from split top-level blocks
+- Migration of `v0.2.0` config files from split top-level blocks
   (`targets`, `checks`, `starlink`, and the rest) into one entry
-  per target IP.
+  per target IP. This is config only. Stored metric and event data
+  from `v0.2.0` is not migrated.
 - Where host stats, Starlink dishes, syslog, and the global trap
   listener live after per-IP target entries hold ping, SNMP, traps,
   SSH, web checks, device-specific checks, and display overrides.
