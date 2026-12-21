@@ -216,6 +216,21 @@ func decodeTrap(b []byte, ts time.Time) (model.TrapEvent, error) {
 	return e, nil
 }
 
+func encodeTargetMeta(meta model.TargetMeta) ([]byte, error) {
+	return appendStr(nil, meta.Name)
+}
+
+func decodeTargetMeta(ip string, b []byte) (model.TargetMeta, error) {
+	name, rest, err := readStr(b)
+	if err != nil {
+		return model.TargetMeta{}, err
+	}
+	if len(rest) != 0 {
+		return model.TargetMeta{}, errCorrupt
+	}
+	return model.TargetMeta{IP: ip, Name: name}, nil
+}
+
 func instant(ts int64) time.Time {
 	return time.Unix(0, ts).UTC()
 }

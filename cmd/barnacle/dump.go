@@ -62,7 +62,7 @@ func configPath(opt options) string {
 
 // openDumpStore opens metric storage for a dump.
 // A missing on-disk store is an error. The open does not create the
-// directory or any other file.
+// directory or any other file. A pre-v0.3.0 data directory is refused.
 func openDumpStore(cfg config.Config) (storage.Store, error) {
 	if cfg.Ephemeral() {
 		return mem.Open()

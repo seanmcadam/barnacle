@@ -573,7 +573,7 @@ func (d *DB) PutOutage(ctx context.Context, outage model.Outage) error {
 	if !outage.End.IsZero() && outage.End.Before(outage.Start) {
 		return errors.New("storage: outage ends before it starts")
 	}
-	key, err := outageKey(outage.Target, outage.Start.UnixNano())
+	key, err := outageKey(canonicalStoreTarget(outage.Target), outage.Start.UnixNano())
 	if err != nil {
 		return err
 	}
@@ -589,6 +589,7 @@ func (d *DB) PutOutage(ctx context.Context, outage model.Outage) error {
 func (d *DB) AppendAlerts(ctx context.Context, alerts []model.Alert) error {
 	return d.appendTimed(ctx, metaAlert, len(alerts), func(b *pebble.Batch, seq uint64) error {
 		for i, alert := range alerts {
+			alert.Target = canonicalIPOrKeep(alert.Target)
 			val, err := encodeAlert(alert)
 			if err != nil {
 				return err
@@ -605,6 +606,7 @@ func (d *DB) AppendAlerts(ctx context.Context, alerts []model.Alert) error {
 func (d *DB) AppendTraps(ctx context.Context, traps []model.TrapEvent) error {
 	return d.appendTimed(ctx, metaTrap, len(traps), func(b *pebble.Batch, seq uint64) error {
 		for i, trap := range traps {
+			trap.Source = canonicalIPOrKeep(trap.Source)
 			val, err := encodeTrap(trap)
 			if err != nil {
 				return err

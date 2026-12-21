@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	rawpebble "github.com/cockroachdb/pebble/v2"
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect/ping"
 	"github.com/seanmcadam/barnacle/internal/config"
@@ -385,6 +386,28 @@ func TestOpenStoreEphemeralAndDisk(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Value != 1 {
 		t.Fatalf("disk samples = %+v", got)
+	}
+}
+
+func TestOpenStoreRejectsLegacyDirectory(t *testing.T) {
+	dir := t.TempDir()
+	pdb, err := rawpebble.Open(dir, &rawpebble.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// v0.2.0 meta counter "series", with no schema marker.
+	if err := pdb.Set([]byte{0x01, 's', 'e', 'r', 'i', 'e', 's'}, make([]byte, 8), rawpebble.Sync); err != nil {
+		t.Fatal(err)
+	}
+	if err := pdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = openStore(config.Config{StoragePath: dir})
+	if err == nil {
+		t.Fatal("boot opened a pre-v0.3.0 data directory")
+	}
+	if !strings.Contains(err.Error(), "pre-v0.3.0") {
+		t.Fatalf("boot error %q", err)
 	}
 }
 

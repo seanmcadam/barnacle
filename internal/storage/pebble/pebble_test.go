@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cockroachdb/pebble/v2"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/storage"
@@ -143,6 +144,103 @@ func names(entries []os.DirEntry) string {
 	return strings.Join(out, ",")
 }
 
+func TestSchemaOpen(t *testing.T) {
+	t.Run("open: an empty directory creates the new schema", func(t *testing.T) {
+		dir := t.TempDir()
+		db, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.SchemaVersion(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != storage.SchemaVersion {
+			t.Fatalf("schema = %q", got)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := reopened.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		got, err = reopened.SchemaVersion(context.Background())
+		if err != nil || got != storage.SchemaVersion {
+			t.Fatalf("reopen schema = %q err=%v", got, err)
+		}
+	})
+	t.Run("open: a v0.2.0 data directory fails the schema check with a clear error", func(t *testing.T) {
+		dir := t.TempDir()
+		writeUnmarkedStore(t, dir)
+		_, err := Open(dir)
+		if err == nil {
+			t.Fatal("unmarked store opened")
+		}
+		if !strings.Contains(err.Error(), "pre-v0.3.0") || !strings.Contains(err.Error(), "schema marker") {
+			t.Fatalf("error %q is not a clear schema refusal", err)
+		}
+		_, err = OpenReadOnly(dir)
+		if err == nil {
+			t.Fatal("read-only open of an unmarked store succeeded")
+		}
+		if !strings.Contains(err.Error(), "pre-v0.3.0") {
+			t.Fatalf("read-only error %q", err)
+		}
+	})
+	t.Run("open: a different schema marker is refused", func(t *testing.T) {
+		dir := t.TempDir()
+		db, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		overwriteSchema(t, dir, "v0.2.0")
+		_, err = Open(dir)
+		if err == nil {
+			t.Fatal("incompatible schema opened")
+		}
+		if !strings.Contains(err.Error(), "incompatible") || !strings.Contains(err.Error(), "v0.2.0") {
+			t.Fatalf("error %q", err)
+		}
+	})
+}
+
+func writeUnmarkedStore(t *testing.T, dir string) {
+	t.Helper()
+	pdb, err := pebble.Open(dir, options(vfs.Default))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pdb.Set(metaKey(metaSeries), encodeU64(1), pebble.Sync); err != nil {
+		t.Fatal(err)
+	}
+	if err := pdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func overwriteSchema(t *testing.T, dir, version string) {
+	t.Helper()
+	pdb, err := pebble.Open(dir, options(vfs.Default))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pdb.Set(metaKey(metaSchema), []byte(version), pebble.Sync); err != nil {
+		t.Fatal(err)
+	}
+	if err := pdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOpenEmptyDirectory(t *testing.T) {
 	t.Run("store: Open of an empty directory creates the database", func(t *testing.T) {
 		dir := t.TempDir()
@@ -184,6 +282,34 @@ func hasDatabase(entries []os.DirEntry) bool {
 		}
 	}
 	return false
+}
+
+func TestTargetMetaPersists(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutTargetMeta(ctx, model.TargetMeta{IP: "2001:db8::1", Name: "edge"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	meta, ok, err := reopened.GetTargetMeta(ctx, "2001:0db8::1")
+	if err != nil || !ok || meta.Name != "edge" || meta.IP != "2001:db8::1" {
+		t.Fatalf("meta = %+v ok=%v err=%v", meta, ok, err)
+	}
 }
 
 func TestClosedAndInvalid(t *testing.T) {

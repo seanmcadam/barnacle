@@ -40,7 +40,9 @@ type DB struct {
 var _ storage.Store = (*DB)(nil)
 
 // Open creates or reopens the on-disk store at dir. A missing directory
-// is created. An empty directory becomes a new database.
+// is created. An empty directory becomes a new IP-keyed database and
+// writes the schema-version marker. A directory with no marker, or with
+// a different marker, is refused.
 func Open(dir string) (*DB, error) {
 	if dir == "" {
 		return nil, errors.New("storage: path is empty")
@@ -63,7 +65,12 @@ func OpenReadOnly(dir string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("storage: open %s: %w", dir, err)
 	}
-	return &DB{pdb: pdb}, nil
+	db := &DB{pdb: pdb}
+	if err := db.ensureSchema(dir, false); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }
 
 // OpenFS creates or reopens a store on fs at dir. dir is a path on fs,
@@ -79,7 +86,12 @@ func OpenFS(fs vfs.FS, dir string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("storage: open %s: %w", dir, err)
 	}
-	return &DB{pdb: pdb}, nil
+	db := &DB{pdb: pdb}
+	if err := db.ensureSchema(dir, true); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }
 
 // options is sized for a Raspberry Pi, not a server. The block cache and

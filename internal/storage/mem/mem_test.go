@@ -28,6 +28,25 @@ func TestConformance(t *testing.T) {
 	})
 }
 
+func TestMemWritesSchema(t *testing.T) {
+	s, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	got, err := s.SchemaVersion(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != storage.SchemaVersion {
+		t.Fatalf("schema = %q", got)
+	}
+}
+
 func TestMemEmptyAfterClose(t *testing.T) {
 	t.Run("store: mem is empty after close and a new OpenMem", func(t *testing.T) {
 		ctx := context.Background()

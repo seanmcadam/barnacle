@@ -26,6 +26,11 @@ const (
 	Rollup5m = 5 * time.Minute
 	// Rollup1h is the long rollup width, with the same min, avg, and max.
 	Rollup1h = time.Hour
+
+	// SchemaVersion is the marker a new IP-keyed store writes on create.
+	// Open refuses a directory whose marker is missing or different, so a
+	// pre-v0.3.0 data directory is not read as the new layout.
+	SchemaVersion = "v0.3.0"
 )
 
 // SeriesID is the stable id of one series. It is assigned from the metric
@@ -110,10 +115,13 @@ type Store interface {
 	ScanLogs(ctx context.Context, start, end time.Time, fn func(model.LogEvent) error) error
 
 	// PutOutage inserts or replaces the outage for this target and start.
-	// End may be zero while the outage is open.
+	// End may be zero while the outage is open. An IP literal, or a
+	// LinkTarget whose device is an IP literal, is stored under the
+	// canonical IP.
 	PutOutage(ctx context.Context, outage model.Outage) error
 
 	// ListOutages returns outages for target, ordered by start.
+	// target is canonicalized the same way as PutOutage.
 	ListOutages(ctx context.Context, target string) ([]model.Outage, error)
 
 	// AppendAlerts stores alerts and recoveries.
@@ -144,6 +152,18 @@ type Store interface {
 	// LatestBlob returns the newest blob for target and kind. ok is false
 	// when none has been stored.
 	LatestBlob(ctx context.Context, target, kind string) (model.Blob, bool, error)
+
+	// SchemaVersion is the marker written when this store was created.
+	// A successful open always returns SchemaVersion.
+	SchemaVersion(ctx context.Context) (string, error)
+
+	// PutTargetMeta inserts or replaces the metadata for one canonical IP.
+	// A rename updates this row. Series ids stay unchanged.
+	PutTargetMeta(ctx context.Context, meta model.TargetMeta) error
+
+	// GetTargetMeta returns metadata for ip. ok is false when none has
+	// been stored. ip is canonicalized before the lookup.
+	GetTargetMeta(ctx context.Context, ip string) (model.TargetMeta, bool, error)
 
 	// Close releases the database. A second Close is a no-op.
 	Close() error

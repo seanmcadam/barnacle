@@ -74,6 +74,7 @@ func (d *DB) PutBlob(ctx context.Context, blob model.Blob) error {
 	if len(blob.Data) > maxBlob {
 		return errors.New("storage: blob is too large")
 	}
+	blob.Target = canonicalIPOrKeep(blob.Target)
 	key, err := blobKey(blob.Target, blob.Kind, blob.Time.UnixNano())
 	if err != nil {
 		return err
@@ -99,6 +100,7 @@ func (d *DB) LatestBlob(ctx context.Context, target, kind string) (model.Blob, b
 	if target == "" || kind == "" {
 		return model.Blob{}, false, errors.New("storage: blob needs a target and kind")
 	}
+	target = canonicalIPOrKeep(target)
 	prefix, err := blobPrefix(target, kind)
 	if err != nil {
 		return model.Blob{}, false, err
