@@ -165,9 +165,11 @@ func TestRendererSession(t *testing.T) {
 		f := graphFixture(t, now)
 		path := saveConfig(t, f.cfg)
 		h := f.handlerAt(t, path, readyProbe{})
-		req := httptest.NewRequest(http.MethodPost, "/graph/renderer", strings.NewReader(url.Values{"save": {"1"}, "next": {"/"}}.Encode()))
+		token := csrfFromGET(t, h, "/")
+		req := httptest.NewRequest(http.MethodPost, "/graph/renderer", strings.NewReader(url.Values{"save": {"1"}, "next": {"/"}, "csrf": {token}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.AddCookie(&http.Cookie{Name: rendererCookie, Value: "grafana"})
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
 		res := do(t, h, req)
 		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode != http.StatusSeeOther {
@@ -450,9 +452,30 @@ func saveConfig(t *testing.T, cfg config.Config) string {
 
 func postForm(t *testing.T, h http.Handler, path string, form url.Values) *http.Response {
 	t.Helper()
+	token := csrfFromGET(t, h, "/")
+	if form.Get("csrf") == "" {
+		form = cloneValues(form)
+		form.Set("csrf", token)
+	}
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
 	return do(t, h, req)
+}
+
+func csrfFromGET(t *testing.T, h http.Handler, path string) string {
+	t.Helper()
+	res := do(t, h, httptest.NewRequest(http.MethodGet, path, nil))
+	defer func() { _ = res.Body.Close() }()
+	return csrfOf(t, res)
+}
+
+func cloneValues(form url.Values) url.Values {
+	out := make(url.Values, len(form))
+	for key, values := range form {
+		out[key] = append([]string(nil), values...)
+	}
+	return out
 }
 
 func mustOKReq(t *testing.T, h http.Handler, req *http.Request) string {

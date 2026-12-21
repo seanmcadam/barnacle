@@ -4,6 +4,7 @@
 {{if .Note}}<p class="note">{{.Note}}</p>{{end}}
 {{template "band" .Band}}
 <form class="selection" method="post" action="/graph/{{.Band.Kind}}/selection">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="range" value="{{.Band.Range}}">
 {{range .Choices}}
 <fieldset>

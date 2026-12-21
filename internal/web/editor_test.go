@@ -501,10 +501,16 @@ func TestEditorUplink(t *testing.T) {
 		if strings.Count(blank, `name="uplink"`) != 4 || strings.Contains(blank, "checked>") {
 			t.Fatalf("blank form\n%s", blank)
 		}
+		if strings.Contains(blank, `name="orig_name"`) {
+			t.Fatalf("blank form has orig_name\n%s", blank)
+		}
 		page := string(readBody(t, editorGet(t, h, "/config?edit=gw")))
 		section := between(page, "<h2>Targets</h2>", "</section>")
 		if !strings.Contains(section, "Replacing gw.") || !strings.Contains(section, `value="graph" selected`) {
 			t.Fatalf("edit\n%s", section)
+		}
+		if !strings.Contains(section, `name="orig_name" value="gw"`) {
+			t.Fatalf("edit missing orig_name\n%s", section)
 		}
 		if !strings.Contains(section, `value="avg" checked`) || !strings.Contains(section, `value="loss" checked`) {
 			t.Fatalf("pre-check\n%s", section)

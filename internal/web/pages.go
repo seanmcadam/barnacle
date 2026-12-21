@@ -97,6 +97,7 @@ type graphPage struct {
 	Choices []choiceView
 	Charts  bool
 	Note    string
+	CSRF    string
 }
 
 type loginView struct {
@@ -111,6 +112,9 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "home", err)
 		return
 	}
+	token := s.csrfToken(w, r)
+	view.Uplink.CSRF = token
+	view.Bandwidth.CSRF = token
 	s.render(w, "home", view)
 }
 
@@ -195,12 +199,15 @@ func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
 	}
 	_, note := s.effective(r, cfg)
 	band := s.bandForRequest(r, cfg, kind, title, series)
+	token := s.csrfToken(w, r)
+	band.CSRF = token
 	s.render(w, "graph", graphPage{
 		Title:   title,
 		Band:    band,
 		Choices: s.choices(kind, cfg),
 		Charts:  band.Renderer == "native" && len(series) > 0,
 		Note:    note,
+		CSRF:    token,
 	})
 }
 

@@ -210,8 +210,22 @@ func applyTarget(cfg *config.Config, v url.Values) error {
 	if err != nil {
 		return err
 	}
-	target.UplinkMetrics = finishUplink(cfg, target)
+	orig := strings.TrimSpace(v.Get("orig_name"))
+	stored := target.Name
+	if orig != "" {
+		stored = orig
+		if findTarget(cfg, orig) == nil {
+			return fmt.Errorf("no target named %q", orig)
+		}
+		if target.Name != orig && findTarget(cfg, target.Name) != nil {
+			return fmt.Errorf("a target named %q already exists", target.Name)
+		}
+	}
+	target.UplinkMetrics = finishUplinkStored(cfg, target, stored)
 	keepMonitorSections(&target, cfg, v)
+	if orig != "" {
+		return replaceTarget(cfg, orig, target)
+	}
 	return upsertTarget(cfg, target)
 }
 
@@ -368,6 +382,10 @@ func pickedUplink(v url.Values) []string {
 // already stored for that target when nothing is checked. They are drawn
 // on the uplink graph only when Display is graph.
 func finishUplink(cfg *config.Config, target config.Target) []string {
+	return finishUplinkStored(cfg, target, target.Name)
+}
+
+func finishUplinkStored(cfg *config.Config, target config.Target, stored string) []string {
 	if target.Display == config.DisplayGraph {
 		if len(target.UplinkMetrics) == 0 {
 			return []string{config.UplinkAvg, config.UplinkLoss}
@@ -377,7 +395,7 @@ func finishUplink(cfg *config.Config, target config.Target) []string {
 	if len(target.UplinkMetrics) > 0 {
 		return target.UplinkMetrics
 	}
-	if prev := findTarget(cfg, target.Name); prev != nil {
+	if prev := findTarget(cfg, stored); prev != nil {
 		return copyUplink(prev.UplinkMetrics)
 	}
 	return []string{}
@@ -403,7 +421,11 @@ func findTarget(cfg *config.Config, name string) *config.Target {
 // Unreachable has no fields. SNMP and SSH are replaced only when that
 // section is enabled, so editing uplink metrics does not drop them.
 func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
-	prev := findTarget(cfg, dst.Name)
+	name := dst.Name
+	if orig := strings.TrimSpace(v.Get("orig_name")); orig != "" {
+		name = orig
+	}
+	prev := findTarget(cfg, name)
 	if prev == nil {
 		return
 	}
@@ -438,6 +460,22 @@ func upsertTarget(cfg *config.Config, target config.Target) error {
 	}
 	cfg.Targets = append(cfg.Targets, target)
 	return prepareConfig(cfg)
+}
+
+// replaceTarget writes target over the entry named orig. The posted name
+// may differ, so a rename stays in place instead of appending a second
+// target. Historical samples stay under the old name.
+func replaceTarget(cfg *config.Config, orig string, target config.Target) error {
+	if target.SSH != nil && target.SSH.HostKey == "" {
+		return errors.New("run preflight before saving an SSH monitor")
+	}
+	for i := range cfg.Targets {
+		if cfg.Targets[i].Name == orig {
+			cfg.Targets[i] = target
+			return prepareConfig(cfg)
+		}
+	}
+	return fmt.Errorf("no target named %q", orig)
 }
 
 func deleteTarget(cfg *config.Config, name string) error {

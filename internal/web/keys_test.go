@@ -64,7 +64,7 @@ func TestKeysHTTP(t *testing.T) {
 	t.Run("keys: include-keys download decrypts with the export passphrase", func(t *testing.T) {
 		h, _ := keyServer(t, config.ModeKeystore, false)
 		postKey(t, h, url.Values{"id": {"ci"}, "profile": {"linux"}})
-		res := do(t, h, formReq(http.MethodPost, "/api/keys/export", url.Values{"passphrase": {"correct horse"}}))
+		res := do(t, h, apiFormReq(http.MethodPost, "/api/keys/export", url.Values{"passphrase": {"correct horse"}}))
 		defer func() { _ = res.Body.Close() }()
 		doc, err := io.ReadAll(res.Body)
 		if err != nil {
@@ -145,7 +145,7 @@ func keyServer(t *testing.T, mode string, inlineAck bool) (http.Handler, keystor
 
 func postKey(t *testing.T, h http.Handler, form url.Values) string {
 	t.Helper()
-	res := do(t, h, formReq(http.MethodPost, "/api/keys", form))
+	res := do(t, h, apiFormReq(http.MethodPost, "/api/keys", form))
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
@@ -518,5 +518,11 @@ func assertSigner(t *testing.T, slots *ssh.Slots, kept bool) {
 func formReq(method, path string, form url.Values) *http.Request {
 	req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return req
+}
+
+func apiFormReq(method, path string, form url.Values) *http.Request {
+	req := formReq(method, path, form)
+	req.Header.Set("X-Barnacle-Request", "1")
 	return req
 }

@@ -6,6 +6,7 @@
 {{if .Refused}}<p class="error">{{.Refused}}</p>{{end}}
 {{if .Saved}}<p class="warnbox">Saved. Polling: {{.Polling}}.</p>{{end}}
 <form method="post" action="/preflight">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Name <input name="name" value="{{.Form.Name}}" required></label>
 <label>Address <input name="address" value="{{.Form.Address}}" required></label>
 <label>Port <input name="port" value="{{.Form.Port}}" inputmode="numeric"></label>

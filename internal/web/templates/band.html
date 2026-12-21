@@ -24,11 +24,13 @@
 
 {{define "toggle"}}
 <form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="next" value="{{.Next}}">
 <input type="hidden" name="renderer" value="{{.Other}}">
 <button type="submit">{{.OtherLabel}}</button>
 </form>
 <form class="renderer" method="post" action="/graph/renderer">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="next" value="{{.Next}}">
 <input type="hidden" name="save" value="1">
 <button type="submit">Save as default</button>

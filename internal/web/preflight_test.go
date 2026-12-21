@@ -261,8 +261,14 @@ func preflightJSONPost(t *testing.T, h http.Handler, path, body string) *http.Re
 
 func preflightFormPost(t *testing.T, h http.Handler, form url.Values) *http.Response {
 	t.Helper()
+	token := csrfFromGET(t, h, "/preflight")
+	if form.Get("csrf") == "" {
+		form = cloneValues(form)
+		form.Set("csrf", token)
+	}
 	req := httptest.NewRequest(http.MethodPost, "/preflight", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
 	return do(t, h, req)
 }
 
