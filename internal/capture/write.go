@@ -201,18 +201,74 @@ func commit(files []pending, source string, opt Options, force bool) ([]string, 
 		return nil, err
 	}
 	written := make([]string, 0, len(files))
+	prior := make([]savedFile, 0, len(files))
 	for _, file := range files {
+		saved, err := snapshotFile(file.path)
+		if err != nil {
+			restoreFiles(prior)
+			return nil, err
+		}
 		payload := append([]byte(header), file.body...)
 		if !bytes.HasSuffix(payload, []byte("\n")) {
 			payload = append(payload, '\n')
 		}
 		if err := os.WriteFile(file.path, payload, 0o644); err != nil {
-			for _, path := range written {
-				_ = os.Remove(path)
-			}
+			restoreFile(saved)
+			restoreFiles(prior)
 			return nil, err
 		}
 		written = append(written, file.path)
+		prior = append(prior, saved)
 	}
 	return written, nil
+}
+
+// savedFile is the on-disk state of a golden before commit overwrites it.
+// Rollback restores that state so --force cannot delete a previous input.
+type savedFile struct {
+	path    string
+	existed bool
+	dir     bool
+	data    []byte
+	mode    os.FileMode
+}
+
+func snapshotFile(path string) (savedFile, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return savedFile{path: path}, nil
+		}
+		return savedFile{}, err
+	}
+	if info.IsDir() {
+		return savedFile{path: path, dir: true}, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return savedFile{}, err
+	}
+	return savedFile{
+		path:    path,
+		existed: true,
+		data:    data,
+		mode:    info.Mode().Perm(),
+	}, nil
+}
+
+func restoreFiles(files []savedFile) {
+	for i := len(files) - 1; i >= 0; i-- {
+		restoreFile(files[i])
+	}
+}
+
+func restoreFile(file savedFile) {
+	if file.dir {
+		return
+	}
+	if file.existed {
+		_ = os.WriteFile(file.path, file.data, file.mode)
+		return
+	}
+	_ = os.Remove(file.path)
 }
