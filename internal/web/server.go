@@ -51,6 +51,15 @@ const (
 	shutdownTimeout   = 5 * time.Second
 	maxFormBytes      = 1 << 16
 	maxCustomWindow   = 366 * 24 * time.Hour
+	// preflightWriteBudget covers the 15s SSH session plus time to write
+	// the report. SMART disk reads use smartWriteBudget instead.
+	preflightWriteBudget = 30 * time.Second
+	// installWriteBudget covers the 25s password session, the following
+	// preflight, and the response. SMART install uses smartWriteBudget.
+	installWriteBudget = 60 * time.Second
+	// smartWriteBudget covers SMART disk reads after the opening
+	// preflight session, which have their own timeout per disk.
+	smartWriteBudget = 2 * time.Minute
 )
 
 // Options configures a Server. Store and Auth are required.
@@ -169,6 +178,18 @@ func New(opt Options) (*Server, error) {
 // Handler is the HTTP handler. It is safe for concurrent use.
 func (s *Server) Handler() http.Handler { return s.handler }
 
+func (s *Server) httpServer(ctx context.Context) *http.Server {
+	return &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ErrorLog:          s.log,
+	}
+}
+
 // Serve listens on addr until ctx is cancelled, then shuts down.
 // The bound address is logged, which is the address to open when addr
 // used port 0.
@@ -181,15 +202,7 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 		return fmt.Errorf("web: listen %s: %w", addr, err)
 	}
 	s.logf("listen %s", ln.Addr().String())
-	httpSrv := &http.Server{
-		Handler:           s.Handler(),
-		ReadHeaderTimeout: readHeaderTimeout,
-		ReadTimeout:       readTimeout,
-		WriteTimeout:      writeTimeout,
-		IdleTimeout:       idleTimeout,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
-		ErrorLog:          s.log,
-	}
+	httpSrv := s.httpServer(ctx)
 	errCh := make(chan error, 1)
 	go func() {
 		serveErr := httpSrv.Serve(ln)
