@@ -99,6 +99,57 @@ func TestLogKeyRoundTrip(t *testing.T) {
 	}
 }
 
+func TestOutageKeyRoundTrip(t *testing.T) {
+	device, err := outageKey("2001:db8::1", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iface, err := outageKey(model.LinkTarget("2001:db8::1", "eth0"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(device, iface) {
+		t.Fatal("IPv6 device outage collided with the interface outage")
+	}
+	got, start, err := parseOutageKey(device)
+	if err != nil || got != "2001:db8::1" || start != 10 {
+		t.Fatalf("device parsed %q %d %v", got, start, err)
+	}
+	got, start, err = parseOutageKey(iface)
+	if err != nil || got != "2001:db8::1/eth0" || start != 10 {
+		t.Fatalf("iface parsed %q %d %v", got, start, err)
+	}
+	prefix, err := outagePrefix("2001:db8::1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(device, prefix) {
+		t.Fatal("device key is outside its prefix")
+	}
+	if bytes.HasPrefix(iface, prefix) {
+		t.Fatal("interface key matched the device prefix")
+	}
+}
+
+func TestTargetMetaKeyRoundTrip(t *testing.T) {
+	key, err := targetMetaKey("192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseTargetMetaKey(key)
+	if err != nil || got != "192.0.2.1" {
+		t.Fatalf("parsed %q %v", got, err)
+	}
+	val, err := encodeTargetMeta(model.TargetMeta{IP: "192.0.2.1", Name: "gateway"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := decodeTargetMeta("192.0.2.1", val)
+	if err != nil || meta.Name != "gateway" || meta.IP != "192.0.2.1" {
+		t.Fatalf("meta %+v %v", meta, err)
+	}
+}
+
 func TestAlignDown(t *testing.T) {
 	width := int64(5 * 60 * 1_000_000_000)
 	if got := alignDown(0, width); got != 0 {

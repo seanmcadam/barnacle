@@ -21,14 +21,18 @@ import (
 //	samples:      series_id|chunk_start -> Gorilla chunk
 //	rollups:      5-minute and 1-hour buckets -> min, avg, max
 //	logs:         ts|seq, plus a host|severity index
-//	outages:      target|start
+//	outages:      ip|iface|start
 //	alerts:       ts|seq
 //	traps:        ts|seq
 //	blobs:        target|kind|ts
+//	target meta:  canonical IP -> display name
+//	schema:       meta name "schema"
 //
 // On disk each key is a kind byte plus fixed-width big-endian integers
 // or length-prefixed strings, so iteration order matches time order and
 // a label value may contain '|'. Decimal text would not sort.
+// Device outages use an empty interface field so an IPv6 key cannot
+// collide with an interface outage.
 
 const (
 	prefixMeta     = byte(0x01)
@@ -43,11 +47,13 @@ const (
 	prefixAlert    = byte(0x0a)
 	prefixTrap     = byte(0x0b)
 	prefixBlob     = byte(0x0c)
+	prefixTarget   = byte(0x0d)
 
 	metaSeries = "series"
 	metaLog    = "log"
 	metaAlert  = "alert"
 	metaTrap   = "trap"
+	metaSchema = "schema"
 
 	// maxString is the longest name, label, host, or message stored in a key
 	// or value. It keeps a corrupt length from allocating without bound.
@@ -274,29 +280,71 @@ func parseLogIndexKey(key []byte) (host string, severity int32, ts int64, seq ui
 }
 
 func outageKey(target string, start int64) ([]byte, error) {
-	buf, err := appendStr([]byte{prefixOutage}, target)
+	ip, iface := splitOutageTarget(target)
+	buf, err := outagePrefix(ip, iface)
 	if err != nil {
 		return nil, err
 	}
 	return binary.BigEndian.AppendUint64(buf, orderedInt64(start)), nil
 }
 
-func outagePrefix(target string) ([]byte, error) {
-	return appendStr([]byte{prefixOutage}, target)
+func outagePrefix(ip, iface string) ([]byte, error) {
+	buf, err := appendStr([]byte{prefixOutage}, ip)
+	if err != nil {
+		return nil, err
+	}
+	return appendStr(buf, iface)
 }
 
 func parseOutageKey(key []byte) (string, int64, error) {
 	if len(key) == 0 || key[0] != prefixOutage {
 		return "", 0, errCorrupt
 	}
-	target, rest, err := readStr(key[1:])
+	ip, rest, err := readStr(key[1:])
+	if err != nil {
+		return "", 0, err
+	}
+	iface, rest, err := readStr(rest)
 	if err != nil {
 		return "", 0, err
 	}
 	if len(rest) != 8 {
 		return "", 0, errCorrupt
 	}
-	return target, unorderedInt64(binary.BigEndian.Uint64(rest)), nil
+	return joinOutageTarget(ip, iface), unorderedInt64(binary.BigEndian.Uint64(rest)), nil
+}
+
+func splitOutageTarget(target string) (ip, iface string) {
+	device, iface, ok := model.SplitLinkTarget(target)
+	if !ok {
+		return target, ""
+	}
+	return device, iface
+}
+
+func joinOutageTarget(ip, iface string) string {
+	if iface == "" {
+		return ip
+	}
+	return model.LinkTarget(ip, iface)
+}
+
+func targetMetaKey(ip string) ([]byte, error) {
+	return appendStr([]byte{prefixTarget}, ip)
+}
+
+func parseTargetMetaKey(key []byte) (string, error) {
+	if len(key) == 0 || key[0] != prefixTarget {
+		return "", errCorrupt
+	}
+	ip, rest, err := readStr(key[1:])
+	if err != nil {
+		return "", err
+	}
+	if len(rest) != 0 {
+		return "", errCorrupt
+	}
+	return ip, nil
 }
 
 func keyIDTime(kind byte, id uint64, ts int64) []byte {

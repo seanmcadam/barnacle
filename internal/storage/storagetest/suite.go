@@ -43,6 +43,10 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: an alert and a trap round-trip", testAlertAndTrap},
 		{"store: concurrent appends keep every sample", testConcurrent},
 		{"store: a blob round-trips and retention drops old payloads", testBlob},
+		{"conformance: a new store writes the schema marker and accepts IP-labeled series", testSchemaAndIPSeries},
+		{"conformance: rename of display-name metadata leaves series ids unchanged", testTargetMetaRename},
+		{"outage: ListOutages on a canonical IP returns that IP's rows", testOutageCanonicalIP},
+		{"store: Retain keeps an open IP outage and DeleteRanges time-ordered events", testRetainIPKeyed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -663,6 +667,216 @@ func testBlob(t *testing.T, s storage.Store) {
 	_, ok, err = s.LatestBlob(ctx, "dish", model.BlobStarlinkMap)
 	if err != nil || ok {
 		t.Fatalf("expired blob still present ok=%v err=%v", ok, err)
+	}
+}
+
+func testSchemaAndIPSeries(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	got, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != storage.SchemaVersion {
+		t.Fatalf("schema = %q, want %q", got, storage.SchemaVersion)
+	}
+	series := model.Series{Name: model.MetricPingRTTAvg, Labels: []model.Label{
+		{Name: model.LabelTarget, Value: "192.0.2.1"},
+	}}
+	id, err := s.SeriesID(ctx, series)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id == 0 {
+		t.Fatal("IP-labeled series id is zero")
+	}
+	when := at(17, 0, 0)
+	if err := s.AppendSamples(ctx, []model.Sample{{Series: series, Time: when, Value: 12}}); err != nil {
+		t.Fatal(err)
+	}
+	samples, err := s.QuerySamples(ctx, series, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 1 || samples[0].Value != 12 {
+		t.Fatalf("samples = %+v", samples)
+	}
+	listed, err := s.ListSeries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range listed {
+		if model.SameSeries(item, series) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("ListSeries missing IP-labeled series: %+v", listed)
+	}
+}
+
+func testTargetMetaRename(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: model.MetricPingRTTAvg, Labels: []model.Label{
+		{Name: model.LabelTarget, Value: "192.0.2.1"},
+	}}
+	id, err := s.SeriesID(ctx, series)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTargetMeta(ctx, model.TargetMeta{IP: "192.0.2.1", Name: "gateway"}); err != nil {
+		t.Fatal(err)
+	}
+	meta, ok, err := s.GetTargetMeta(ctx, "192.0.2.1")
+	if err != nil || !ok {
+		t.Fatalf("get: ok=%v err=%v", ok, err)
+	}
+	if meta.IP != "192.0.2.1" || meta.Name != "gateway" {
+		t.Fatalf("meta = %+v", meta)
+	}
+	if err := s.PutTargetMeta(ctx, model.TargetMeta{IP: "::ffff:192.0.2.1", Name: "gateway.example"}); err != nil {
+		t.Fatal(err)
+	}
+	renamed, ok, err := s.GetTargetMeta(ctx, "192.0.2.1")
+	if err != nil || !ok {
+		t.Fatalf("renamed get: ok=%v err=%v", ok, err)
+	}
+	if renamed.Name != "gateway.example" || renamed.IP != "192.0.2.1" {
+		t.Fatalf("renamed = %+v", renamed)
+	}
+	again, err := s.SeriesID(ctx, series)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != id {
+		t.Fatalf("series id changed from %d to %d after rename", id, again)
+	}
+	if err := s.PutTargetMeta(ctx, model.TargetMeta{IP: "gateway", Name: "nope"}); err == nil {
+		t.Fatal("hostname was accepted as target metadata")
+	}
+}
+
+func testOutageCanonicalIP(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	start := at(17, 0, 0)
+	end := start.Add(2 * time.Minute)
+	if err := s.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: start, End: end}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: "192.0.2.2", Start: start, End: end}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: model.LinkTarget("192.0.2.1", "eth0"), Start: start}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListOutages(ctx, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Target != "192.0.2.1" || !got[0].Start.Equal(start) || !got[0].End.Equal(end) {
+		t.Fatalf("device outages = %+v", got)
+	}
+	mapped, err := s.ListOutages(ctx, "::ffff:192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mapped) != 1 || mapped[0].Target != "192.0.2.1" {
+		t.Fatalf("mapped list = %+v", mapped)
+	}
+	link, err := s.ListOutages(ctx, model.LinkTarget("192.0.2.1", "eth0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(link) != 1 || link[0].Target != "192.0.2.1/eth0" || !link[0].End.IsZero() {
+		t.Fatalf("interface outages = %+v", link)
+	}
+	v6start := at(18, 0, 0)
+	if err := s.PutOutage(ctx, model.Outage{Target: "2001:db8::1", Start: v6start}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: model.LinkTarget("2001:0db8::1", "eth0"), Start: v6start}); err != nil {
+		t.Fatal(err)
+	}
+	device, err := s.ListOutages(ctx, "2001:db8::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(device) != 1 || device[0].Target != "2001:db8::1" {
+		t.Fatalf("ipv6 device = %+v", device)
+	}
+	iface, err := s.ListOutages(ctx, model.LinkTarget("2001:db8::1", "eth0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(iface) != 1 || iface[0].Target != "2001:db8::1/eth0" {
+		t.Fatalf("ipv6 interface = %+v", iface)
+	}
+}
+
+func testRetainIPKeyed(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	if err := s.PutTargetMeta(ctx, model.TargetMeta{IP: "192.0.2.1", Name: "gateway"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: at(15, 0, 0), End: at(16, 0, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: at(16, 30, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendLogs(ctx, []model.LogEvent{
+		{Time: at(16, 0, 0), Host: "pi", Severity: 3, Message: "old"},
+		{Time: at(18, 0, 0), Host: "pi", Severity: 3, Message: "new"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendAlerts(ctx, []model.Alert{
+		{Time: at(16, 0, 0), Target: "192.0.2.1", Name: "latency", State: model.StateWarn, Message: "old"},
+		{Time: at(18, 0, 0), Target: "::ffff:192.0.2.1", Name: "latency", State: model.StateWarn, Message: "new"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendTraps(ctx, []model.TrapEvent{
+		{Time: at(16, 0, 0), Source: "192.0.2.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
+		{Time: at(18, 0, 0), Source: "::ffff:192.0.2.1", OID: "1.3.6.1.6.3.1.1.5.4", Name: "linkUp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Retain(ctx, at(17, 0, 0), at(17, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	outages, err := s.ListOutages(ctx, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outages) != 1 || !outages[0].Start.Equal(at(16, 30, 0)) || !outages[0].End.IsZero() {
+		t.Fatalf("outages = %+v", outages)
+	}
+	logs, err := s.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].Message != "new" {
+		t.Fatalf("logs = %+v", logs)
+	}
+	alerts, err := s.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Message != "new" || alerts[0].Target != "192.0.2.1" {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+	traps, err := s.QueryTraps(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(traps) != 1 || traps[0].Name != "linkUp" || traps[0].Source != "192.0.2.1" {
+		t.Fatalf("traps = %+v", traps)
+	}
+	meta, ok, err := s.GetTargetMeta(ctx, "192.0.2.1")
+	if err != nil || !ok || meta.Name != "gateway" {
+		t.Fatalf("metadata after retain = %+v ok=%v err=%v", meta, ok, err)
 	}
 }
 

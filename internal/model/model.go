@@ -13,6 +13,7 @@ package model
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -316,11 +317,33 @@ type Outage struct {
 	End    time.Time
 }
 
+// TargetMeta is mutable metadata for one IP-keyed target.
+//
+// The display name lives off the series label set, so a rename updates
+// this row and leaves historical series ids unchanged. IP is the
+// canonical target key.
+type TargetMeta struct {
+	IP   string
+	Name string
+}
+
 // LinkTarget is the outage target for one interface on a device.
 // linkDown and linkUp use it so an interface outage does not replace the
-// device's own up/down row. The slash is not a legal device name.
+// device's own up/down row. A canonical IP never contains '/', so an
+// interface key cannot collide with a device key. The Pebble outage key
+// stores the device and the interface as two length-prefixed fields.
 func LinkTarget(device, iface string) string {
 	return device + "/" + iface
+}
+
+// SplitLinkTarget splits a LinkTarget into the device and the interface.
+// ok is false when target is a device key rather than an interface key.
+func SplitLinkTarget(target string) (device, iface string, ok bool) {
+	device, iface, found := strings.Cut(target, "/")
+	if !found || device == "" || iface == "" {
+		return target, "", false
+	}
+	return device, iface, true
 }
 
 // Duration is the time from Start to End. An open outage, or an outage

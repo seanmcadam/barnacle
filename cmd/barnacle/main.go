@@ -298,7 +298,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 }
 
 // openStore opens ephemeral storage when the path is empty, and creates
-// the on-disk store otherwise.
+// the on-disk store otherwise. A pre-v0.3.0 data directory is refused.
 func openStore(cfg config.Config) (storage.Store, error) {
 	if cfg.Ephemeral() {
 		return mem.Open()

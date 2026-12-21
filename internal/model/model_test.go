@@ -62,6 +62,29 @@ func TestSameSeries(t *testing.T) {
 	}
 }
 
+func TestLinkTarget(t *testing.T) {
+	got := model.LinkTarget("192.0.2.1", "eth0")
+	if got != "192.0.2.1/eth0" {
+		t.Fatalf("LinkTarget = %q", got)
+	}
+	device, iface, ok := model.SplitLinkTarget(got)
+	if !ok || device != "192.0.2.1" || iface != "eth0" {
+		t.Fatalf("SplitLinkTarget(%q) = %q %q %v", got, device, iface, ok)
+	}
+	v6 := model.LinkTarget("2001:db8::1", "eth0")
+	device, iface, ok = model.SplitLinkTarget(v6)
+	if !ok || device != "2001:db8::1" || iface != "eth0" {
+		t.Fatalf("SplitLinkTarget(%q) = %q %q %v", v6, device, iface, ok)
+	}
+	device, iface, ok = model.SplitLinkTarget("2001:db8::1")
+	if ok || device != "2001:db8::1" || iface != "" {
+		t.Fatalf("device key split = %q %q %v", device, iface, ok)
+	}
+	if model.LinkTarget("2001:db8::1", "eth0") == "2001:db8::1" {
+		t.Fatal("interface key collided with the IPv6 device key")
+	}
+}
+
 func TestOutageDuration(t *testing.T) {
 	start := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 	closed := model.Outage{Target: "pi", Start: start, End: start.Add(3 * time.Minute)}

@@ -16,7 +16,8 @@ import (
 	"github.com/seanmcadam/barnacle/internal/storage/pebble"
 )
 
-// Open returns an empty in-memory store.
+// Open returns an empty in-memory store. The new database writes the
+// IP-keyed schema-version marker.
 func Open() (storage.Store, error) {
 	db, err := pebble.OpenFS(vfs.NewMem(), "barnacle")
 	if err != nil {

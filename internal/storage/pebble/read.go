@@ -397,7 +397,9 @@ func (d *DB) ListOutages(ctx context.Context, target string) ([]model.Outage, er
 	if err := d.usable(); err != nil {
 		return nil, err
 	}
-	prefix, err := outagePrefix(target)
+	target = canonicalStoreTarget(target)
+	ip, iface := splitOutageTarget(target)
+	prefix, err := outagePrefix(ip, iface)
 	if err != nil {
 		return nil, err
 	}
