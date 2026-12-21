@@ -47,6 +47,7 @@ addr="$(compose port barnacle 8080 | tr -d '[:space:]')"
 gen="$(mktemp)"
 code="$(curl -sS -o "$gen" -w '%{http_code}' -X POST \
   -H 'Content-Type: application/x-www-form-urlencoded' \
+  -H 'X-Barnacle-Request: 1' \
   --data 'id=ci&comment=ci&profile=linux&smart=1' \
   "http://${addr}/api/keys")"
 printf 'generate %s\n' "$code"
@@ -84,6 +85,7 @@ printf '%s\n' "$again" | grep -q '"checks"'
 pre="$(mktemp)"
 code="$(curl -sS -o "$pre" -w '%{http_code}' -X POST \
   -H 'Content-Type: application/json' \
+  -H 'X-Barnacle-Request: 1' \
   --data '{"name":"pc","address":"sshd","port":22,"user":"barnacle","keyId":"ci","profile":"linux","smart":true,"save":true}' \
   "http://${addr}/api/preflight")"
 printf 'preflight %s\n' "$code"
@@ -153,6 +155,7 @@ sleep 1
 bad="$(mktemp)"
 code="$(curl -sS -o "$bad" -w '%{http_code}' -X POST \
   -H 'Content-Type: application/json' \
+  -H 'X-Barnacle-Request: 1' \
   --data '{"name":"pc","address":"sshd","port":22,"user":"barnacle","keyId":"ci","profile":"linux","smart":true,"save":true}' \
   "http://${addr}/api/preflight")"
 printf 'second preflight %s\n' "$code"

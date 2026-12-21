@@ -66,6 +66,7 @@ curl -fsS -H 'X-Barnacle-Request: 1' -H 'Content-Type: application/json' \
   "http://${addr}/api/config/target" >/dev/null
 
 key_json=$(curl -fsS -H 'Content-Type: application/x-www-form-urlencoded' \
+  -H 'X-Barnacle-Request: 1' \
   -d 'id=upgrade-key&comment=barnacle&profile=linux' \
   "http://${addr}/api/keys")
 if ! printf '%s' "$key_json" | grep '"id": "upgrade-key"' >/dev/null; then
