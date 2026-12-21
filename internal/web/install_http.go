@@ -84,6 +84,10 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 	if runner == nil {
 		runner = ssh.ClientPassword{}
 	}
+	// Install can take the 20s SSH timeout plus preflight, which outlasts
+	// the server WriteTimeout. Extend before the password session so a
+	// slow or failed install can still write its response.
+	extendWriteDeadline(w, installBudget(form.SMART))
 	// The password session must finish even if the client stops reading.
 	// A half-closed POST would otherwise cancel the install halfway.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -121,9 +125,6 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	sshRunner := s.runner
 	if sshRunner == nil {
 		sshRunner = ssh.ClientRunner{}
-	}
-	if form.SMART {
-		extendWriteDeadline(w, 2*time.Minute)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

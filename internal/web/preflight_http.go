@@ -109,10 +109,10 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 		runner = ssh.ClientRunner{}
 	}
 	timeout := 15 * time.Second
-	if form.SMART {
-		// Disk reads get their own budget after the opening session.
-		extendWriteDeadline(w, 2*time.Minute)
-	}
+	// The opening session can use the whole 15s SSH budget, which is
+	// also the server WriteTimeout. SMART disk reads then run on their
+	// own budget. Extend before either wait so the report can be written.
+	extendWriteDeadline(w, preflightBudget(form.SMART))
 	report, err := preflight.Run(r.Context(), runner, preflight.Request{
 		Address: form.Address,
 		Port:    form.Port,
@@ -167,6 +167,20 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 
 func extendWriteDeadline(w http.ResponseWriter, d time.Duration) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
+}
+
+func preflightBudget(smart bool) time.Duration {
+	if smart {
+		return smartWriteBudget
+	}
+	return preflightWriteBudget
+}
+
+func installBudget(smart bool) time.Duration {
+	if smart {
+		return smartWriteBudget
+	}
+	return installWriteBudget
 }
 
 func (s *Server) preflightError(w http.ResponseWriter, r *http.Request, status int, form preflightForm, msg string) {
