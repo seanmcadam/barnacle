@@ -54,6 +54,22 @@ func TestParseDFBlockSize(t *testing.T) {
 			avail: 1000,
 			mount: "/",
 		},
+		{
+			name:  "german posix header",
+			in:    "Dateisystem 1024-Blöcke Benutzt Verfügbar Kapazität Eingehängt auf\n/dev/sda1 1000 400 500 45% /\n",
+			size:  1024,
+			used:  400,
+			avail: 500,
+			mount: "/",
+		},
+		{
+			name:  "french posix header with a spaced filesystem label",
+			in:    "Sys. de fichiers 1024-blocs Utilisé Disponible Capacité Monté sur\n/dev/sda1 1000 400 500 45% /\n",
+			size:  1024,
+			used:  400,
+			avail: 500,
+			mount: "/",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

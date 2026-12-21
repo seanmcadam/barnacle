@@ -203,6 +203,44 @@ func TestCollectWindowsLoad(t *testing.T) {
 			t.Fatalf("disk %+v", res.Samples)
 		}
 	})
+	t.Run("empty disk size keeps cpu memory and the other disk", func(t *testing.T) {
+		res := runCollect(t, ssh.ProfileWindows, "cpu.load=12\n"+rest+"disk.id=E: disk.size= disk.free=1\n", nil)
+		if res.Problem != nil {
+			t.Fatal(res.Problem)
+		}
+		if findSample(res.Samples, model.MetricCPUPercent, "") != 12 {
+			t.Fatalf("cpu dropped %+v", res.Samples)
+		}
+		if findSample(res.Samples, model.MetricMemTotalBytes, "") != float64(16777216*1024) {
+			t.Fatalf("mem dropped %+v", res.Samples)
+		}
+		if findSample(res.Samples, model.MetricDiskFreeBytes, "C:") != 256000000000 {
+			t.Fatalf("disk dropped %+v", res.Samples)
+		}
+		if hasSeries(res.Samples, model.MetricDiskFreeBytes, "E:") {
+			t.Fatalf("stored a disk with no size %+v", res.Samples)
+		}
+	})
+}
+
+func TestCollectLinuxLocalizedDF(t *testing.T) {
+	command, _, _, err := ssh.PollCommand(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(command, "df -P") || strings.Contains(command, "LC_ALL=") || strings.Contains(command, "df -Pk") {
+		t.Fatalf("poll command changed: %s", command)
+	}
+	res := runCollect(t, ssh.ProfileLinux, linuxBatch(t, "Dateisystem 1024-Blöcke Benutzt Verfügbar Kapazität Eingehängt auf\n/dev/sda1 1000 400 500 45% /\n", ""), nil)
+	if res.Problem != nil {
+		t.Fatal(res.Problem)
+	}
+	if findSample(res.Samples, model.MetricDiskFreeBytes, "/") != 500*1024 {
+		t.Fatalf("disk %+v", res.Samples)
+	}
+	if findSample(res.Samples, model.MetricMemUsedBytes, "") != float64((1000-400)*1024) {
+		t.Fatalf("mem %+v", res.Samples)
+	}
 }
 
 func runCollect(t *testing.T, profile, output string, cmdErr error) collect.Result {

@@ -32,9 +32,10 @@ const (
 	cmdMem   = "cat /proc/meminfo"
 	cmdNet   = "cat /proc/net/dev"
 	// cmdDF stays `df -P`. The authorized_keys command= restriction matches
-	// that string exactly, so adding -k would reject keys already installed.
-	// GNU df -P counts 1024-byte blocks and BSD df -P counts 512-byte blocks.
-	// ParseDF reads the block size from the header.
+	// that string exactly, so adding -k or LC_ALL=C would reject keys
+	// already installed. GNU df -P counts 1024-byte blocks and BSD df -P
+	// counts 512-byte blocks. ParseDF reads the block size from the header
+	// and accepts a translated header.
 	cmdDF           = "df -P"
 	cmdSysctl       = "sysctl -n hw.ncpu hw.memsize hw.pagesize vm.loadavg"
 	cmdVM           = "vm_stat"
