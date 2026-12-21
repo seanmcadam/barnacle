@@ -57,3 +57,35 @@ func TestParseCIMRejectsBadCPU(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCIMEmptyNumericKeepsRest(t *testing.T) {
+	_, fixture := readParse(t, "cim.input")
+	cases := []struct {
+		name  string
+		extra string
+		disks int
+		nets  int
+	}{
+		{name: "empty disk size", extra: "disk.id=E: disk.size= disk.free=1\n", disks: 2, nets: 1},
+		{name: "empty disk free", extra: "disk.id=E: disk.size=1 disk.free=\n", disks: 2, nets: 1},
+		{name: "empty nic bytes", extra: "net.id=Wi-Fi net.in= net.out=2000\n", disks: 2, nets: 1},
+		{name: "null disk and nic words", extra: "disk.id=E: disk.size=null disk.free=1\nnet.id=Wi-Fi net.in=null net.out=2\n", disks: 2, nets: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cim, err := ParseCIM(append(append([]byte{}, fixture...), tc.extra...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cim.CPUKnown || cim.CPUPercent != 12 || cim.MemTotal != 16777216*1024 || cim.MemFree != 8388608*1024 {
+				t.Fatalf("host dropped %+v", cim)
+			}
+			if len(cim.Disks) != tc.disks || cim.Disks[0].ID != "C:" || cim.Disks[1].ID != "D:" {
+				t.Fatalf("disks %+v", cim.Disks)
+			}
+			if len(cim.Nets) != tc.nets || cim.Nets[0].Name != "Ethernet" || cim.Nets[0].RxPerSec != 1000 {
+				t.Fatalf("nets %+v", cim.Nets)
+			}
+		})
+	}
+}

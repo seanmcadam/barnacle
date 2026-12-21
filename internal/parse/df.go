@@ -18,7 +18,8 @@ import (
 // Filesystem is one df -P row.
 // Blocks, Used, and Available count BlockSize-byte units. BlockSize comes
 // from the header: GNU df -P prints 1024-blocks and BSD df -P prints
-// 512-blocks. The poll command stays df -P so an existing command=
+// 512-blocks. Localized GNU headers keep the same number-unit shape, such
+// as 1024-Blöcke. The poll command stays df -P so an existing command=
 // restriction still matches.
 type Filesystem struct {
 	Name      string
@@ -32,6 +33,11 @@ type Filesystem struct {
 
 // ParseDF parses POSIX df -P. The mount path is the remainder of the line,
 // so a path may contain spaces. The filesystem name may not.
+//
+// The header is the first non-warning line that is not a data row. The
+// English word Filesystem is not required, because df -P translates that
+// label and the poll command cannot add LC_ALL=C without breaking an
+// existing command= restriction.
 //
 // A line that starts with "df:" is a diagnostic (for example a stale
 // gvfs mount) and is skipped. Any other line that is not a header and
@@ -54,7 +60,7 @@ func ParseDF(b []byte) ([]Filesystem, error) {
 		fields := strings.Fields(line)
 		if first {
 			first = false
-			if len(fields) == 0 || !strings.HasPrefix(fields[0], "Filesystem") {
+			if dfDataRow(fields) {
 				return nil, fmt.Errorf("parse: df header %q", trim([]byte(line)))
 			}
 			size, err := dfBlockSize(line)
@@ -115,25 +121,50 @@ func DFWarning(line string) bool {
 	return err != nil
 }
 
+// dfDataRow reports a POSIX df -P filesystem line: a name, three integer
+// counts, a capacity, and a mount path.
+func dfDataRow(fields []string) bool {
+	if len(fields) < 6 {
+		return false
+	}
+	for _, field := range fields[1:4] {
+		if _, err := strconv.ParseUint(field, 10, 64); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // dfBlockSize reads the header's block-size field.
 // "512-blocks" and "1024-blocks" are the POSIX df -P headers. "1K-blocks"
-// is the GNU non-POSIX header and means 1024.
+// is the GNU non-POSIX header and means 1024. A translated header keeps
+// the leading size, as in 1024-Blöcke or 1024-blocs, and a spaced label
+// such as "Sys. de fichiers" can move that token off the second column.
 func dfBlockSize(header string) (uint64, error) {
 	fields := strings.Fields(header)
 	if len(fields) < 2 {
 		return 0, fmt.Errorf("parse: df header %q", trim([]byte(header)))
 	}
-	token := fields[1]
-	if strings.EqualFold(token, "1K-blocks") {
-		return 1024, nil
+	for _, token := range fields {
+		if size, ok := dfHeaderBlockSize(token); ok {
+			return size, nil
+		}
 	}
-	sizeText, ok := strings.CutSuffix(token, "-blocks")
-	if !ok {
-		return 0, fmt.Errorf("parse: df block size %q", token)
+	return 0, fmt.Errorf("parse: df block size %q", trim([]byte(header)))
+}
+
+func dfHeaderBlockSize(token string) (uint64, bool) {
+	lower := strings.ToLower(token)
+	if rest, ok := strings.CutPrefix(lower, "1k-"); ok && rest != "" {
+		return 1024, true
+	}
+	sizeText, suffix, ok := strings.Cut(token, "-")
+	if !ok || suffix == "" {
+		return 0, false
 	}
 	n, err := strconv.ParseUint(sizeText, 10, 64)
 	if err != nil || n == 0 {
-		return 0, fmt.Errorf("parse: df block size %q", token)
+		return 0, false
 	}
-	return n, nil
+	return n, true
 }

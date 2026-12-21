@@ -47,16 +47,17 @@ type CIMNet struct {
 var (
 	cimMemT = regexp.MustCompile(`^mem\.total_kb=(\d+)$`)
 	cimMemF = regexp.MustCompile(`^mem\.free_kb=(\d+)$`)
-	cimDisk = regexp.MustCompile(`^disk\.id=(\S+) disk\.size=(\d+) disk\.free=(\d+)$`)
-	cimNet  = regexp.MustCompile(`^net\.id=(.+) net\.in=(\d+) net\.out=(\d+)$`)
+	cimDisk = regexp.MustCompile(`^disk\.id=(\S+) disk\.size=([^ ]*) disk\.free=([^ ]*)$`)
+	cimNet  = regexp.MustCompile(`^net\.id=(.+) net\.in=([^ ]*) net\.out=([^ ]*)$`)
 )
 
 // ParseCIM parses the labeled Get-CimInstance text.
 // A cpu.load line is required. A null LoadPercentage is `cpu.load=` or
 // `cpu.load=null` and does not fail the parse. Several processors, on one
 // line or on several lines, are averaged. mem.total_kb and mem.free_kb are
-// required. A line that matches none of the labels is an error, so a
-// partial or corrupt command fails.
+// required. An empty or null disk or NIC counter skips that row and keeps
+// the rest of the poll. A line that matches none of the labels is an
+// error, so a partial or corrupt command fails.
 func ParseCIM(b []byte) (CIM, error) {
 	if err := limit(b); err != nil {
 		return CIM{}, err
@@ -97,13 +98,16 @@ func ParseCIM(b []byte) (CIM, error) {
 			sawFree = true
 		case cimDisk.MatchString(line):
 			m := cimDisk.FindStringSubmatch(line)
-			size, err := cimUint(m[2])
+			size, sizeOK, err := cimOptionalUint(m[2])
 			if err != nil {
 				return CIM{}, err
 			}
-			free, err := cimUint(m[3])
+			free, freeOK, err := cimOptionalUint(m[3])
 			if err != nil {
 				return CIM{}, err
+			}
+			if !sizeOK || !freeOK {
+				continue
 			}
 			if free > size {
 				return CIM{}, fmt.Errorf("parse: cim disk %s free exceeds size", m[1])
@@ -115,13 +119,16 @@ func ParseCIM(b []byte) (CIM, error) {
 			if name == "" {
 				return CIM{}, fmt.Errorf("parse: cim net name")
 			}
-			rx, err := cimUint(m[2])
+			rx, rxOK, err := cimOptionalUint(m[2])
 			if err != nil {
 				return CIM{}, err
 			}
-			tx, err := cimUint(m[3])
+			tx, txOK, err := cimOptionalUint(m[3])
 			if err != nil {
 				return CIM{}, err
+			}
+			if !rxOK || !txOK {
+				continue
 			}
 			c.Nets = append(c.Nets, CIMNet{Name: name, RxPerSec: rx, TxPerSec: tx})
 		default:
@@ -176,4 +183,17 @@ func cimUint(s string) (uint64, error) {
 		return 0, fmt.Errorf("parse: cim %q", s)
 	}
 	return v, nil
+}
+
+// cimOptionalUint reads a CIM counter. An empty field or the word null is
+// a missing reading, which skips that disk or NIC and keeps the poll.
+func cimOptionalUint(s string) (uint64, bool, error) {
+	if s == "" || strings.EqualFold(s, "null") {
+		return 0, false, nil
+	}
+	v, err := cimUint(s)
+	if err != nil {
+		return 0, false, err
+	}
+	return v, true, nil
 }
