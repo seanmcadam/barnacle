@@ -114,7 +114,17 @@ webpage display and the configuration files that lead to it.
 
 Webpage display:
 
-- The main page shows a per-target traffic-light status overview.
+The homepage has two sections, top to bottom:
+
+1. **Top section.** Individual targets' stop-light / traffic-light
+   status indicators, green, yellow, or red.
+2. **Lower section.** A selectable group of graphs below those
+   stop lights.
+
+Graph configuration lives in the pretty-printed JSON config file:
+which graphs and groups exist, which target series and metrics they
+plot, and titles and ordering.
+
 - Each target subpage drills into that target's collected data.
 - Those pages are driven directly by each target's configured
   capabilities. A target with ping and SNMP shows those sections. A
@@ -138,12 +148,12 @@ blocks such as `targets` and `checks`.
 detail page shows downtime, outages, interface state, and metric
 sections. Ping targets, DNS and HTTP checks, Starlink dishes, and
 the local host currently occupy separate config lists, and each
-named monitor is its own tile. How the current status bar, uplink
-graph, bandwidth graph, bingo board, Status versus Graph display,
-and `/device/<name>` URLs map onto the new layout is an
-[open item](#open-items). Where host stats, Starlink, and global
-receivers such as syslog and the trap listener sit after the
-per-IP merge is also open.
+named monitor is its own tile. The new homepage puts the traffic
+lights above the selectable graphs. Whether the current status bar
+stays above those lights, and how `/device/<name>` URLs map onto
+the new subpages, are [open items](#open-items). Where host stats,
+Starlink, and global receivers such as syslog and the trap listener
+sit after the per-IP merge is also open.
 
 Illustrative per-IP target config. Field names, nesting, and which
 keys are required are TBD:
@@ -198,6 +208,62 @@ one IP or a list, and whether `null` means no parent are TBD. The
 nested objects stand for the capabilities collected on that IP. A
 saved file would use the pretty-printed JSON rules in requirement
 4.5.
+
+Illustrative homepage graph-group config. Field names, nesting, and
+which keys are required are TBD:
+
+```json
+{
+  "homeGraphs": {
+    "selectedGroup": "uplinks",
+    "groups": [
+      {
+        "id": "uplinks",
+        "title": "Uplink latency",
+        "order": 1,
+        "graphs": [
+          {
+            "title": "Gateway latency",
+            "series": [
+              {
+                "target": "192.0.2.1",
+                "metric": "ping_rtt_avg_ms"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "interfaces",
+        "title": "Interface bandwidth",
+        "order": 2,
+        "graphs": [
+          {
+            "title": "Gateway eth0",
+            "series": [
+              {
+                "target": "192.0.2.1",
+                "metric": "if_in_octets_per_second",
+                "interface": "eth0"
+              },
+              {
+                "target": "192.0.2.1",
+                "metric": "if_out_octets_per_second",
+                "interface": "eth0"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`homeGraphs` stands for the homepage graph groups stored beside the
+per-IP target entries. `selectedGroup` is the illustrative saved
+default. Whether a visit can change the group without rewriting
+config is open.
 
 ## Objective 3 — Query targets on demand (with per-interface graphing)
 
@@ -583,20 +649,21 @@ and whether it opens an outage or alert.
 
 ### Objective 2 — Homepage, subpages, and simplified per-IP config
 
-#### O2-1 Per-IP config schema
+#### O2-1 Per-IP config schema and homepage graph groups
 
 **Goal.** Config loads, validates, and saves one pretty-printed
-entry per target IP. A `v0.2.0` file with `targets` and `checks`
-still loads, through the accepted migration.
+entry per target IP, plus the homepage graph-group block. A
+`v0.2.0` file with `targets` and `checks` still loads, through the
+accepted migration.
 
 **Packages.** `internal/config`, `internal/config/testdata`,
 `cmd/barnacle/check.go`, `deploy/examples/lan.json`.
 
 **Depends on.** O1-1. The pretty-printed JSON schema: field names,
 nesting, required keys, whether `name` stays required. The optional
-parent or depends-on field. Migration of split top-level blocks
-into one entry per IP. Where host stats, Starlink, syslog, and the
-global trap listener live.
+parent or depends-on field. Homepage graph-group field names.
+Migration of split top-level blocks into one entry per IP. Where
+host stats, Starlink, syslog, and the global trap listener live.
 
 **Verification.**
 
@@ -604,6 +671,7 @@ global trap listener live.
 - `config: a v0.2.0 file loads and writes the per-IP shape`
 - `config: two entries with the same canonical IP fail validation`
   when shared IPs are rejected
+- `config: a homepage graph group round-trips title, order, and series`
 - `barnacle check` on `deploy/examples/lan.json`
 
 #### O2-2 Editor, named configs, and probe merge
@@ -621,24 +689,26 @@ per-IP entry. A save still round-trips pretty JSON.
 
 - `editor: download matches MarshalIndent of the saved config`
 - `editor: a ping, SNMP, SSH, and web check on one IP stay on that entry`
+- `editor: homepage graph groups round-trip through save and download`
 - `integration/editor.sh` and `scripts/dev.sh config new`
 
 #### O2-3 Homepage traffic-light overview
 
-**Goal.** The main page shows one traffic-light per target IP.
-Default status is reachability. Latency above the accepted
-threshold moves the target to yellow. The display name comes from
-config or store metadata.
+**Goal.** The top of the main page shows one traffic-light per
+target IP. Default status is reachability. Latency above the
+accepted threshold moves the target to yellow. The display name
+comes from config or store metadata.
 
 **Packages.** `internal/web/home.go`, `internal/web/templates/home.html`,
 `internal/web/static/barnacle.css`, `internal/alert`.
 
-**Depends on.** O1-4, O1-5, O1-6, O2-1. Exact traffic-light thresholds. How the
-current home layout maps onto the overview. How homepage sections
-are chosen from configured capabilities.
+**Depends on.** O1-4, O1-5, O1-6, O2-1. Exact traffic-light
+thresholds. Whether the status bar stays above the lights. How
+homepage sections are chosen from configured capabilities.
 
 **Verification.**
 
+- `home: the first content region is the per-target traffic lights`
 - `home: a reachable target inside the latency bound is green`
 - `home: latency above the warn threshold is yellow`
 - `home: an unreachable target is red`
@@ -679,6 +749,28 @@ those series also feed the home bandwidth graph.
 - `graph: the interface subpage queries if_in_octets_per_second for that IP and interface`
 - `graph: inbound errors and outbound errors are on the same page`
 - native renderer draws the series from `/api/v1/query_range`
+
+#### O2-6 Homepage selectable graph groups
+
+**Goal.** Below the traffic lights, the homepage shows the selected
+graph group from config: titles, order, and the target series each
+graph plots.
+
+**Packages.** `internal/web/home.go`, `internal/web/graph.go`,
+`internal/web/templates/home.html`, `internal/web/static/graph.js`,
+`internal/config`.
+
+**Depends on.** O2-1, O2-3. Whether group selection is per-visit UI
+state or a saved default. Multi-target overlay versus per-target
+panels. Time-window selector. Native versus Grafana renderer.
+
+**Verification.**
+
+- `home: graphs render below the traffic lights`
+- `home: the selected group plots the series named in config`
+- `home: graph titles and order match the config`
+- `home: changing the group follows the accepted selection rule`
+- native renderer draws those series from `/api/v1/query_range`
 
 ### Objective 3 — On-demand device scan and per-interface graphing
 
@@ -817,7 +909,7 @@ those PRs starts.
 
 | Release | Pull requests | Outcome |
 | --- | --- | --- |
-| `v0.3.0` | O1-1 through O1-6, O2-1 through O2-5 | IP-keyed store and identity, within-target and device-to-device gating, per-IP config, traffic-light homepage, capability-driven target pages, interface graphs of scheduled SNMP series |
+| `v0.3.0` | O1-1 through O1-6, O2-1 through O2-6 | IP-keyed store and identity, within-target and device-to-device gating, per-IP config, traffic lights above selectable homepage graphs, capability-driven target pages, interface graphs of scheduled SNMP series |
 | `v0.4.0` | O3-1 through O3-7 | On-demand scan, identification, saved capabilities, device-specific checks, on-demand interface samples and graphs |
 
 Objective 1 lands first because series labels, outage keys, and
@@ -883,9 +975,16 @@ These are undecided. Later work can settle them from this list.
 - Where host stats, Starlink dishes, syslog, and the global trap
   listener live after per-IP target entries hold ping, SNMP, traps,
   SSH, web checks, device-specific checks, and display overrides.
-- How the current home layout (requirement 8.10) maps onto the
-  traffic-light overview: status bar, uplink graph, bandwidth graph,
-  bingo board, and Status versus Graph.
+- Whether the current status bar stays above the homepage traffic
+  lights.
+- Homepage graph-group field names, including group id, title,
+  order, and series selectors. The Objective 2 snippet is
+  illustrative.
+- Whether homepage graph-group selection is per-visit UI state or
+  a saved default in config.
+- Whether a homepage graph overlays several targets or draws one
+  panel per target.
+- Homepage graph time-window selector, and the default range.
 - How homepage and subpage sections are chosen from each target's
   configured capabilities.
 - Target subpage URLs once identity is the IP, and which collected
@@ -909,7 +1008,7 @@ These are undecided. Later work can settle them from this list.
 - How the `v0.2.0` `/probe` tool relates to this per-target scan.
 - Graphing of on-demand per-interface bandwidth and errors: time
   range, native versus Grafana renderer (8.12), and whether those
-  series also feed the home bandwidth graph.
+  series also feed a homepage graph group.
 - Where identified vendor, model, device type, and the capability
   list live: config, a Pebble blob keyed by the target IP, or both.
 - Which of the three objectives ships in the first post-`v0.2.0`
