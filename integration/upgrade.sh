@@ -93,8 +93,8 @@ i=0
 while [ "$i" -lt 40 ]; do
   end=$(date +%s)
   start=$((end - 600))
-  body=$(query 'host_mem_total_bytes{target="host"}' "$start" "$end")
-  if printf '%s' "$body" | grep 'host_mem_total_bytes' && printf '%s' "$body" | grep '"target": "host"'; then
+  body=$(query 'host_mem_total_bytes{target="127.0.0.1"}' "$start" "$end")
+  if printf '%s' "$body" | grep 'host_mem_total_bytes' && printf '%s' "$body" | grep '"target": "127.0.0.1"'; then
     found=1
     break
   fi
@@ -116,7 +116,7 @@ config_sum=$(sum_file config.json)
 key_sum=$(sum_file keys/upgrade-key)
 printf '%s\n' "$config_sum" | grep 'config.json'
 printf '%s\n' "$key_sum" | grep 'upgrade-key'
-before=$(query 'host_mem_total_bytes{target="host"}' "$sample_start" "$sample_end")
+before=$(query 'host_mem_total_bytes{target="127.0.0.1"}' "$sample_start" "$sample_end")
 
 echo "upgrade: replacing image and running docker compose up -d"
 docker tag "$IMAGE_B" "$IMAGE_A"
@@ -165,7 +165,7 @@ if ! printf '%s' "$keys_page" | grep 'upgrade-key' >/dev/null; then
   exit 1
 fi
 
-after=$(query 'host_mem_total_bytes{target="host"}' "$sample_start" "$sample_end")
+after=$(query 'host_mem_total_bytes{target="127.0.0.1"}' "$sample_start" "$sample_end")
 if ! printf '%s' "$after" | grep 'host_mem_total_bytes'; then
   echo "upgrade: on-disk samples did not survive the new image" >&2
   printf '%s\n' "$before" >&2
@@ -209,7 +209,7 @@ i=0
 while [ "$i" -lt 40 ]; do
   eph_end=$(date +%s)
   eph_start=$((eph_end - 600))
-  body=$(query 'host_mem_total_bytes{target="host"}' "$eph_start" "$eph_end")
+  body=$(query 'host_mem_total_bytes{target="127.0.0.1"}' "$eph_start" "$eph_end")
   if printf '%s' "$body" | grep 'host_mem_total_bytes'; then
     fresh=1
     break
@@ -239,7 +239,7 @@ if [ -z "$addr" ] || ! curl -fsS "http://${addr}/" >/dev/null 2>&1; then
   exit 1
 fi
 
-gone=$(query 'host_mem_total_bytes{target="host"}' "$eph_start" "$eph_end")
+gone=$(query 'host_mem_total_bytes{target="127.0.0.1"}' "$eph_start" "$eph_end")
 if printf '%s' "$gone" | grep 'host_mem_total_bytes'; then
   echo "upgrade: ephemeral samples survived a new process" >&2
   printf '%s\n' "$gone" >&2

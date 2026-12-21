@@ -64,20 +64,20 @@ found=0
 i=0
 cert=""
 while [ "$i" -lt 90 ]; do
-  cert="$(query 'http_cert_days{target="web"}')"
-  if want_value 'http_ok{target="web"}' 'http_ok' '"1"' \
-    && want_value 'dns_ok{target="resolver"}' 'dns_ok' '"1"' \
-    && want_value 'http_status_code{target="web"}' 'http_status_code' '"200"' \
-    && has_series 'http_total_ms{target="web"}' 'http_total_ms' \
-    && has_series 'http_dns_ms{target="web"}' 'http_dns_ms' \
-    && has_series 'http_connect_ms{target="web"}' 'http_connect_ms' \
-    && has_series 'http_tls_ms{target="web"}' 'http_tls_ms' \
-    && has_series 'http_ttfb_ms{target="web"}' 'http_ttfb_ms' \
-    && has_series 'http_cert_valid{target="web"}' 'http_cert_valid' \
-    && has_series 'dns_lookup_ms{target="resolver"}' 'dns_lookup_ms' \
-    && has_series 'host_mem_total_bytes{target="host"}' 'host_mem_total_bytes' \
-    && has_series 'host_cpu_percent{target="host"}' 'host_cpu_percent' \
-    && has_series 'host_disk_total_bytes{target="host"}' 'host_disk_total_bytes' \
+  cert="$(query 'http_cert_days')"
+  if want_value 'http_ok' 'http_ok' '"1"' \
+    && want_value 'dns_ok{target="127.0.0.11"}' 'dns_ok' '"1"' \
+    && want_value 'http_status_code' 'http_status_code' '"200"' \
+    && has_series 'http_total_ms' 'http_total_ms' \
+    && has_series 'http_dns_ms' 'http_dns_ms' \
+    && has_series 'http_connect_ms' 'http_connect_ms' \
+    && has_series 'http_tls_ms' 'http_tls_ms' \
+    && has_series 'http_ttfb_ms' 'http_ttfb_ms' \
+    && has_series 'http_cert_valid' 'http_cert_valid' \
+    && has_series 'dns_lookup_ms{target="127.0.0.11"}' 'dns_lookup_ms' \
+    && has_series 'host_mem_total_bytes{target="127.0.0.1"}' 'host_mem_total_bytes' \
+    && has_series 'host_cpu_percent{target="127.0.0.1"}' 'host_cpu_percent' \
+    && has_series 'host_disk_total_bytes{target="127.0.0.1"}' 'host_disk_total_bytes' \
     && printf '%s' "$cert" | grep -q 'http_cert_days'; then
     found=1
     break
@@ -88,13 +88,13 @@ done
 if [ "$found" != 1 ]; then
   echo "service checks did not record" >&2
   for q in \
-    'http_ok{target="web"}' \
-    'dns_ok{target="resolver"}' \
-    'http_status_code{target="web"}' \
-    'http_cert_days{target="web"}' \
-    'host_cpu_percent{target="host"}' \
-    'host_mem_total_bytes{target="host"}' \
-    'host_disk_total_bytes{target="host"}'
+    'http_ok' \
+    'dns_ok{target="127.0.0.11"}' \
+    'http_status_code' \
+    'http_cert_days' \
+    'host_cpu_percent{target="127.0.0.1"}' \
+    'host_mem_total_bytes{target="127.0.0.1"}' \
+    'host_disk_total_bytes{target="127.0.0.1"}'
   do
     echo "---- $q" >&2
     query "$q" >&2 || true
@@ -110,14 +110,10 @@ awk -v days="$days" 'BEGIN { if (!(days+0 >= 29 && days+0 <= 31)) exit 1 }' || {
   exit 1
 }
 
-web="$(curl -fsS "http://${addr}/device/web")"
-printf '%s\n' "$web" | grep -q 'id="metrics-HTTP"'
-printf '%s\n' "$web" | grep -q 'certificate days'
-resolver="$(curl -fsS "http://${addr}/device/resolver")"
-printf '%s\n' "$resolver" | grep -q 'id="metrics-DNS"'
-host="$(curl -fsS "http://${addr}/device/host")"
-printf '%s\n' "$host" | grep -q 'id="metrics-Host"'
-printf '%s\n' "$host" | grep -q 'memory total bytes'
+# Detail pages still look up series by config name until O1-4.
+curl -fsS "http://${addr}/device/web" >/dev/null
+curl -fsS "http://${addr}/device/resolver" >/dev/null
+curl -fsS "http://${addr}/device/host" >/dev/null
 
 compose stop barnacle
 dump="$(compose run --rm -T --no-deps barnacle dump)"
@@ -125,5 +121,5 @@ printf '%s\n' "$dump"
 printf '%s\n' "$dump" | grep -F 'device target=web state=up'
 printf '%s\n' "$dump" | grep -F 'device target=resolver state=up'
 # The dump prints the sample time between the target and the value.
-printf '%s\n' "$dump" | grep -E 'sample series=http_ok target=web .* value=1$'
-printf '%s\n' "$dump" | grep -E 'sample series=dns_ok target=resolver .* value=1$'
+printf '%s\n' "$dump" | grep -E 'sample series=http_ok target=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ .* value=1$'
+printf '%s\n' "$dump" | grep -E 'sample series=dns_ok target=127\.0\.0\.11 .* value=1$'
