@@ -48,6 +48,20 @@ func (s *Slots) Put(slot Slot) {
 	s.byTarget[slot.Target] = slot
 }
 
+// Names returns the live target names. The order is unspecified.
+func (s *Slots) Names() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names := make([]string, 0, len(s.byTarget))
+	for name := range s.byTarget {
+		names = append(names, name)
+	}
+	return names
+}
+
 // Get returns a copy of the slot for target.
 func (s *Slots) Get(target string) (Slot, bool) {
 	if s == nil {

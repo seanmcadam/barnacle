@@ -9,7 +9,9 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -225,6 +227,108 @@ func TestEditorHTTP(t *testing.T) {
 		}
 		if _, err := keys.Get("pi"); err != nil {
 			t.Fatal(err)
+		}
+	})
+
+	t.Run("editor: a failed include-keys restore leaves the previous private keys", func(t *testing.T) {
+		srcEdge, err := keystore.Generate("edge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srcCore, err := keystore.Generate("core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := mem.New()
+		if err := src.Put("edge", srcEdge.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		if err := src.Put("core", srcCore.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		exportedCfg := config.Default()
+		exportedCfg.Timezone = "UTC"
+		exportedCfg.Interval = "45s"
+		exportedCfg.KeyStore.Keys = []config.KeyRef{{ID: "edge"}, {ID: "core"}}
+		doc, err := keystore.Export(exportedCfg, src, "correct horse")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		keptEdge, err := keystore.Generate("kept-edge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keptCore, err := keystore.Generate("kept-core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := mem.New()
+		if err := keys.Put("edge", keptEdge.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		if err := keys.Put("core", keptCore.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		live := config.Default()
+		live.Timezone = "UTC"
+		live.KeyStore.Keys = []config.KeyRef{{ID: "edge"}, {ID: "core"}}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		if err := config.Save(path, live); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := config.Unmarshal(before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loc, err := timefmt.LoadZone("UTC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := newFixture(t, time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+		srv, err := New(Options{
+			Store: f.store, Config: loaded, Clock: f.clk, Location: loc,
+			Auth: f.authn, ConfigPath: path, Configs: filepath.Join(dir, "configs"),
+			Keys: keys, Transport: &fake.Transport{},
+			Apply: func(context.Context, config.Config) (ApplyResult, error) {
+				return ApplyResult{}, errors.New("apply failed")
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := srv.Handler()
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		res := upload(t, h, token, doc.Document, "correct horse")
+		if res.StatusCode == http.StatusOK {
+			t.Fatalf("restore succeeded %s", readBody(t, res))
+		}
+		_ = readBody(t, res)
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, before) {
+			t.Fatal("failed restore changed config.json")
+		}
+		edge, err := keys.Get("edge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(edge, keptEdge.PrivatePEM) {
+			t.Fatal("edge key was replaced")
+		}
+		core, err := keys.Get("core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(core, keptCore.PrivatePEM) {
+			t.Fatal("core key was replaced")
 		}
 	})
 

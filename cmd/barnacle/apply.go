@@ -133,8 +133,15 @@ func prepareSlots(cfg config.Config, ks keystore.KeyStore, logger *log.Logger) (
 }
 
 func publishSlots(slots *ssh.Slots, next []ssh.Slot) {
+	keep := make(map[string]struct{}, len(next))
 	for _, slot := range next {
 		slots.Put(slot)
+		keep[slot.Target] = struct{}{}
+	}
+	for _, name := range slots.Names() {
+		if _, ok := keep[name]; !ok {
+			slots.Delete(name)
+		}
 	}
 }
 
@@ -145,10 +152,19 @@ type priorSlot struct {
 }
 
 func captureSlots(slots *ssh.Slots, next []ssh.Slot) []priorSlot {
-	saved := make([]priorSlot, len(next))
-	for i, slot := range next {
+	saved := make([]priorSlot, 0, len(next))
+	seen := make(map[string]struct{}, len(next))
+	for _, slot := range next {
 		old, ok := slots.Get(slot.Target)
-		saved[i] = priorSlot{target: slot.Target, slot: old, ok: ok}
+		saved = append(saved, priorSlot{target: slot.Target, slot: old, ok: ok})
+		seen[slot.Target] = struct{}{}
+	}
+	for _, name := range slots.Names() {
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		old, ok := slots.Get(name)
+		saved = append(saved, priorSlot{target: name, slot: old, ok: ok})
 	}
 	return saved
 }

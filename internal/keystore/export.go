@@ -111,12 +111,56 @@ func Restore(doc []byte, passphrase string, ks KeyStore) error {
 	if err != nil {
 		return err
 	}
+	return putRestored(ks, keys)
+}
+
+type priorKey struct {
+	id      string
+	pem     []byte
+	existed bool
+}
+
+// putRestored writes every key, and puts the previous bytes back if a
+// later Put fails. A missing id is deleted on rollback.
+func putRestored(ks KeyStore, keys []restoredKey) error {
+	saved := make([]priorKey, 0, len(keys))
 	for _, key := range keys {
+		old, err := ks.Get(key.ID)
+		switch {
+		case err == nil:
+			saved = append(saved, priorKey{id: key.ID, pem: old, existed: true})
+		case errors.Is(err, ErrNotFound):
+			saved = append(saved, priorKey{id: key.ID})
+		default:
+			_ = rollbackKeys(ks, saved)
+			return err
+		}
 		if err := ks.Put(key.ID, key.pem); err != nil {
+			_ = rollbackKeys(ks, saved)
 			return err
 		}
 	}
 	return nil
+}
+
+func rollbackKeys(ks KeyStore, saved []priorKey) error {
+	var first error
+	for i := len(saved) - 1; i >= 0; i-- {
+		item := saved[i]
+		var err error
+		if item.existed {
+			err = ks.Put(item.id, item.pem)
+		} else {
+			err = ks.Delete(item.id)
+			if errors.Is(err, ErrNotFound) {
+				err = nil
+			}
+		}
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 type restoredKey struct {

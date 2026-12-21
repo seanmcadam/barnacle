@@ -49,8 +49,10 @@ func NamedDir(path string) string {
 
 // SaveKeeping writes cfg with the same atomic replace as Save.
 // When the current file exists and its bytes differ, those bytes are kept
-// as a revision first. now supplies the revision id so tests can use a
-// fake clock. An identical file does not add a revision.
+// as a revision. The revision is removed again if the replace fails, and
+// history is pruned only after the new file is in place. now supplies the
+// revision id so tests can use a fake clock. An identical file does not
+// add a revision.
 func SaveKeeping(path string, cfg Config, now time.Time) error {
 	data, err := Marshal(cfg)
 	if err != nil {
@@ -113,24 +115,31 @@ func writeKeeping(path string, data []byte, now time.Time) error {
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("config: %w", err)
 	}
+	var kept string
 	if err == nil && !bytes.Equal(prev, data) {
-		if err := keepRevision(path, prev, now); err != nil {
+		kept, err = keepRevision(path, prev, now)
+		if err != nil {
 			return err
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		dropRevision(kept)
 		return saveErr(path, err)
 	}
 	if err := writeAtomic(path, data, 0o644); err != nil {
+		dropRevision(kept)
 		return err
 	}
-	return nil
+	if kept == "" {
+		return nil
+	}
+	return pruneHistory(HistoryDir(path))
 }
 
-func keepRevision(path string, prev []byte, now time.Time) error {
+func keepRevision(path string, prev []byte, now time.Time) (string, error) {
 	dir := HistoryDir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return saveErr(path, err)
+		return "", saveErr(path, err)
 	}
 	id := revisionID(now)
 	name := filepath.Join(dir, id+".json")
@@ -141,9 +150,16 @@ func keepRevision(path string, prev []byte, now time.Time) error {
 		name = filepath.Join(dir, fmt.Sprintf("%s-%d.json", id, n))
 	}
 	if err := writeAtomic(name, prev, 0o644); err != nil {
-		return err
+		return "", err
 	}
-	return pruneHistory(dir)
+	return name, nil
+}
+
+func dropRevision(name string) {
+	if name == "" {
+		return
+	}
+	_ = os.Remove(name)
 }
 
 func revisionID(now time.Time) string {

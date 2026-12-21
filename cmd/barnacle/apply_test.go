@@ -81,6 +81,36 @@ func TestApplySSHSlotsStayUnchangedOnFailure(t *testing.T) {
 			t.Fatalf("two = %+v", two)
 		}
 	})
+
+	t.Run("removing an SSH target drops its live slot", func(t *testing.T) {
+		slots := liveSlots(signer)
+		cfg := sshConfig(good.PrivatePEM, other.PrivatePEM, "new-one", "new-two")
+		cfg.Targets = cfg.Targets[:1]
+		rt := sshEngine(t, slots)
+		if _, err := rt.Apply(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		one, ok := slots.Get("one")
+		if !ok || one.Pinned != "new-one" || one.Signer == nil {
+			t.Fatalf("one = %+v", one)
+		}
+		if _, ok := slots.Get("two"); ok {
+			t.Fatal("removed target slot stayed live")
+		}
+	})
+
+	t.Run("a failed apply keeps a removed target's slot", func(t *testing.T) {
+		slots := liveSlots(signer)
+		cfg := sshConfig(good.PrivatePEM, other.PrivatePEM, "new-one", "new-two")
+		cfg.Targets = cfg.Targets[:1]
+		cfg.Interval = "0s"
+		rt := sshEngine(t, slots)
+		if _, err := rt.Apply(context.Background(), cfg); err == nil {
+			t.Fatal("expected an error")
+		}
+		assertSlot(t, slots, "one", "old-one", signer)
+		assertSlot(t, slots, "two", "old-two", nil)
+	})
 }
 
 func liveSlots(signer gossh.Signer) *ssh.Slots {

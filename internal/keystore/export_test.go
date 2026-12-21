@@ -132,6 +132,79 @@ func TestIncludeKeys(t *testing.T) {
 	})
 }
 
+func TestRestoreRollsBackOnPutFailure(t *testing.T) {
+	t.Run("a later Put failure leaves every previous key in place", func(t *testing.T) {
+		first, err := keystore.Generate("edge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := keystore.Generate("core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := mem.New()
+		if err := src.Put("edge", first.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		if err := src.Put("core", second.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.KeyStore.Keys = []config.KeyRef{{ID: "edge"}, {ID: "core"}}
+		exp, err := keystore.Export(cfg, src, "correct horse")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		keptEdge, err := keystore.Generate("kept-edge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keptCore, err := keystore.Generate("kept-core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inner := mem.New()
+		if err := inner.Put("edge", keptEdge.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		if err := inner.Put("core", keptCore.PrivatePEM); err != nil {
+			t.Fatal(err)
+		}
+		dest := &failPut{KeyStore: inner, id: "core", err: errors.New("keystore: disk full")}
+		if err := keystore.Restore(exp.Document, "correct horse", dest); err == nil {
+			t.Fatal("restore succeeded")
+		}
+		gotEdge, err := inner.Get("edge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(gotEdge, keptEdge.PrivatePEM) {
+			t.Fatal("first key was overwritten")
+		}
+		gotCore, err := inner.Get("core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(gotCore, keptCore.PrivatePEM) {
+			t.Fatal("second key changed")
+		}
+	})
+}
+
+type failPut struct {
+	keystore.KeyStore
+	id  string
+	err error
+}
+
+func (s *failPut) Put(id string, privateKey []byte) error {
+	if id == s.id {
+		return s.err
+	}
+	return s.KeyStore.Put(id, privateKey)
+}
+
 func TestWrongPassphraseWritesNoFiles(t *testing.T) {
 	t.Run("wrong passphrase writes no key files", func(t *testing.T) {
 		mat := generate(t)
