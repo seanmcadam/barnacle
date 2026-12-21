@@ -8,6 +8,8 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,6 +102,79 @@ func TestHistory(t *testing.T) {
 		}
 		if revs[0].ID < revs[len(revs)-1].ID {
 			t.Fatalf("order %s then %s", revs[0].ID, revs[len(revs)-1].ID)
+		}
+	})
+
+	t.Run("history: a failed save leaves revisions unchanged", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+		cfg := Default()
+		if err := SaveKeeping(path, cfg, now); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= HistoryDepth; i++ {
+			cfg.Interval = (time.Duration(i+1) * time.Second).String()
+			if err := SaveKeeping(path, cfg, now.Add(time.Duration(i)*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before, err := ListHistory(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(before) != HistoryDepth {
+			t.Fatalf("revisions %d", len(before))
+		}
+		oldest := before[len(before)-1].ID
+		active, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		prevFile := syncFile
+		t.Cleanup(func() { syncFile = prevFile })
+		saveFailed := errors.New("config save failed")
+		syncFile = func(f *os.File) error {
+			if filepath.Dir(f.Name()) == dir {
+				return saveFailed
+			}
+			return prevFile(f)
+		}
+
+		cfg.Interval = "45s"
+		err = SaveKeeping(path, cfg, now.Add(time.Duration(HistoryDepth+1)*time.Second))
+		if !errors.Is(err, saveFailed) {
+			t.Fatalf("save error %v", err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, active) {
+			t.Fatal("failed save changed the active file")
+		}
+		after, err := ListHistory(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(after) != HistoryDepth {
+			t.Fatalf("revisions after failed save %d", len(after))
+		}
+		if after[len(after)-1].ID != oldest {
+			t.Fatalf("oldest revision %s, want %s", after[len(after)-1].ID, oldest)
+		}
+		for i := range before {
+			if after[i].ID != before[i].ID {
+				t.Fatalf("revision %d = %s, want %s", i, after[i].ID, before[i].ID)
+			}
+		}
+		newest, err := os.ReadFile(filepath.Join(HistoryDir(path), after[0].ID+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Equal(newest, active) {
+			t.Fatal("failed save wrote a duplicate of the active file")
 		}
 	})
 

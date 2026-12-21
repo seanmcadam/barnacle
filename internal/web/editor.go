@@ -295,6 +295,7 @@ func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request, data []
 		s.failConfig(w, r, err)
 		return
 	}
+	var snap map[string][]byte
 	if bundle.Keys != nil {
 		if pass == "" {
 			s.failConfig(w, r, errors.New("passphrase is required"))
@@ -304,7 +305,13 @@ func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request, data []
 			s.failConfig(w, r, errors.New("keystore: restore requires a key store"))
 			return
 		}
+		snap, err = snapshotKeys(s.keys)
+		if err != nil {
+			s.failConfig(w, r, err)
+			return
+		}
 		if err := keystore.Restore(data, pass, s.keys); err != nil {
+			_ = restoreKeySnapshot(s.keys, snap)
 			s.failConfig(w, r, err)
 			return
 		}
@@ -313,7 +320,63 @@ func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request, data []
 		*cfg = bundle.Config
 		return cfg.Validate()
 	})
+	if err != nil && snap != nil {
+		_ = restoreKeySnapshot(s.keys, snap)
+		s.reapplySaved(r)
+	}
 	s.finishConfig(w, r, note, err)
+}
+
+func snapshotKeys(ks keystore.KeyStore) (map[string][]byte, error) {
+	ids, err := ks.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]byte, len(ids))
+	for _, id := range ids {
+		pem, err := ks.Get(id)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = pem
+	}
+	return out, nil
+}
+
+func restoreKeySnapshot(ks keystore.KeyStore, snap map[string][]byte) error {
+	ids, err := ks.List()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, ok := snap[id]; ok {
+			continue
+		}
+		if err := ks.Delete(id); err != nil && !errors.Is(err, keystore.ErrNotFound) {
+			return err
+		}
+	}
+	for id, pem := range snap {
+		if err := ks.Put(id, pem); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reapplySaved reloads collectors from the config that is still on disk.
+// commit already rolled Apply back, but that pass still saw the restored
+// private keys. Running it again after the key snapshot is restored puts
+// the live signers back on the previous material.
+func (s *Server) reapplySaved(r *http.Request) {
+	s.mu.RLock()
+	apply := s.apply
+	cfg := s.cfg
+	s.mu.RUnlock()
+	if apply == nil {
+		return
+	}
+	_, _ = apply(r.Context(), cfg)
 }
 
 func (s *Server) configHistory(w http.ResponseWriter, r *http.Request) {
