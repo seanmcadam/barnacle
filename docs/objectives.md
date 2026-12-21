@@ -70,23 +70,95 @@ looks like this in pretty-printed JSON:
 
 That object is the `v0.2.0` shape from
 [`deploy/examples/lan.json`](../deploy/examples/lan.json). The
-IP-keyed config schema for the unified unit is still open.
+simplified per-IP config is under
+[Objective 2](#objective-2--reorganize-how-target-data-is-displayed-on-the-homepage-and-subpages).
+Exact field names stay open.
 
 ## Objective 2 — Reorganize how target data is displayed on the homepage and subpages
 
-The homepage and the target subpages follow the unified target model
-from objective 1.
+The homepage and the target subpages follow the unified IP-keyed
+target model from objective 1. That reorganization covers both the
+webpage display and the configuration files that lead to it.
+
+Webpage display:
 
 - The main page shows a per-target traffic-light status overview.
 - Each target subpage drills into that target's collected data.
+- Those pages are driven directly by each target's configured
+  capabilities. A target with ping and SNMP shows those sections. A
+  target that also has SSH, web checks, or device-specific checks
+  shows those as well.
+
+Configuration:
+
+Once an IP is identified as a target, every sub-configuration for
+the data collected on that IP lives under that single target entry.
+That includes `fping` ping, latency, and loss; SNMP polling and
+interfaces; SNMP traps associated with the target; SSH; HTTP/HTTPS
+and alternate-port web checks; device-specific checks; and display
+or traffic-light overrides. Those settings stay on the target entry.
+In `v0.2.0` the same kinds of settings live in separate top-level
+blocks such as `targets` and `checks`.
 
 `v0.2.0` already links each bingo tile to `/device/<name>`, and that
 detail page shows downtime, outages, interface state, and metric
-sections. The reorganization is around one unit per target: overview
-on the main page, collected data on the subpage. How the current
-status bar, uplink graph, bandwidth graph, bingo board, Status versus
-Graph display, and `/device/<name>` URLs map onto that layout is an
-[open item](#open-items).
+sections. Ping targets, DNS and HTTP checks, Starlink dishes, and
+the local host currently occupy separate config lists, and each
+named monitor is its own tile. How the current status bar, uplink
+graph, bandwidth graph, bingo board, Status versus Graph display,
+and `/device/<name>` URLs map onto the new layout is an
+[open item](#open-items). Where host stats, Starlink, and global
+receivers such as syslog and the trap listener sit after the
+per-IP merge is also open.
+
+Illustrative per-IP target config. Field names, nesting, and which
+keys are required are TBD:
+
+```json
+{
+  "address": "192.0.2.1",
+  "name": "gateway.example",
+  "display": {
+    "trafficLight": {
+      "reachability": true,
+      "latencyWarnMs": null
+    }
+  },
+  "ping": {
+    "enabled": true
+  },
+  "snmp": {
+    "enabled": true,
+    "interfaces": [
+      {
+        "name": "eth0"
+      }
+    ]
+  },
+  "traps": {
+    "associate": true
+  },
+  "ssh": {
+    "enabled": false
+  },
+  "web": [
+    {
+      "url": "https://192.0.2.1",
+      "port": 443
+    },
+    {
+      "url": "http://192.0.2.1:8080",
+      "port": 8080
+    }
+  ],
+  "deviceChecks": []
+}
+```
+
+`address` is the target identity after canonicalization. `name` is
+the optional display name. The nested objects stand for the
+capabilities collected on that IP. A saved file would use the
+pretty-printed JSON rules in requirement 4.5.
 
 ## Objective 3 — Query targets on demand (with per-interface graphing)
 
@@ -114,10 +186,10 @@ Starlink, then offers suggested monitors as checkboxes. Scheduled
 SNMP polling stores `ifHCInOctets`, `ifHCOutOctets`, `ifInErrors`,
 and `ifOutErrors` as rates (requirements 6.2, 6.3, 7.1). Objective 3
 puts that scan on the target unit, records the discovered
-capabilities, and graphs per-interface bandwidth and errors on a
-target subpage. Scan scope, the port list, fingerprinting, and how
-discovered capabilities are saved into the target config are
-[open items](#open-items).
+capabilities on that IP's config entry, and graphs per-interface
+bandwidth and errors on a target subpage. Scan scope, the port list,
+fingerprinting, and how discovered capabilities are saved into the
+target config are [open items](#open-items).
 
 ## Storage substructure rework
 
@@ -245,18 +317,9 @@ A hostname that resolves to a new address is a new target key under
 this model. Whether the old IP keeps its history, and whether the
 display name moves with the new address, is open.
 
-Illustrative identity, with the display name outside the series
-labels:
-
-```json
-{
-  "address": "192.0.2.1",
-  "name": "gateway.example"
-}
-```
-
-`address` is the store key after canonicalization. `name` is
-metadata. Field names in the saved config are still open.
+The store key after canonicalization is the IP. The optional
+display name is metadata beside that key. The illustrative config
+block is under [Objective 2](#objective-2--reorganize-how-target-data-is-displayed-on-the-homepage-and-subpages).
 
 Sample chunks and rollups stay keyed by series id. After the series
 index records `{target="<canonical-ip>"}`, writes and reads of
@@ -368,11 +431,20 @@ These are undecided. Later work can settle them from this list.
   DNS checks, HTTP/HTTPS checks, agentless SSH and SMART, local host
   stats, and Starlink dish collectors. Each of those is its own
   named monitor in `v0.2.0`.
-- The pretty-printed JSON schema for an IP-keyed target, including
-  field names and whether `name` stays required.
+- The pretty-printed JSON schema for an IP-keyed target. The
+  Objective 2 example is illustrative. Exact field names, nesting,
+  required keys, and whether `name` stays required are TBD.
+- Migration of `v0.2.0` config from split top-level blocks
+  (`targets`, `checks`, `starlink`, and the rest) into one entry
+  per target IP.
+- Where host stats, Starlink dishes, syslog, and the global trap
+  listener live after per-IP target entries hold ping, SNMP, traps,
+  SSH, web checks, device-specific checks, and display overrides.
 - How the current home layout (requirement 8.10) maps onto the
   traffic-light overview: status bar, uplink graph, bandwidth graph,
   bingo board, and Status versus Graph.
+- How homepage and subpage sections are chosen from each target's
+  configured capabilities.
 - Target subpage URLs once identity is the IP, and which collected
   series, traps, outages, and alerts appear on that page.
 - On-demand query: how the operator starts it, timeout and rate
@@ -387,9 +459,10 @@ These are undecided. Later work can settle them from this list.
   type, and what happens when identification is incomplete.
 - Device-specific checks offered after identification, and which
   general checks always run.
-- How discovered capabilities are saved into the target's config:
-  automatic write, operator confirmation, or a suggestion list
-  like the current `/probe` apply path (requirement 9.3).
+- How discovered capabilities are saved into that IP's single
+  target config entry: automatic write, operator confirmation, or a
+  suggestion list like the current `/probe` apply path
+  (requirement 9.3).
 - How the `v0.2.0` `/probe` tool relates to this per-target scan.
 - Graphing of on-demand per-interface bandwidth and errors: time
   range, native versus Grafana renderer (8.12), and whether those
