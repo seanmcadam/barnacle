@@ -231,6 +231,122 @@ func (n *countingNet) Listen(network, address string) (listen.Listener, error) {
 	return nil, errors.New("trap test: no stream")
 }
 
+type delayResolver struct {
+	delay   time.Duration
+	ips     map[string][]net.IP
+	lookups atomic.Int32
+}
+
+func (d *delayResolver) Lookup(ctx context.Context, host string) ([]net.IP, error) {
+	d.lookups.Add(1)
+	timer := time.NewTimer(d.delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return d.ips[host], nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestResolveCache(t *testing.T) {
+	t.Run("a hostname is looked up once while the cached answer is fresh", func(t *testing.T) {
+		clk := clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC))
+		resolver := &delayResolver{
+			ips: map[string][]net.IP{"switch.example": {net.ParseIP("192.0.2.9")}},
+		}
+		rec := &Receiver{
+			Clock:    clk,
+			Resolver: resolver,
+			nameTTL:  30 * time.Second,
+			Devices: []Device{{
+				Name: "switch", Address: "switch.example", Ifaces: []Iface{{Name: "eth0", Index: 1}},
+			}},
+		}
+		ctx := context.Background()
+		first := rec.resolve(ctx, rec.devices())
+		second := rec.resolve(ctx, rec.devices())
+		if resolver.lookups.Load() != 1 {
+			t.Fatalf("lookups=%d, want 1", resolver.lookups.Load())
+		}
+		if !first["switch.example"][0].Equal(net.ParseIP("192.0.2.9")) || !second["switch.example"][0].Equal(net.ParseIP("192.0.2.9")) {
+			t.Fatalf("resolved %+v %+v", first, second)
+		}
+		clk.Advance(31 * time.Second)
+		stale := rec.resolve(ctx, rec.devices())
+		if !stale["switch.example"][0].Equal(net.ParseIP("192.0.2.9")) {
+			t.Fatalf("stale %+v", stale)
+		}
+		deadline := time.Now().Add(time.Second)
+		for resolver.lookups.Load() < 2 {
+			if time.Now().After(deadline) {
+				t.Fatalf("stale cache was not refreshed, lookups=%d", resolver.lookups.Load())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+}
+
+func TestTrapBurstUsesCachedResolve(t *testing.T) {
+	t.Run("a burst of link traps does not re-resolve the hostname or stall the socket", func(t *testing.T) {
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		const burst = 300
+		resolver := &delayResolver{
+			delay: 40 * time.Millisecond,
+			ips:   map[string][]net.IP{"switch.example": {net.ParseIP("192.0.2.9")}},
+		}
+		inner := fake.New()
+		pkt := linkPacket(t, "1.3.6.1.6.3.1.1.5.3", 1)
+		from := mustUDP(t, "192.0.2.9:4000")
+		for i := 0; i < burst; i++ {
+			inner.QueuePacket("udp", "127.0.0.1:0", fake.Packet{Data: append([]byte(nil), pkt...), From: from})
+		}
+		netw := &countingNet{inner: inner}
+		rec := &Receiver{
+			Listen: "127.0.0.1:0",
+			Store:  store,
+			Clock:  clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
+			Net:    netw,
+			Links:  recordingLink{store: store},
+			Devices: []Device{{
+				Name: "switch", Address: "switch.example", Ifaces: []Iface{{Name: "eth0", Index: 1}},
+			}},
+			Resolver: resolver,
+		}
+		if err := rec.Bind(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- rec.Serve(ctx) }()
+		deadline := time.Now().Add(3 * time.Second)
+		for netw.conn == nil || netw.conn.reads.Load() < burst {
+			if time.Now().After(deadline) {
+				reads := int32(0)
+				if netw.conn != nil {
+					reads = netw.conn.reads.Load()
+				}
+				t.Fatalf("reads=%d lookups=%d, trap queue stalled on DNS", reads, resolver.lookups.Load())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		waitTraps(t, store, burst)
+		waitOutage(t, store, "switch/eth0", false)
+		if got := resolver.lookups.Load(); got > 3 {
+			t.Fatalf("lookups=%d during a burst, want cached resolution", got)
+		}
+		cancel()
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestReadLoopSkipsSlowResolve(t *testing.T) {
 	t.Run("the next datagram is read while hostname resolution is still blocked", func(t *testing.T) {
 		store, err := mem.Open()

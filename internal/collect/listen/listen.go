@@ -29,6 +29,7 @@ type Conn interface {
 	Read(p []byte) (int, error)
 	Close() error
 	RemoteAddr() net.Addr
+	SetReadDeadline(t time.Time) error
 }
 
 // Listener accepts stream connections.
