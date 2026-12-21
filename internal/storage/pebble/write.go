@@ -147,23 +147,12 @@ func (d *DB) writeChunks(b *pebble.Batch, acc *seriesAcc) error {
 	mergedAt := make(map[int64][]point, len(acc.incoming))
 	touched := make(map[bucketKey]struct{})
 	for cs, incoming := range acc.incoming {
-		raw, err := d.get(sampleKey(acc.id, cs))
+		existing, oldKeys, err := d.windowChunks(acc.id, cs)
 		if err != nil {
 			return err
-		}
-		var existing []point
-		if raw != nil {
-			existing, err = decodeChunk(raw)
-			if err != nil {
-				return err
-			}
 		}
 		merged := mergePoints(existing, incoming)
-		enc, err := encodeChunk(merged)
-		if err != nil {
-			return err
-		}
-		if err := b.Set(sampleKey(acc.id, cs), enc, nil); err != nil {
+		if err := d.putWindow(b, acc.id, cs, merged, oldKeys); err != nil {
 			return err
 		}
 		mergedAt[cs] = merged
@@ -231,6 +220,13 @@ func rollupOf(points []point, start, width int64) (min, max, sum float64, count 
 // DeleteRange removes samples, rollups, logs, alerts, and traps strictly
 // before horizon, and closed outages that ended before horizon.
 func (d *DB) DeleteRange(ctx context.Context, horizon time.Time) error {
+	return d.Retain(ctx, horizon, horizon)
+}
+
+// Retain removes samples and rollups strictly before samplesHorizon,
+// logs, alerts, and traps strictly before eventsHorizon, and closed
+// outages that ended before samplesHorizon.
+func (d *DB) Retain(ctx context.Context, samplesHorizon, eventsHorizon time.Time) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -239,23 +235,24 @@ func (d *DB) DeleteRange(ctx context.Context, horizon time.Time) error {
 	if err := d.usable(); err != nil {
 		return err
 	}
+	// Index keys are not ordered by time, so expired entries are deleted
+	// in bounded batches before the primary log prefix is removed.
+	if err := d.deleteLogIndex(eventsHorizon.UnixNano()); err != nil {
+		return err
+	}
 	b := d.pdb.NewBatch()
-	h := horizon.UnixNano()
-	if err := d.deleteSamples(b, h); err != nil {
+	if err := d.deleteSamples(b, samplesHorizon.UnixNano()); err != nil {
 		_ = b.Close()
 		return err
 	}
+	eh := eventsHorizon.UnixNano()
 	for _, kind := range []byte{prefixLog, prefixAlert, prefixTrap} {
-		if err := deleteTimePrefix(b, kind, h); err != nil {
+		if err := deleteTimePrefix(b, kind, eh); err != nil {
 			_ = b.Close()
 			return err
 		}
 	}
-	if err := d.deleteLogIndex(b, h); err != nil {
-		_ = b.Close()
-		return err
-	}
-	if err := d.deleteOutages(b, h); err != nil {
+	if err := d.deleteOutages(b, samplesHorizon.UnixNano()); err != nil {
 		_ = b.Close()
 		return err
 	}
@@ -287,25 +284,19 @@ func (d *DB) deleteSamples(b *pebble.Batch, h int64) error {
 		}
 		var kept []point
 		if h > cstart {
-			raw, err := d.get(sampleKey(id, cstart))
+			pts, oldKeys, err := d.windowChunks(id, cstart)
 			if err != nil {
 				return err
 			}
-			if raw != nil {
-				pts, err := decodeChunk(raw)
-				if err != nil {
+			kept = make([]point, 0, len(pts))
+			for _, p := range pts {
+				if p.t >= h {
+					kept = append(kept, p)
+				}
+			}
+			if len(kept) != len(pts) {
+				if err := d.putWindow(b, id, cstart, kept, oldKeys); err != nil {
 					return err
-				}
-				kept = make([]point, 0, len(pts))
-				for _, p := range pts {
-					if p.t >= h {
-						kept = append(kept, p)
-					}
-				}
-				if len(kept) != len(pts) {
-					if err := putChunk(b, id, cstart, kept); err != nil {
-						return err
-					}
 				}
 			}
 		}
@@ -316,16 +307,64 @@ func (d *DB) deleteSamples(b *pebble.Batch, h int64) error {
 	return nil
 }
 
-func putChunk(b *pebble.Batch, id uint64, start int64, pts []point) error {
-	key := sampleKey(id, start)
+func (d *DB) windowChunks(id uint64, window int64) ([]point, [][]byte, error) {
+	lower := sampleKey(id, window)
+	upper := sampleKey(id, window+chunkNanos())
+	var pts []point
+	var keys [][]byte
+	err := d.forEach(lower, upper, func(k, v []byte) error {
+		keys = append(keys, append([]byte(nil), k...))
+		decoded, err := decodeChunk(v)
+		if err != nil {
+			return err
+		}
+		pts = append(pts, decoded...)
+		return nil
+	})
+	return pts, keys, err
+}
+
+func splitPoints(pts []point) [][]point {
 	if len(pts) == 0 {
-		return b.Delete(key, nil)
+		return nil
 	}
-	enc, err := encodeChunk(pts)
-	if err != nil {
-		return err
+	var out [][]point
+	for len(pts) > maxPoints {
+		out = append(out, pts[:maxPoints])
+		pts = pts[maxPoints:]
 	}
-	return b.Set(key, enc, nil)
+	return append(out, pts)
+}
+
+func chunkPartKey(id uint64, window int64, part int, pts []point) []byte {
+	if part == 0 {
+		return sampleKey(id, window)
+	}
+	return sampleKey(id, pts[0].t)
+}
+
+func (d *DB) putWindow(b *pebble.Batch, id uint64, window int64, pts []point, oldKeys [][]byte) error {
+	keep := make(map[string]struct{})
+	for i, part := range splitPoints(pts) {
+		key := chunkPartKey(id, window, i, part)
+		keep[string(key)] = struct{}{}
+		enc, err := encodeChunk(part)
+		if err != nil {
+			return err
+		}
+		if err := b.Set(key, enc, nil); err != nil {
+			return err
+		}
+	}
+	for _, key := range oldKeys {
+		if _, ok := keep[string(key)]; ok {
+			continue
+		}
+		if err := b.Delete(key, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *DB) rebuildBoundary(b *pebble.Batch, id uint64, h int64, kept []point) error {
@@ -370,28 +409,75 @@ func (d *DB) seriesIDs() ([]uint64, error) {
 	return ids, err
 }
 
-func (d *DB) deleteLogIndex(b *pebble.Batch, h int64) error {
-	prefix := []byte{prefixLogIdx}
-	var doomed [][]byte
-	err := d.forEach(prefix, prefixSuccessor(prefix), func(k, _ []byte) error {
-		_, _, ts, _, err := parseLogIndexKey(k)
+// logIndexDeleteBatch is how many expired index keys one delete pass holds.
+const logIndexDeleteBatch = 256
+
+func (d *DB) deleteLogIndex(h int64) error {
+	var after []byte
+	for {
+		doomed, last, done, err := d.nextExpiredLogIndex(h, after, logIndexDeleteBatch)
 		if err != nil {
 			return err
 		}
-		if ts < h {
-			doomed = append(doomed, append([]byte(nil), k...))
+		if len(doomed) > 0 {
+			b := d.pdb.NewBatch()
+			for _, k := range doomed {
+				if err := b.Delete(k, nil); err != nil {
+					_ = b.Close()
+					return err
+				}
+			}
+			if err := d.apply(b, true); err != nil {
+				return err
+			}
 		}
-		return nil
+		if done {
+			return nil
+		}
+		after = last
+	}
+}
+
+func (d *DB) nextExpiredLogIndex(h int64, after []byte, limit int) ([][]byte, []byte, bool, error) {
+	prefix := []byte{prefixLogIdx}
+	lower := prefix
+	if len(after) > 0 {
+		lower = prefixSuccessor(after)
+		if lower == nil {
+			return nil, nil, true, nil
+		}
+	}
+	upper := prefixSuccessor(prefix)
+	iter, err := d.pdb.NewIter(&pebble.IterOptions{
+		LowerBound: lower,
+		UpperBound: upper,
 	})
 	if err != nil {
-		return err
+		return nil, nil, false, err
 	}
-	for _, k := range doomed {
-		if err := b.Delete(k, nil); err != nil {
-			return err
+	defer func() { _ = iter.Close() }()
+	var doomed [][]byte
+	var last []byte
+	for valid := iter.First(); valid; valid = iter.Next() {
+		last = append(last[:0], iter.Key()...)
+		_, _, ts, _, err := parseLogIndexKey(iter.Key())
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if ts < h {
+			doomed = append(doomed, append([]byte(nil), iter.Key()...))
+			if len(doomed) == limit {
+				if err := iter.Error(); err != nil {
+					return nil, nil, false, err
+				}
+				return doomed, append([]byte(nil), last...), false, nil
+			}
 		}
 	}
-	return nil
+	if err := iter.Error(); err != nil {
+		return nil, nil, false, err
+	}
+	return doomed, append([]byte(nil), last...), true, nil
 }
 
 func (d *DB) deleteOutages(b *pebble.Batch, h int64) error {

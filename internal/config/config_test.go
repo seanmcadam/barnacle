@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -469,6 +470,68 @@ func TestTargets(t *testing.T) {
 	if omitted.Notifier != NotifierNull || omitted.Interval != DefaultInterval || omitted.Ping.Count != DefaultPingCount {
 		t.Fatalf("defaults = %+v", omitted)
 	}
+	if omitted.Retention.Metrics != DefaultMetricsRetention || omitted.Retention.Events != DefaultEventsRetention {
+		t.Fatalf("retention defaults = %+v", omitted.Retention)
+	}
+}
+
+func TestRetention(t *testing.T) {
+	t.Run("omitted retention defaults to 90d metrics and 30d events", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte("{}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Retention.Metrics != "90d" || cfg.Retention.Events != "30d" {
+			t.Fatalf("retention = %+v", cfg.Retention)
+		}
+		metrics, events, err := cfg.RetentionDurations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if metrics != 90*24*time.Hour || events != 30*24*time.Hour {
+			t.Fatalf("durations %s %s", metrics, events)
+		}
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(data, []byte(`"metrics": "90d"`)) || !bytes.Contains(data, []byte(`"events": "30d"`)) {
+			t.Fatalf("pretty JSON missing retention defaults:\n%s", data)
+		}
+	})
+	t.Run("JSON overrides replace the default retention", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte("{\n  \"retention\": {\n    \"metrics\": \"14d\",\n    \"events\": \"48h\"\n  }\n}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Retention.Metrics != "14d" || cfg.Retention.Events != "48h" {
+			t.Fatalf("retention = %+v", cfg.Retention)
+		}
+		metrics, events, err := cfg.RetentionDurations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if metrics != 14*24*time.Hour || events != 48*time.Hour {
+			t.Fatalf("durations %s %s", metrics, events)
+		}
+	})
+	t.Run("invalid retention is rejected", func(t *testing.T) {
+		for _, body := range []string{
+			`{"retention":{"metrics":"nope","events":"30d"}}`,
+			`{"retention":{"metrics":"90d","events":"0s"}}`,
+			`{"retention":{"metrics":"30m","events":"30d"}}`,
+			`{"interval":"1ms"}`,
+			`{"interval":"100ms"}`,
+			`{"interval":"500ms"}`,
+		} {
+			if _, err := Unmarshal([]byte(body + "\n")); err == nil {
+				t.Fatalf("accepted %s", body)
+			}
+		}
+		if _, err := Unmarshal([]byte("{\"interval\":\"1s\"}\n")); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestTargetRejects(t *testing.T) {
@@ -476,6 +539,8 @@ func TestTargetRejects(t *testing.T) {
 		`{"notifier":"email"}`,
 		`{"interval":"nope"}`,
 		`{"interval":"0s"}`,
+		`{"interval":"1ms"}`,
+		`{"interval":"100ms"}`,
 		`{"ping":{"count":101,"period":"200ms","timeout":"500ms"}}`,
 		`{"ping":{"count":-1,"period":"200ms","timeout":"500ms"}}`,
 		`{"targets":[{"name":"a","address":"192.0.2.1","downAfter":1,"upAfter":1},{"name":"a","address":"192.0.2.2","downAfter":1,"upAfter":1}]}`,

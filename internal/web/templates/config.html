@@ -21,6 +21,8 @@
 <label>Listen <input name="listen" value="{{.Config.Listen}}"></label>
 <label>Storage path <input name="storagePath" value="{{.Config.StoragePath}}"></label>
 <label>Interval <input name="interval" value="{{.Config.Interval}}"></label>
+<label>Metrics retention <input name="retentionMetrics" value="{{.Config.Retention.Metrics}}"></label>
+<label>Events retention <input name="retentionEvents" value="{{.Config.Retention.Events}}"></label>
 <label>Notifier
 <select name="notifier"><option value="null" {{if eq .Config.Notifier "null"}}selected{{end}}>null</option></select>
 </label>

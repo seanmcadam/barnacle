@@ -72,7 +72,9 @@ the on-disk VFS. The schema is:
 - chunked Gorilla-compressed samples, keyed `series_id|chunk_start`
 - 5-minute and 1-hour rollups of min, avg, and max, so a long-range query
   still has the true min and max of the samples in each bucket (6.1)
-- retention by `DeleteRange`
+- retention by `DeleteRange`: raw metrics default to 90 days, logs,
+  traps, and alerts default to 30 days, both configurable in the JSON
+  config
 - logs keyed `ts|seq`, with an index by host and severity
 - a Prometheus HTTP API subset, `query_range` and `labels`, so Grafana's
   built-in Prometheus data source can read Barnacle

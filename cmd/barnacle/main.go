@@ -8,9 +8,10 @@
 // Command barnacle is the Barnacle process.
 //
 // With no arguments it loads the JSON config, opens the metric store,
-// starts the scheduler and the HTTP server, logs the version, storage
-// mode, and clock, and stays running until SIGTERM or SIGINT. The server
-// shuts down and the scheduler stops before the store is closed. An empty
+// starts the scheduler, the retention sweep, and the HTTP server, logs
+// the version, storage mode, and clock, and stays running until SIGTERM
+// or SIGINT. The server shuts down and the scheduler and retention sweep
+// stop before the store is closed. An empty
 // storagePath opens an ephemeral store. A set path opens Pebble there,
 // creating the directory when it is missing. The first boot writes a
 // blank config; the next boot reuses the file. "barnacle version" prints
@@ -106,6 +107,11 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 		logger.Print(err)
 		return 1
 	}
+	retain, err := newRetentionPolicy(cfg)
+	if err != nil {
+		logger.Print(err)
+		return 1
+	}
 	sched, err := buildScheduler(cfg, store, clk, logger, slots)
 	if err != nil {
 		logger.Print(err)
@@ -134,6 +140,7 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 		runner: ssh.ClientRunner{},
 		bound:  cfg,
 		listen: listenAddress(cfg, opt),
+		retain: retain,
 	}).Apply)
 	if ctx.Err() == nil {
 		for _, rec := range recs {
@@ -166,6 +173,11 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 		defer close(schedDone)
 		_ = sched.Run(runCtx)
 	}()
+	retainDone := make(chan struct{})
+	go func() {
+		defer close(retainDone)
+		runRetention(runCtx, store, clk, retain, retentionEvery, logger)
+	}()
 
 	serveDone := make(chan struct{})
 	var serveErr error
@@ -186,6 +198,7 @@ func start(ctx context.Context, stderr io.Writer, opt options) int {
 	cancel()
 	<-serveDone
 	<-schedDone
+	<-retainDone
 	recsDone.Wait()
 	if serveErr != nil && ctx.Err() == nil {
 		logger.Print(serveErr)
@@ -278,6 +291,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	logger.Printf("notifier %s", cfg.Notifier)
 	logger.Printf("renderer %s", cfg.GraphRenderer)
 	logger.Printf("interval %s", cfg.Interval)
+	logger.Printf("retention metrics %s events %s", cfg.Retention.Metrics, cfg.Retention.Events)
 	logger.Printf("targets %d checks %d host %t", len(cfg.Targets), len(cfg.Checks), cfg.Host.Enabled)
 	released = true
 	return store, cfg, clk, persistent, path, nil
