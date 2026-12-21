@@ -82,6 +82,7 @@ type Options struct {
 // Collector polls one DNS check.
 type Collector struct {
 	name     string
+	identity string
 	server   string
 	query    string
 	qtype    string
@@ -121,6 +122,7 @@ func New(opt Options) (*Collector, error) {
 	}
 	return &Collector{
 		name:     opt.Name,
+		identity: collect.LiteralIdentity(opt.Server),
 		server:   opt.Server,
 		query:    opt.Query,
 		qtype:    qtype,
@@ -135,12 +137,23 @@ func New(opt Options) (*Collector, error) {
 // Name is the check name. It is the scheduler target and the bingo tile.
 func (c *Collector) Name() string { return c.name }
 
+// Identity is the canonical IP of the DNS server.
+func (c *Collector) Identity() string { return c.identity }
+
 // Collect resolves the name once.
 // A cancelled parent context is returned and nothing is stored. Any other
 // failure is a stored miss: lookup time, dns_ok 0, and probe_fail 1.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
+	}
+	if id, err := collect.ResolveIdentity(ctx, c.server, nil); err != nil {
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		return collect.Result{Success: !c.live, Problem: err}, nil
+	} else {
+		c.identity = id
 	}
 	now := c.clock.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -190,7 +203,7 @@ func (c *Collector) sample(name string, now time.Time, value float64) model.Samp
 	return model.Sample{
 		Series: model.Series{
 			Name:   name,
-			Labels: []model.Label{{Name: model.LabelTarget, Value: c.name}},
+			Labels: []model.Label{{Name: model.LabelTarget, Value: c.identity}},
 		},
 		Time:  now,
 		Value: value,

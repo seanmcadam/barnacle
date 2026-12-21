@@ -76,7 +76,7 @@ func (d *DB) GetTargetMeta(ctx context.Context, ip string) (model.TargetMeta, bo
 
 // canonicalStoreTarget rewrites an IP literal, or a LinkTarget whose
 // device is an IP literal, to the canonical key. Any other string is
-// returned unchanged so v0.2.0 name keys still round-trip until O1-3.
+// returned unchanged so a name key written by a test still round-trips.
 func canonicalStoreTarget(target string) string {
 	if ip, err := model.CanonicalIP(target); err == nil {
 		return ip

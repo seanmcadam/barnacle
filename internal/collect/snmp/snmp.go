@@ -58,11 +58,12 @@ type Options struct {
 
 // Collector polls one agent.
 type Collector struct {
-	name   string
-	target Target
-	ifaces []Iface
-	dialer Dialer
-	clock  clock.Clock
+	name     string
+	identity string
+	target   Target
+	ifaces   []Iface
+	dialer   Dialer
+	clock    clock.Clock
 
 	mu   sync.Mutex
 	prev map[counterKey]counterPoint
@@ -109,18 +110,26 @@ func New(opt Options) (*Collector, error) {
 	}
 	ifaces := append([]Iface(nil), opt.Interfaces...)
 	return &Collector{
-		name:   opt.Name,
-		target: opt.Target,
-		ifaces: ifaces,
-		dialer: opt.Dialer,
-		clock:  clk,
-		prev:   map[counterKey]counterPoint{},
+		name:     opt.Name,
+		identity: collect.LiteralIdentity(opt.Target.Address),
+		target:   opt.Target,
+		ifaces:   ifaces,
+		dialer:   opt.Dialer,
+		clock:    clk,
+		prev:     map[counterKey]counterPoint{},
 	}, nil
 }
 
 // Name is the target name. The scheduler's up/down key is the joined
 // collector in cmd/barnacle, which keeps this poll from opening an outage.
 func (c *Collector) Name() string { return c.name }
+
+// Identity is the canonical IP written on interface rate series.
+func (c *Collector) Identity() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.identity
+}
 
 // Series is the stored series for one interface rate.
 func Series(name, target, iface string) model.Series {
@@ -145,6 +154,16 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if c.dialer == nil {
 		return collect.Result{}, errors.New("snmp: no dialer")
 	}
+	id, err := collect.ResolveIdentity(ctx, c.target.Address, nil)
+	if err != nil {
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		return collect.Result{Success: true, Problem: err}, nil
+	}
+	c.mu.Lock()
+	c.identity = id
+	c.mu.Unlock()
 	client, err := c.dialer.Dial(ctx, c.target)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -321,7 +340,7 @@ func (c *Collector) read(ctx context.Context, client Client, now time.Time, inde
 			continue
 		}
 		samples = append(samples, model.Sample{
-			Series: Series(w.series, c.name, w.iface),
+			Series: Series(w.series, c.identity, w.iface),
 			Time:   now,
 			Value:  rate,
 		})

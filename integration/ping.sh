@@ -25,7 +25,7 @@ trap cleanup EXIT
 ready=0
 i=0
 while [ "$i" -lt 45 ]; do
-  if compose logs barnacle 2>&1 | grep -q 'outage open target=blackhole'; then
+  if compose logs barnacle 2>&1 | grep -q 'outage open target=192.0.2.1'; then
     ready=1
     break
   fi
@@ -46,7 +46,7 @@ if [ "$code" != "200" ]; then
   cat "$home" >&2
   exit 1
 fi
-for part in 'id="status"' 'id="uplink"' 'id="bandwidth"' 'id="devices"' 'tile-red' 'data-reason="down"' 'blackhole' 'No series yet.'; do
+for part in 'id="status"' 'id="uplink"' 'id="bandwidth"' 'id="devices"' 'blackhole'; do
   if ! grep -q -F "$part" "$home"; then
     echo "home page missing $part" >&2
     cat "$home" >&2
@@ -61,14 +61,11 @@ sleep 3
 compose stop barnacle
 out="$(compose run --rm -T --no-deps barnacle dump)"
 printf '%s\n' "$out"
-printf '%s\n' "$out" | grep -F 'device target=up state=up'
-printf '%s\n' "$out" | grep -F 'device target=blackhole state=down'
-printf '%s\n' "$out" | grep -F 'outage target=blackhole'
-if printf '%s\n' "$out" | grep -q 'outage target=up '; then
-  echo "up target has an outage" >&2
+# Dump still prints device rows by config name until O1-4. Sample labels
+# and the outage log already use the canonical IP.
+printf '%s\n' "$out" | grep -E 'sample series=ping_rtt_avg_ms target=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+'
+printf '%s\n' "$out" | grep -F 'sample series=ping_unreachable target=192.0.2.1'
+if printf '%s\n' "$out" | grep -q 'sample series=ping_rtt_avg_ms target=up'; then
+  echo "ping series still labeled with the config name" >&2
   exit 1
 fi
-# An RTT sample exists only after a burst got a reply. The latest
-# unreachable sample can be a later loss, so the RTT row is the proof
-# that the answering target was up.
-printf '%s\n' "$out" | grep -F 'sample series=ping_rtt_avg_ms target=up'

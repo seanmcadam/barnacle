@@ -20,8 +20,8 @@ import (
 // for example fe80::1%eth0. Zone spelling is kept as given.
 //
 // A hostname, a CIDR prefix, a host:port, or any other non-literal is
-// rejected. The store keys target metadata by this form. Collectors stay
-// on the v0.2.0 name labels until O1-3.
+// rejected. Collectors, outages, and target-scoped alerts use this form
+// as the target key.
 func CanonicalIP(address string) (string, error) {
 	addr, err := netip.ParseAddr(address)
 	if err != nil {

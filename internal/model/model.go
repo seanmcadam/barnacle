@@ -20,7 +20,8 @@ import (
 // Metric names and label names shared by collectors and the web UI.
 // The web package reads these series. It does not import a collector.
 const (
-	// LabelTarget is the config target name.
+	// LabelTarget is the canonical target IP. The optional display name
+	// lives in store metadata, not on the series label set.
 	LabelTarget = "target"
 	// LabelInterface is an interface name, from SNMP or the host.
 	LabelInterface = "interface"

@@ -141,7 +141,7 @@ func sampleMap(t *testing.T, res collect.Result) map[string]float64 {
 	got := make(map[string]float64, len(res.Samples))
 	for _, sample := range res.Samples {
 		got[sample.Series.Name] = sample.Value
-		if len(sample.Series.Labels) != 1 || sample.Series.Labels[0].Name != model.LabelTarget || sample.Series.Labels[0].Value != "resolver" {
+		if len(sample.Series.Labels) != 1 || sample.Series.Labels[0].Name != model.LabelTarget || sample.Series.Labels[0].Value != "192.0.2.53" {
 			t.Fatalf("labels = %+v", sample.Series.Labels)
 		}
 	}

@@ -31,37 +31,50 @@ type Device struct {
 // candidates are the UDP source and, for v1, the agent address. resolved
 // maps a non-literal device address to the IPs it currently has. A literal
 // device address is compared directly. The first matching device and
-// interface wins.
+// interface wins. The outage key is the canonical device IP plus the
+// interface name.
 func MatchInterface(devices []Device, candidates []net.IP, resolved map[string][]net.IP, index int) (string, bool) {
 	if index < 1 {
 		return "", false
 	}
 	for _, dev := range devices {
-		if dev.Name == "" || !sameHost(dev.Address, candidates, resolved) {
+		ip, ok := matchedIP(dev.Address, candidates, resolved)
+		if dev.Name == "" || !ok {
 			continue
 		}
 		for _, iface := range dev.Ifaces {
 			if iface.Index == index && iface.Name != "" {
-				return model.LinkTarget(dev.Name, iface.Name), true
+				return model.LinkTarget(ip, iface.Name), true
 			}
 		}
 	}
 	return "", false
 }
 
-func sameHost(address string, candidates []net.IP, resolved map[string][]net.IP) bool {
+func matchedIP(address string, candidates []net.IP, resolved map[string][]net.IP) (string, bool) {
 	if address == "" {
-		return false
+		return "", false
 	}
 	if ip := net.ParseIP(address); ip != nil {
-		return ipIn(ip, candidates)
+		if !ipIn(ip, candidates) {
+			return "", false
+		}
+		canon, err := model.CanonicalIP(ip.String())
+		if err != nil {
+			return "", false
+		}
+		return canon, true
 	}
 	for _, ip := range resolved[address] {
 		if ipIn(ip, candidates) {
-			return true
+			canon, err := model.CanonicalIP(ip.String())
+			if err != nil {
+				return "", false
+			}
+			return canon, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func ipIn(ip net.IP, candidates []net.IP) bool {

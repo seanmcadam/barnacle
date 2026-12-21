@@ -63,7 +63,7 @@ func TestCollectBurst(t *testing.T) {
 		if !ok || sample.Value != value || !sample.Time.Equal(when) {
 			t.Fatalf("sample = %+v", sample)
 		}
-		if len(sample.Series.Labels) != 1 || sample.Series.Labels[0].Value != "router" {
+		if len(sample.Series.Labels) != 1 || sample.Series.Labels[0].Value != "192.0.2.10" {
 			t.Fatalf("labels = %+v", sample.Series.Labels)
 		}
 	}
@@ -154,12 +154,11 @@ func TestResolveTimeout(t *testing.T) {
 		if !got.Success {
 			t.Fatal("lookup failure changed liveness")
 		}
-		seen := sampleValues(got)
-		if seen[ping.SeriesLoss] != 0 || seen[ping.SeriesRTTAvg] != 10 {
+		if len(got.Samples) != 0 {
 			t.Fatalf("samples %+v", got.Samples)
 		}
-		if _, ok := seen[model.MetricTargetIP]; ok {
-			t.Fatal("timed out lookup stored an address")
+		if col.Identity() != "" {
+			t.Fatalf("identity %q", col.Identity())
 		}
 	})
 }
@@ -198,7 +197,7 @@ func TestResolveStuckLookupIsNotRestarted(t *testing.T) {
 		if second.Problem == nil || !strings.Contains(second.Problem.Error(), "still running") {
 			t.Fatalf("problem %v", second.Problem)
 		}
-		if sampleValues(second)[ping.SeriesLoss] != 0 {
+		if len(second.Samples) != 0 {
 			t.Fatalf("samples %+v", second.Samples)
 		}
 		unlatch()
@@ -217,7 +216,7 @@ func TestResolveStuckLookupIsNotRestarted(t *testing.T) {
 		if third.Problem != nil {
 			t.Fatalf("lookup did not recover: %v", third.Problem)
 		}
-		if !hasIP(third, "192.0.2.10") {
+		if third.Samples[0].Series.Labels[0].Value != "192.0.2.10" {
 			t.Fatalf("samples %+v", third.Samples)
 		}
 		if calls.Load() < 2 {
@@ -241,7 +240,7 @@ func TestResolvePrefersIPv4(t *testing.T) {
 		if got.Problem != nil {
 			t.Fatal(got.Problem)
 		}
-		if !hasIP(got, "192.0.2.10") {
+		if len(got.Samples) == 0 || got.Samples[0].Series.Labels[0].Value != "192.0.2.10" {
 			t.Fatalf("samples %+v", got.Samples)
 		}
 	})
@@ -268,7 +267,7 @@ func TestResolveSkipsLiteral(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Problem != nil || hasIP(got, "192.0.2.10") {
+		if got.Problem != nil || len(got.Samples) == 0 || got.Samples[0].Series.Labels[0].Value != "192.0.2.10" {
 			t.Fatalf("result %+v", got)
 		}
 	})
@@ -377,25 +376,12 @@ func TestBlockedDNSDoesNotStallOtherCollector(t *testing.T) {
 			t.Fatal("poll did not finish after DNS returned")
 		}
 		ctx := context.Background()
-		loss, err := store.QuerySamples(ctx, ping.Series(ping.SeriesLoss, "dns"), time.Time{}, time.Time{})
+		loss, err := store.QuerySamples(ctx, ping.Series(ping.SeriesLoss, "192.0.2.20"), time.Time{}, time.Time{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(loss) != 1 || loss[0].Value != 0 {
 			t.Fatalf("loss %+v", loss)
-		}
-		ip, err := store.QuerySamples(ctx, model.Series{
-			Name: model.MetricTargetIP,
-			Labels: []model.Label{
-				{Name: model.LabelTarget, Value: "dns"},
-				{Name: model.LabelIP, Value: "192.0.2.20"},
-			},
-		}, time.Time{}, time.Time{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(ip) != 1 {
-			t.Fatalf("ip %+v", ip)
 		}
 		got, err := store.QuerySamples(ctx, other.series(), time.Time{}, time.Time{})
 		if err != nil {
@@ -466,6 +452,8 @@ type markCollector struct {
 }
 
 func (m *markCollector) Name() string { return m.name }
+
+func (m *markCollector) Identity() string { return m.name }
 
 func (m *markCollector) series() model.Series {
 	return model.Series{Name: "other", Labels: []model.Label{{Name: "target", Value: m.name}}}

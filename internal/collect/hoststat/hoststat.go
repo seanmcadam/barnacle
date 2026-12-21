@@ -146,6 +146,9 @@ func New(opt Options) (*Collector, error) {
 // Name is the host tile. It is not a ping target.
 func (c *Collector) Name() string { return c.name }
 
+// Identity is the loopback key used for host series.
+func (c *Collector) Identity() string { return collect.HostIdentity }
+
 // Collect reads the host once.
 // A cancelled context is returned and nothing is stored. A partial read
 // still stores the samples it could parse.
@@ -388,7 +391,7 @@ func (c *Collector) temperatures(now time.Time) []model.Sample {
 
 func (c *Collector) sample(name string, extra []model.Label, now time.Time, value float64) model.Sample {
 	labels := make([]model.Label, 0, 1+len(extra))
-	labels = append(labels, model.Label{Name: model.LabelTarget, Value: c.name})
+	labels = append(labels, model.Label{Name: model.LabelTarget, Value: c.Identity()})
 	labels = append(labels, extra...)
 	return model.Sample{Series: model.Series{Name: name, Labels: labels}, Time: now, Value: value}
 }

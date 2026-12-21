@@ -48,7 +48,7 @@ func TestCollectLinux(t *testing.T) {
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	clk := clock.NewFake(now)
 	col, err := ssh.New(ssh.Options{
-		Name: "pc", Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+		Name: "pc", Address: "192.0.2.20", User: "barnacle", Profile: ssh.ProfileLinux,
 		Slots: slots, Runner: runner, Clock: clk,
 	})
 	if err != nil {
@@ -259,7 +259,7 @@ func runCollect(t *testing.T, profile, output string, cmdErr error) collect.Resu
 	slots := ssh.NewSlots()
 	slots.Put(ssh.Slot{Target: "pc", KeyID: "ci", Signer: user, Pinned: gossh.FingerprintSHA256(host.PublicKey())})
 	col, err := ssh.New(ssh.Options{
-		Name: "pc", Address: "pc", User: "barnacle", Profile: profile,
+		Name: "pc", Address: "192.0.2.20", User: "barnacle", Profile: profile,
 		Slots: slots, Runner: runner, Clock: clock.NewFake(time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)),
 	})
 	if err != nil {

@@ -51,6 +51,7 @@ type Options struct {
 // Collector polls one dish.
 type Collector struct {
 	name            string
+	identity        string
 	address         string
 	sourceIP        string
 	timeout         time.Duration
@@ -128,7 +129,7 @@ func New(opt Options) (*Collector, error) {
 		clk = clock.Real{}
 	}
 	return &Collector{
-		name: opt.Name, address: addr, sourceIP: opt.SourceIP,
+		name: opt.Name, identity: collect.LiteralIdentity(addr), address: addr, sourceIP: opt.SourceIP,
 		timeout: timeout, statusInterval: statusEvery,
 		historyInterval: historyEvery, mapInterval: mapEvery,
 		clock: clk, alerts: map[string]bool{},
@@ -137,6 +138,9 @@ func New(opt Options) (*Collector, error) {
 
 // Name is the scheduler target name.
 func (c *Collector) Name() string { return c.name }
+
+// Identity is the canonical IP of the dish address.
+func (c *Collector) Identity() string { return c.identity }
 
 // Address is the dial target after the default is applied.
 func (c *Collector) Address() string { return c.address }
@@ -148,6 +152,14 @@ func (c *Collector) Address() string { return c.address }
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
+	}
+	if id, err := collect.ResolveIdentity(ctx, c.address, nil); err != nil {
+		if ctx.Err() != nil {
+			return collect.Result{}, ctx.Err()
+		}
+		return failResult(c.identity, c.clock.Now(), err), nil
+	} else {
+		c.identity = id
 	}
 	now := c.clock.Now()
 	needStatus := c.lastStatus.IsZero() || now.Sub(c.lastStatus) >= c.statusInterval
@@ -164,7 +176,7 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
-		return failResult(c.name, now, err), nil
+		return failResult(c.identity, now, err), nil
 	}
 	defer func() { _ = conn.Close() }()
 	client := devicepb.NewDeviceClient(conn)
@@ -177,7 +189,7 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 			if ctx.Err() != nil {
 				return collect.Result{}, ctx.Err()
 			}
-			return failResult(c.name, now, err), nil
+			return failResult(c.identity, now, err), nil
 		}
 		c.lastStatus = now
 		if firmware != "" {
@@ -250,28 +262,28 @@ func (c *Collector) collectStatus(ctx context.Context, client devicepb.DeviceCli
 	info.Location = "disabled"
 
 	samples := []model.Sample{
-		sample(c.name, model.MetricProbeFail, now, 0),
-		sample(c.name, model.MetricStarlinkPopPingLatencyMs, now, float64(st.GetPopPingLatencyMs())),
-		sample(c.name, model.MetricStarlinkPopPingDropRate, now, float64(st.GetPopPingDropRate())),
-		sample(c.name, model.MetricStarlinkDownlinkBps, now, float64(st.GetDownlinkThroughputBps())),
-		sample(c.name, model.MetricStarlinkUplinkBps, now, float64(st.GetUplinkThroughputBps())),
-		sample(c.name, model.MetricStarlinkState, now, float64(st.GetState())),
-		sample(c.name, model.MetricStarlinkSoftwareUpdateState, now, float64(st.GetSoftwareUpdateState())),
-		sample(c.name, model.MetricStarlinkRebootReady, now, bool01(st.GetSwupdateRebootReady())),
-		sample(c.name, model.MetricStarlinkEthSpeedMbps, now, float64(st.GetEthSpeedMbps())),
-		sample(c.name, model.MetricStarlinkSNRAboveNoiseFloor, now, bool01(st.GetIsSnrAboveNoiseFloor())),
-		sample(c.name, model.MetricStarlinkSNRPersistentlyLow, now, bool01(st.GetIsSnrPersistentlyLow())),
+		sample(c.identity, model.MetricProbeFail, now, 0),
+		sample(c.identity, model.MetricStarlinkPopPingLatencyMs, now, float64(st.GetPopPingLatencyMs())),
+		sample(c.identity, model.MetricStarlinkPopPingDropRate, now, float64(st.GetPopPingDropRate())),
+		sample(c.identity, model.MetricStarlinkDownlinkBps, now, float64(st.GetDownlinkThroughputBps())),
+		sample(c.identity, model.MetricStarlinkUplinkBps, now, float64(st.GetUplinkThroughputBps())),
+		sample(c.identity, model.MetricStarlinkState, now, float64(st.GetState())),
+		sample(c.identity, model.MetricStarlinkSoftwareUpdateState, now, float64(st.GetSoftwareUpdateState())),
+		sample(c.identity, model.MetricStarlinkRebootReady, now, bool01(st.GetSwupdateRebootReady())),
+		sample(c.identity, model.MetricStarlinkEthSpeedMbps, now, float64(st.GetEthSpeedMbps())),
+		sample(c.identity, model.MetricStarlinkSNRAboveNoiseFloor, now, bool01(st.GetIsSnrAboveNoiseFloor())),
+		sample(c.identity, model.MetricStarlinkSNRPersistentlyLow, now, bool01(st.GetIsSnrPersistentlyLow())),
 	}
 	if ds := st.GetDeviceState(); ds != nil {
-		samples = append(samples, sample(c.name, model.MetricStarlinkUptimeS, now, float64(ds.GetUptimeS())))
+		samples = append(samples, sample(c.identity, model.MetricStarlinkUptimeS, now, float64(ds.GetUptimeS())))
 	}
 	if obs := st.GetObstructionStats(); obs != nil {
 		samples = append(samples,
-			sample(c.name, model.MetricStarlinkFractionObstructed, now, float64(obs.GetFractionObstructed())),
-			sample(c.name, model.MetricStarlinkCurrentlyObstructed, now, bool01(obs.GetCurrentlyObstructed())),
-			sample(c.name, model.MetricStarlinkObstructionValidS, now, float64(obs.GetValidS())),
-			sample(c.name, model.MetricStarlinkObstructionDurationS, now, float64(obs.GetAvgProlongedObstructionDurationS())),
-			sample(c.name, model.MetricStarlinkObstructionIntervalS, now, float64(obs.GetAvgProlongedObstructionIntervalS())),
+			sample(c.identity, model.MetricStarlinkFractionObstructed, now, float64(obs.GetFractionObstructed())),
+			sample(c.identity, model.MetricStarlinkCurrentlyObstructed, now, bool01(obs.GetCurrentlyObstructed())),
+			sample(c.identity, model.MetricStarlinkObstructionValidS, now, float64(obs.GetValidS())),
+			sample(c.identity, model.MetricStarlinkObstructionDurationS, now, float64(obs.GetAvgProlongedObstructionDurationS())),
+			sample(c.identity, model.MetricStarlinkObstructionIntervalS, now, float64(obs.GetAvgProlongedObstructionIntervalS())),
 		)
 	}
 	az, el := st.GetBoresightAzimuthDeg(), st.GetBoresightElevationDeg()
@@ -286,29 +298,29 @@ func (c *Collector) collectStatus(ctx context.Context, client devicepb.DeviceCli
 		tilt = al.GetTiltAngleDeg()
 	}
 	samples = append(samples,
-		sample(c.name, model.MetricStarlinkBoresightAzimuthDeg, now, float64(az)),
-		sample(c.name, model.MetricStarlinkBoresightElevationDeg, now, float64(el)),
-		sample(c.name, model.MetricStarlinkTiltAngleDeg, now, float64(tilt)),
+		sample(c.identity, model.MetricStarlinkBoresightAzimuthDeg, now, float64(az)),
+		sample(c.identity, model.MetricStarlinkBoresightElevationDeg, now, float64(el)),
+		sample(c.identity, model.MetricStarlinkTiltAngleDeg, now, float64(tilt)),
 	)
 	if gps := st.GetGpsStats(); gps != nil {
 		samples = append(samples,
-			sample(c.name, model.MetricStarlinkGPSValid, now, bool01(gps.GetGpsValid())),
-			sample(c.name, model.MetricStarlinkGPSSats, now, float64(gps.GetGpsSats())),
-			sample(c.name, model.MetricStarlinkInhibitGPS, now, bool01(gps.GetInhibitGps())),
+			sample(c.identity, model.MetricStarlinkGPSValid, now, bool01(gps.GetGpsValid())),
+			sample(c.identity, model.MetricStarlinkGPSSats, now, float64(gps.GetGpsSats())),
+			sample(c.identity, model.MetricStarlinkInhibitGPS, now, bool01(gps.GetInhibitGps())),
 		)
 	}
 	if stats := st.GetSoftwareUpdateStats(); stats != nil {
 		if st.GetSoftwareUpdateState() == devicepb.SoftwareUpdateState_SOFTWARE_UPDATE_STATE_UNKNOWN {
-			samples = append(samples, sample(c.name, model.MetricStarlinkSoftwareUpdateState, now, float64(stats.GetSoftwareUpdateState())))
+			samples = append(samples, sample(c.identity, model.MetricStarlinkSoftwareUpdateState, now, float64(stats.GetSoftwareUpdateState())))
 		}
 		if stats.GetUpdateRequiresReboot() {
-			samples = append(samples, sample(c.name, model.MetricStarlinkRebootReady, now, 1))
+			samples = append(samples, sample(c.identity, model.MetricStarlinkRebootReady, now, 1))
 		}
 	}
 
 	alerts := c.alertTransitions(now, st.GetAlerts())
 	for name, on := range alertFlags(st.GetAlerts()) {
-		samples = append(samples, labeledSample(c.name, model.MetricStarlinkAlert, name, now, bool01(on)))
+		samples = append(samples, labeledSample(c.identity, model.MetricStarlinkAlert, name, now, bool01(on)))
 	}
 
 	if extra, err := c.collectDeviceInfo(ctx, client); err == nil && extra != nil {
@@ -342,7 +354,7 @@ func (c *Collector) collectStatus(ctx context.Context, client devicepb.DeviceCli
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
-	blobs := []model.Blob{{Target: c.name, Kind: model.BlobStarlinkInfo, Time: now, Data: data}}
+	blobs := []model.Blob{{Target: c.identity, Kind: model.BlobStarlinkInfo, Time: now, Data: data}}
 	return samples, alerts, blobs, info.SoftwareVersion, nil
 }
 
@@ -393,13 +405,13 @@ func (c *Collector) collectHistory(ctx context.Context, client devicepb.DeviceCl
 	for i := start; i < end; i++ {
 		ts := now.Add(-time.Duration(end-1-i) * time.Second)
 		samples = append(samples,
-			sample(c.name, model.MetricStarlinkPopPingDropRate, ts, floatAt(h.GetPopPingDropRate(), i)),
-			sample(c.name, model.MetricStarlinkPopPingLatencyMs, ts, floatAt(h.GetPopPingLatencyMs(), i)),
-			sample(c.name, model.MetricStarlinkDownlinkBps, ts, floatAt(h.GetDownlinkThroughputBps(), i)),
-			sample(c.name, model.MetricStarlinkUplinkBps, ts, floatAt(h.GetUplinkThroughputBps(), i)),
+			sample(c.identity, model.MetricStarlinkPopPingDropRate, ts, floatAt(h.GetPopPingDropRate(), i)),
+			sample(c.identity, model.MetricStarlinkPopPingLatencyMs, ts, floatAt(h.GetPopPingLatencyMs(), i)),
+			sample(c.identity, model.MetricStarlinkDownlinkBps, ts, floatAt(h.GetDownlinkThroughputBps(), i)),
+			sample(c.identity, model.MetricStarlinkUplinkBps, ts, floatAt(h.GetUplinkThroughputBps(), i)),
 		)
 		if i < len(h.GetPowerIn()) {
-			samples = append(samples, sample(c.name, model.MetricStarlinkPowerIn, ts, float64(h.GetPowerIn()[i])))
+			samples = append(samples, sample(c.identity, model.MetricStarlinkPowerIn, ts, float64(h.GetPowerIn()[i])))
 		}
 	}
 	c.historyCur = h.GetCurrent()
@@ -420,7 +432,7 @@ func (c *Collector) collectHistory(ctx context.Context, client devicepb.DeviceCl
 	if err != nil {
 		return nil, nil, err
 	}
-	blobs := []model.Blob{{Target: c.name, Kind: model.BlobStarlinkOutages, Time: now, Data: data}}
+	blobs := []model.Blob{{Target: c.identity, Kind: model.BlobStarlinkOutages, Time: now, Data: data}}
 	return samples, blobs, nil
 }
 
@@ -438,7 +450,7 @@ func (c *Collector) collectMap(ctx context.Context, client devicepb.DeviceClient
 	if err != nil {
 		return model.Blob{}, err
 	}
-	return model.Blob{Target: c.name, Kind: model.BlobStarlinkMap, Time: now, Data: data}, nil
+	return model.Blob{Target: c.identity, Kind: model.BlobStarlinkMap, Time: now, Data: data}, nil
 }
 
 func (c *Collector) alertTransitions(now time.Time, alerts *devicepb.DishAlerts) []model.Alert {
@@ -448,9 +460,9 @@ func (c *Collector) alertTransitions(now time.Time, alerts *devicepb.DishAlerts)
 		prev := c.alerts[name]
 		switch {
 		case on && !prev:
-			out = append(out, model.Alert{Time: now, Target: c.name, Name: name, State: model.StateWarn, Message: name})
+			out = append(out, model.Alert{Time: now, Target: c.identity, Name: name, State: model.StateWarn, Message: name})
 		case !on && prev:
-			out = append(out, model.Alert{Time: now, Target: c.name, Name: name, State: model.StateRecovered, Message: name + " recovered"})
+			out = append(out, model.Alert{Time: now, Target: c.identity, Name: name, State: model.StateRecovered, Message: name + " recovered"})
 		}
 		c.alerts[name] = on
 	}

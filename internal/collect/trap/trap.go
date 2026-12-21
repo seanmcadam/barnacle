@@ -56,7 +56,8 @@ type Alerter interface {
 }
 
 // Linker applies one linkUp or linkDown to the up/down state machine.
-// up is true for linkUp. target is model.LinkTarget.
+// up is true for linkUp. target is model.LinkTarget of the canonical IP
+// and the interface name.
 type Linker interface {
 	ApplyLink(ctx context.Context, target string, up bool, at time.Time) error
 }

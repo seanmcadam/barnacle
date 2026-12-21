@@ -37,6 +37,8 @@ type fakeCollector struct {
 
 func (f *fakeCollector) Name() string { return f.name }
 
+func (f *fakeCollector) Identity() string { return f.name }
+
 func (f *fakeCollector) Collect(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -52,6 +54,56 @@ type failNotifier struct{}
 
 func (failNotifier) Notify(context.Context, model.Alert) error {
 	return errors.New("notify down")
+}
+
+type identifiedCollector struct {
+	fakeCollector
+	id string
+}
+
+func (c *identifiedCollector) Identity() string { return c.id }
+
+func TestSchedulerOutageUsesIdentity(t *testing.T) {
+	t.Run("updown: outage target is the canonical IP", func(t *testing.T) {
+		ctx := context.Background()
+		store := openMem(t)
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		col := &identifiedCollector{
+			fakeCollector: fakeCollector{name: "blackhole", result: Result{
+				Samples: []model.Sample{{
+					Series: model.Series{Name: "ping_unreachable", Labels: []model.Label{{Name: "target", Value: "192.0.2.1"}}},
+					Time:   when,
+					Value:  1,
+				}},
+				Success: false,
+			}},
+			id: "192.0.2.1",
+		}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"blackhole": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || outages[0].Target != "192.0.2.1" {
+			t.Fatalf("outages = %+v", outages)
+		}
+		alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 1 || alerts[0].Target != "192.0.2.1" {
+			t.Fatalf("alerts = %+v", alerts)
+		}
+		meta, ok, err := store.GetTargetMeta(ctx, "192.0.2.1")
+		if err != nil || !ok || meta.Name != "blackhole" {
+			t.Fatalf("meta %+v ok=%v err=%v", meta, ok, err)
+		}
+	})
 }
 
 func TestSchedulerWritesSamples(t *testing.T) {
@@ -555,6 +607,8 @@ type stallCollector struct {
 }
 
 func (s *stallCollector) Name() string { return s.name }
+
+func (s *stallCollector) Identity() string { return s.name }
 
 func (s *stallCollector) series() model.Series {
 	return model.Series{Name: "other", Labels: []model.Label{{Name: "target", Value: s.name}}}

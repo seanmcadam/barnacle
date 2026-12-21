@@ -67,6 +67,7 @@ type Threshold struct {
 // prev is the level already stored. The zero Level is LevelOK.
 // A non-finite value is ignored: the previous level is kept and no alert
 // is returned. now, target, and name are copied onto a new alert.
+// target is the canonical IP for a target-scoped alert.
 func Evaluate(prev Level, value float64, th Threshold, now time.Time, target, name string) (Level, *model.Alert) {
 	if prev == "" {
 		prev = LevelOK

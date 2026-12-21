@@ -37,6 +37,8 @@ type stubCollector struct {
 
 func (s stubCollector) Name() string { return s.name }
 
+func (s stubCollector) Identity() string { return s.name }
+
 func (s stubCollector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
