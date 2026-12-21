@@ -9,6 +9,8 @@ package ping
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +68,118 @@ func TestExecScript(t *testing.T) {
 	}
 }
 
+func TestExecAddressFamily(t *testing.T) {
+	dir := t.TempDir()
+	argsPath := filepath.Join(dir, "args")
+	script := writeFpingScript(t, dir, argsPath)
+
+	cases := []struct {
+		name    string
+		address string
+		lookup  []net.IP
+		family  string
+		lookups int
+	}{
+		{name: "ipv4 literal", address: "192.0.2.10", family: "-4"},
+		{name: "ipv6 literal", address: "2001:db8::10", family: "-6"},
+		{name: "a-only hostname", address: "a-only.example", lookup: []net.IP{net.ParseIP("192.0.2.10")}, family: "-4", lookups: 1},
+		{name: "aaaa-only hostname", address: "aaaa-only.example", lookup: []net.IP{net.ParseIP("2001:db8::10")}, family: "-6", lookups: 1},
+		{name: "dual-stack hostname", address: "dual.example", lookup: []net.IP{net.ParseIP("2001:db8::10"), net.ParseIP("192.0.2.10")}, family: "-4", lookups: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			execPinger := Exec{
+				Path: script,
+				LookupIP: func(ctx context.Context, host string) ([]net.IP, error) {
+					calls++
+					if host != tc.address {
+						t.Fatalf("lookup host %q", host)
+					}
+					if tc.lookup == nil {
+						t.Fatal("literal target looked up DNS")
+					}
+					return tc.lookup, nil
+				},
+			}
+			out, err := execPinger.Ping(context.Background(), Spec{
+				Address: tc.address,
+				Count:   1,
+				Period:  time.Millisecond,
+				Timeout: time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(out), tc.address+" :") {
+				t.Fatalf("output %q", out)
+			}
+			if calls != tc.lookups {
+				t.Fatalf("lookups %d, want %d", calls, tc.lookups)
+			}
+			got, err := os.ReadFile(argsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(got), tc.family+"\n") {
+				t.Fatalf("args =\n%s\nwant family %s", got, tc.family)
+			}
+			if !strings.HasSuffix(strings.TrimSpace(string(got)), tc.address) {
+				t.Fatalf("args =\n%s\nwant target %s", got, tc.address)
+			}
+		})
+	}
+}
+
+func TestExecLookupFailure(t *testing.T) {
+	dir := t.TempDir()
+	script := writeFpingScript(t, dir, filepath.Join(dir, "args"))
+	_, err := (Exec{
+		Path: script,
+		LookupIP: func(context.Context, string) ([]net.IP, error) {
+			return nil, errors.New("no such host")
+		},
+	}).Ping(context.Background(), Spec{
+		Address: "missing.example",
+		Count:   1,
+		Period:  time.Millisecond,
+		Timeout: time.Second,
+	})
+	if err == nil || !strings.Contains(err.Error(), "resolve missing.example") {
+		t.Fatalf("lookup error = %v", err)
+	}
+
+	_, err = (Exec{
+		Path: script,
+		LookupIP: func(context.Context, string) ([]net.IP, error) {
+			return nil, nil
+		},
+	}).Ping(context.Background(), Spec{
+		Address: "empty.example",
+		Count:   1,
+		Period:  time.Millisecond,
+		Timeout: time.Second,
+	})
+	if err == nil || !strings.Contains(err.Error(), "no addresses") {
+		t.Fatalf("empty lookup = %v", err)
+	}
+}
+
+func TestFamilyFromIPs(t *testing.T) {
+	if family, ok := familyFromIPs([]net.IP{net.ParseIP("192.0.2.10")}); !ok || family != "-4" {
+		t.Fatalf("a-only = %s %v", family, ok)
+	}
+	if family, ok := familyFromIPs([]net.IP{net.ParseIP("2001:db8::10")}); !ok || family != "-6" {
+		t.Fatalf("aaaa-only = %s %v", family, ok)
+	}
+	if family, ok := familyFromIPs([]net.IP{net.ParseIP("2001:db8::10"), net.ParseIP("192.0.2.10")}); !ok || family != "-4" {
+		t.Fatalf("dual-stack = %s %v", family, ok)
+	}
+	if family, ok := familyFromIPs(nil); ok || family != "" {
+		t.Fatalf("empty = %s %v", family, ok)
+	}
+}
+
 func TestExecFailures(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fping")
@@ -106,6 +220,16 @@ func TestExecFailures(t *testing.T) {
 	}); err == nil {
 		t.Fatal("missing binary returned nil")
 	}
+}
+
+func writeFpingScript(t *testing.T, dir, argsPath string) string {
+	t.Helper()
+	script := filepath.Join(dir, "fping")
+	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + shellQuote(argsPath) + "\nlast=\nfor a in \"$@\"; do last=$a; done\necho \"$last : 1.00\" >&2\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script
 }
 
 func shellQuote(path string) string {

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 )
 
 // stdResolver dials the configured server with the pure Go resolver.
@@ -27,12 +28,11 @@ func (stdResolver) Resolve(ctx context.Context, query Query) (Answer, error) {
 	}
 	resolver := &net.Resolver{
 		PreferGo: true,
-		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			var dialer net.Dialer
-			// A dual-stack UDP dial can pick an unreachable IPv6 address and
-			// wait out the whole check. A hostname or an IPv4 server uses
-			// IPv4. An IPv6 literal still uses IPv6.
-			return dialer.DialContext(ctx, queryNetwork(addr), addr)
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			// Always query the configured server. The host's resolv.conf
+			// is not the check. Honor network so a truncated UDP reply
+			// can retry over TCP.
+			return stdResolver{}.Dial(ctx, network, addr)
 		},
 	}
 	switch query.Type {
@@ -89,6 +89,16 @@ func (stdResolver) Resolve(ctx context.Context, query Query) (Answer, error) {
 	}
 }
 
+// Dial opens a connection to a DNS server.
+// network is the transport the resolver requested, such as udp, tcp,
+// udp4, or tcp6. The address family follows address: a hostname or an
+// IPv4 server uses IPv4, and an IPv6 literal uses IPv6. A dual-stack
+// dial can pick an unreachable IPv6 address and wait out the whole check.
+func (stdResolver) Dial(ctx context.Context, network, address string) (net.Conn, error) {
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, queryNetwork(network, address), address)
+}
+
 func lookupIPs(ctx context.Context, resolver *net.Resolver, network, name string) (Answer, error) {
 	ips, err := resolver.LookupIP(ctx, network, name)
 	if err != nil {
@@ -112,15 +122,19 @@ func notFound(err error) (Answer, error) {
 	return Answer{}, err
 }
 
-func queryNetwork(addr string) string {
+func queryNetwork(network, addr string) string {
+	proto := "udp"
+	if strings.HasPrefix(strings.ToLower(network), "tcp") {
+		proto = "tcp"
+	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return "udp4"
+		return proto + "4"
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
-		return "udp6"
+		return proto + "6"
 	}
-	return "udp4"
+	return proto + "4"
 }
 
 func serverAddr(server string) (string, error) {

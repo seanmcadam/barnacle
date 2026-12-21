@@ -35,10 +35,13 @@ type Pinger interface {
 }
 
 // Exec runs the fping binary.
-// Path defaults to "fping". The burst is IPv4 unless Address is an IPv6
-// literal. Retries are disabled so Count is the number of probes.
+// Path defaults to "fping". LookupIP resolves a hostname target. Nil
+// LookupIP uses the host resolver. An IPv4 literal, an A-only hostname,
+// or a dual-stack hostname uses -4. An IPv6 literal or an AAAA-only
+// hostname uses -6. Retries are disabled so Count is the number of probes.
 type Exec struct {
-	Path string
+	Path     string
+	LookupIP func(ctx context.Context, host string) ([]net.IP, error)
 }
 
 var _ Pinger = Exec{}
@@ -60,9 +63,14 @@ func (e Exec) Ping(ctx context.Context, spec Spec) ([]byte, error) {
 	if path == "" {
 		path = "fping"
 	}
-	family := "-4"
-	if ip := net.ParseIP(spec.Address); ip != nil && ip.To4() == nil {
-		family = "-6"
+	lookupCtx, cancelLookup := context.WithTimeout(ctx, spec.Timeout)
+	family, err := e.family(lookupCtx, spec.Address)
+	cancelLookup()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
 	}
 	args := []string{
 		family,
@@ -80,7 +88,7 @@ func (e Exec) Ping(ctx context.Context, spec Spec) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -88,6 +96,51 @@ func (e Exec) Ping(ctx context.Context, spec Spec) ([]byte, error) {
 		return nil, fmt.Errorf("ping: %w", runCtx.Err())
 	}
 	return classify(err, summary(stdout.Bytes(), stderr.Bytes()))
+}
+
+func (e Exec) family(ctx context.Context, address string) (string, error) {
+	if ip := net.ParseIP(address); ip != nil {
+		if ip.To4() == nil {
+			return "-6", nil
+		}
+		return "-4", nil
+	}
+	lookup := e.LookupIP
+	if lookup == nil {
+		lookup = defaultLookupIP
+	}
+	ips, err := lookup(ctx, address)
+	if err != nil {
+		return "", fmt.Errorf("ping: resolve %s: %w", address, err)
+	}
+	family, ok := familyFromIPs(ips)
+	if !ok {
+		return "", fmt.Errorf("ping: resolve %s: no addresses", address)
+	}
+	return family, nil
+}
+
+func familyFromIPs(ips []net.IP) (string, bool) {
+	has6 := false
+	for _, ip := range ips {
+		if ip == nil {
+			continue
+		}
+		if ip.To4() != nil {
+			return "-4", true
+		}
+		if ip.To16() != nil {
+			has6 = true
+		}
+	}
+	if has6 {
+		return "-6", true
+	}
+	return "", false
+}
+
+func defaultLookupIP(ctx context.Context, host string) ([]net.IP, error) {
+	return net.DefaultResolver.LookupIP(ctx, "ip", host)
 }
 
 func summary(stdout, stderr []byte) []byte {
