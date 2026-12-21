@@ -1,0 +1,1017 @@
+# Post-v0.2.0 objectives
+
+Sean's three objectives for the next two Barnacle releases after
+`v0.2.0`. They sit beside the numbered [requirements](requirements.md)
+until a later note accepts them. Items under [Open items](#open-items)
+are undecided.
+
+The current product keys monitors by name. Ping targets live in
+`targets`. DNS and HTTP checks live in `checks`. The local host and
+each Starlink dish have their own entries. Config uniqueness, series
+labels, outages, and `/device/<name>` pages all use that name. A
+target's `address` may already be an IP or a hostname. Series still
+carry `target="<name>"`. The home page is the status bar, the uplink
+graph, the interface bandwidth graph, and the device bingo board
+(requirement 8.10). Each tile is already green, yellow, or red from
+up/down state and the warn and critical levels (8.11).
+
+Which of the three objectives lands in which of the two releases is
+an [open item](#open-items). A proposed PR split is under
+[Development plan (PR breakdown)](#development-plan-pr-breakdown).
+
+## Objective 1 — Reorganize targets as a single monitored unit
+
+A target is one monitored unit. Data for that unit is stored by the
+target IP address. The operator may also give the target a
+user-defined name. That name may be DNS-based.
+
+One target unit can hold:
+
+- ping data from `fping`: latency, packet loss, and reachability
+- SNMP data collected from that target
+- SNMP traps associated with that target
+
+The primary display is a red, green, or yellow traffic-light status
+indicator per target on the main page. Exact traffic-light parameters
+are TBD. The default status input is reachability. Latency above a
+threshold can move the target to warning (yellow).
+
+`v0.2.0` already pings named targets, polls SNMP when a target has an
+`snmp` block, and stores inbound traps. `linkDown` and `linkUp` match
+a configured interface by trap source address. How those pieces join
+one IP-keyed unit, including trap association beyond the current
+interface match, is listed under [Open items](#open-items).
+
+Objective 1 also defines two levels of reachability gating.
+
+1. **Device-to-device hierarchy.** A target can depend on an
+   upstream device, for example a gateway, router, or switch in
+   front of it. If that required upstream device is not up, checks
+   on the downstream device or devices behind it are skipped.
+2. **Within-target service hierarchy.** Services on one target run
+   in a defined order. Ping is the root gate when the target is
+   pinged. If the device cannot be pinged because it is unavailable,
+   downstream checks that need network connectivity to it are
+   skipped: SNMP, SSH, HTTP/HTTPS, and the other checks on that IP.
+
+In both cases the poll records the gate failure and moves on,
+without waiting on timeouts for checks that have no path, and
+without raising a cascade of failures from those skipped checks.
+
+`v0.2.0` already joins ping with later collectors on one device
+name. Ping supplies the up/down `Success` bit, and SNMP or SSH still
+run on that same poll even when ping failed. There is no parent
+reference between targets. The new hierarchy uses the upstream
+device state, then the ping result, to gate later work. Targets that
+block ICMP, or that opt out of ping as the root gate, are an
+[open item](#open-items). Whether a skipped check or a gated
+downstream device records a distinct skipped state or writes no
+sample is also open. Cycle detection, multiple upstream parents, and
+how gated devices render on the traffic-light page are open as well.
+
+The optional parent reference lives on the per-IP config entry.
+The illustrative field is under
+[Objective 2](#objective-2--reorganize-how-target-data-is-displayed-on-the-homepage-and-subpages).
+
+A current named target, for comparison with the IP-keyed unit above,
+looks like this in pretty-printed JSON:
+
+```json
+{
+  "name": "gateway",
+  "address": "192.0.2.1",
+  "display": "status",
+  "downAfter": 3,
+  "upAfter": 2,
+  "uplinkMetrics": [],
+  "snmp": {
+    "port": 161,
+    "version": "2c",
+    "community": "public",
+    "timeout": "2s",
+    "retries": 1,
+    "interfaces": [
+      {
+        "name": "eth0",
+        "metrics": []
+      }
+    ]
+  }
+}
+```
+
+That object is the `v0.2.0` shape from
+[`deploy/examples/lan.json`](../deploy/examples/lan.json). The
+simplified per-IP config is under
+[Objective 2](#objective-2--reorganize-how-target-data-is-displayed-on-the-homepage-and-subpages).
+Exact field names stay open.
+
+## Objective 2 — Reorganize how target data is displayed on the homepage and subpages
+
+The homepage and the target subpages follow the unified IP-keyed
+target model from objective 1. That reorganization covers both the
+webpage display and the configuration files that lead to it.
+
+Webpage display:
+
+The homepage has two sections, top to bottom:
+
+1. **Top section.** Individual targets' stop-light / traffic-light
+   status indicators, green, yellow, or red.
+2. **Lower section.** A selectable group of graphs below those
+   stop lights.
+
+Graph configuration lives in the pretty-printed JSON config file:
+which graphs and groups exist, which target series and metrics they
+plot, and titles and ordering.
+
+- Each target subpage drills into that target's collected data.
+- Those pages are driven directly by each target's configured
+  capabilities. A target with ping and SNMP shows those sections. A
+  target that also has SSH, web checks, or device-specific checks
+  shows those as well.
+
+Configuration:
+
+Once an IP is identified as a target, every sub-configuration for
+the data collected on that IP lives under that single target entry.
+That includes `fping` ping, latency, and loss; SNMP polling and
+interfaces; SNMP traps associated with the target; SSH; HTTP/HTTPS
+and alternate-port web checks; device-specific checks; display or
+traffic-light overrides; and an optional parent or depends-on IP
+for the device-to-device hierarchy. Those settings stay on the
+target entry.
+In `v0.2.0` the same kinds of settings live in separate top-level
+blocks such as `targets` and `checks`.
+
+`v0.2.0` already links each bingo tile to `/device/<name>`, and that
+detail page shows downtime, outages, interface state, and metric
+sections. Ping targets, DNS and HTTP checks, Starlink dishes, and
+the local host currently occupy separate config lists, and each
+named monitor is its own tile. The new homepage puts the traffic
+lights above the selectable graphs. Whether the current status bar
+stays above those lights, and how `/device/<name>` URLs map onto
+the new subpages, are [open items](#open-items). Where host stats,
+Starlink, and global receivers such as syslog and the trap listener
+sit after the per-IP merge is also open.
+
+Illustrative per-IP target config. Field names, nesting, and which
+keys are required are TBD:
+
+```json
+{
+  "address": "192.0.2.1",
+  "name": "gateway.example",
+  "dependsOn": null,
+  "display": {
+    "trafficLight": {
+      "reachability": true,
+      "latencyWarnMs": null
+    }
+  },
+  "ping": {
+    "enabled": true
+  },
+  "snmp": {
+    "enabled": true,
+    "interfaces": [
+      {
+        "name": "eth0"
+      }
+    ]
+  },
+  "traps": {
+    "associate": true
+  },
+  "ssh": {
+    "enabled": false
+  },
+  "web": [
+    {
+      "url": "https://192.0.2.1",
+      "port": 443
+    },
+    {
+      "url": "http://192.0.2.1:8080",
+      "port": 8080
+    }
+  ],
+  "deviceChecks": []
+}
+```
+
+`address` is the target identity after canonicalization. `name` is
+the optional display name. `dependsOn` is an illustrative optional
+parent IP. A downstream target behind that gateway could use
+`"dependsOn": "192.0.2.1"`. The field name, whether the value is
+one IP or a list, and whether `null` means no parent are TBD. The
+nested objects stand for the capabilities collected on that IP. A
+saved file would use the pretty-printed JSON rules in requirement
+4.5.
+
+Illustrative homepage graph-group config. Field names, nesting, and
+which keys are required are TBD:
+
+```json
+{
+  "homeGraphs": {
+    "selectedGroup": "uplinks",
+    "groups": [
+      {
+        "id": "uplinks",
+        "title": "Uplink latency",
+        "order": 1,
+        "graphs": [
+          {
+            "title": "Gateway latency",
+            "series": [
+              {
+                "target": "192.0.2.1",
+                "metric": "ping_rtt_avg_ms"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "interfaces",
+        "title": "Interface bandwidth",
+        "order": 2,
+        "graphs": [
+          {
+            "title": "Gateway eth0",
+            "series": [
+              {
+                "target": "192.0.2.1",
+                "metric": "if_in_octets_per_second",
+                "interface": "eth0"
+              },
+              {
+                "target": "192.0.2.1",
+                "metric": "if_out_octets_per_second",
+                "interface": "eth0"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`homeGraphs` stands for the homepage graph groups stored beside the
+per-IP target entries. `selectedGroup` is the illustrative saved
+default. Whether a visit can change the group without rewriting
+config is open.
+
+## Objective 3 — Query targets on demand (with per-interface graphing)
+
+The operator can query a target on demand. The query is a scan of
+that device for every potential way it can be monitored. A router
+with several interfaces is the example. The scan covers:
+
+- SNMP and interface monitoring, including per-interface bandwidth
+  usage and per-interface errors
+- SSH
+- web checks over HTTP and HTTPS
+- web checks on alternate ports
+- device identification when that is possible, for example vendor,
+  model, and device type
+
+General results include per-interface bandwidth and error samples,
+graphed on a subpage off the target page. Once a device is
+identified, the query can also offer or perform device-specific
+checks for that vendor, model, or device type.
+
+`v0.2.0` already has an on-demand probe at `/probe` (requirement 9).
+That probe walks `fping`, a fixed port list, SNMP identity and
+interface tables, SSH banner and OS detection, HTTP/HTTPS, DNS, and
+Starlink, then offers suggested monitors as checkboxes. Scheduled
+SNMP polling stores `ifHCInOctets`, `ifHCOutOctets`, `ifInErrors`,
+and `ifOutErrors` as rates (requirements 6.2, 6.3, 7.1). Objective 3
+puts that scan on the target unit, records the discovered
+capabilities on that IP's config entry, and graphs per-interface
+bandwidth and errors on a target subpage. Scan scope, the port list,
+fingerprinting, and how discovered capabilities are saved into the
+target config are [open items](#open-items).
+
+## Storage substructure rework
+
+Objective 1 stores a target by IP. In `v0.2.0` the Pebble store
+identifies that same target by config name. Sean's decision for
+this objective: no backwards compatibility or migration of existing
+`v0.2.0` stored data is required. The next store is a new IP-keyed
+schema. A schema-version marker detects a pre-`v0.3.0` data
+directory and refuses to open it as the new layout.
+
+The `v0.2.0` layout below is the baseline the new schema replaces.
+Choices that are still open are marked as such and repeated under
+[Open items](#open-items). Config-file migration is a separate
+open item under Objective 2.
+
+### Current storage layout (`v0.2.0` baseline)
+
+`internal/storage/pebble` stores one kind byte, then fixed-width
+big-endian integers or length-prefixed strings. `mem` uses the same
+keys on `vfs.NewMem()`. The series id is assigned from the metric
+name plus the canonical labels, and it stays fixed for the life of
+the store.
+
+| Prefix | Key | Value |
+| --- | --- | --- |
+| `0x01` meta | counter name | next series id or event sequence |
+| `0x02` series index | metric name and canonical labels | series id |
+| `0x03` series reverse | series id | metric name and labels |
+| `0x04` samples | series id and chunk start | Gorilla XOR chunk |
+| `0x05` / `0x06` rollups | series id and bucket start | min, max, sum, count |
+| `0x07` logs | timestamp and sequence | host, facility, severity, message |
+| `0x08` log index | host, severity, timestamp, sequence | same log value |
+| `0x09` outages | target string and start | end time, or open |
+| `0x0a` alerts | timestamp and sequence | target, name, state, message |
+| `0x0b` traps | timestamp and sequence | source, OID, name, varbinds |
+| `0x0c` blobs | target, kind, timestamp | payload bytes |
+
+A sample window is two hours. A window that would pass 65536 points
+splits into another Gorilla chunk. `0x04`, `0x05`, and `0x06` sort by
+series id, then time, so a range read walks one series. Logs, alerts,
+and traps sort by time. Outages sort by target string, then start.
+Blobs sort by target, kind, then time.
+
+Targets show up in those keys as follows:
+
+- Collectors write `LabelTarget` (`target`) as the config name.
+  Ping series are `ping_rtt_min_ms`, `ping_rtt_avg_ms`,
+  `ping_rtt_max_ms`, `ping_loss_percent`, and `ping_unreachable`
+  with `{target="<name>"}`. SNMP rates add `interface`. The ping
+  collector also writes `target_ip` with `{target="<name>", ip="<addr>"}`
+  so the UI can show the address last used. A hostname `address` is
+  resolved at poll time; the series identity stays the name.
+- `ListOutages` takes that same name. A `linkDown` / `linkUp` outage
+  uses `model.LinkTarget`, which is `<name>/<iface>`.
+- Alert values store `Target` as the monitor name. A trap-rule alert
+  stores the trap source address. Trap values store `Source` as the
+  UDP sender IP (`ip.String()`). There is no trap index by source.
+- Starlink blobs use the dish name as the blob target.
+- Syslog stays keyed by the message host. Attaching syslog to a
+  target unit is unstated in these objectives.
+
+Reads follow the name. The home page calls `LatestSample` for
+`{target="<name>"}`, `ListOutages(name)`, and a full `QueryAlerts`
+scan. The detail page lists every series whose `target` label equals
+the path name. Prometheus `query_range` lists series and matches
+selectors such as `ping_rtt_avg_ms{target="gateway"}`.
+
+`Retain` deletes samples and rollups older than the metrics horizon
+by walking every series id, then `DeleteRange` on that id's time
+prefix, then rewriting the chunk or bucket that straddles the
+horizon. Logs, alerts, and traps use one `DeleteRange` on the
+time-ordered prefix. The log index is deleted in batches because
+those keys sort by host. Closed outages and blobs are scanned and
+deleted one key at a time. An open outage stays. Series index rows
+are kept after their samples expire.
+
+### Proposed IP-keyed target unit in Pebble
+
+The canonical target key is the IP address in one canonical text
+form. IPv4 stays dotted decimal. IPv6 uses one compressed lowercase
+form. Collectors, outage keys, blob keys, and alert `Target` values
+all use that same string. The exact IPv6 spelling, IPv4-mapped
+addresses, and zone identifiers are open.
+
+The optional user-defined name, including a DNS-based name, is
+mutable metadata on that IP. It is stored off the series label set,
+so a rename updates the metadata row and leaves historical series
+ids unchanged. Config remains the operator-facing source of the
+name; the store keeps a copy so a page can render a target from
+storage alone. Whether that copy lives under a new prefix or under
+`0x01` meta is open.
+
+Series identity uses the IP as the `target` label value:
+
+- `fping`: `ping_rtt_min_ms`, `ping_rtt_avg_ms`, `ping_rtt_max_ms`,
+  `ping_loss_percent`, and `ping_unreachable` with
+  `{target="192.0.2.1"}`.
+- SNMP poll and on-demand query: the existing rate names
+  (`if_in_octets_per_second`, `if_out_octets_per_second`,
+  `if_in_errors_per_second`, `if_out_errors_per_second`) with
+  `{target="192.0.2.1", interface="eth0"}`. On-demand interface
+  samples use those same series unless a later decision gives them
+  their own metric names. Samples from SSH, HTTP/HTTPS, and
+  device-specific checks discovered by the scan use the same
+  IP-keyed `target` label once those collectors write series.
+- Device outage key: `0x09` plus the canonical IP plus start.
+  Interface outages need a key that cannot collide with an IPv6
+  address. Two length-prefixed fields, IP then interface, are the
+  working shape.
+- Traps keep the time-ordered `0x0b` primary key and the source IP
+  in the value. Association with a target is source IP equal to the
+  canonical target key. A source index, `source|ts|seq`, would make
+  a target subpage read traps the way logs already read by host.
+  Whether to add that index is open.
+- Alerts keep `0x0a`. `Target` on a target-scoped alert becomes the
+  canonical IP. Display uses metadata for the name.
+- Blobs, if a later mapping puts Starlink or another payload on an
+  IP-keyed unit, use the canonical IP as the blob target.
+
+`target_ip` exists today because the series key is the name and the
+address can change. Once the series key is the IP, that series is
+redundant for identity. Keeping it as a history of resolved
+addresses is open.
+
+A hostname that resolves to a new address is a new target key under
+this model. Whether the old IP keeps its history, and whether the
+display name moves with the new address, is open.
+
+The store key after canonicalization is the IP. The optional
+display name is metadata beside that key. The illustrative config
+block is under [Objective 2](#objective-2--reorganize-how-target-data-is-displayed-on-the-homepage-and-subpages).
+
+Sample chunks and rollups stay keyed by series id. After the series
+index records `{target="<canonical-ip>"}`, writes and reads of
+`0x04`, `0x05`, and `0x06` follow the current code path.
+
+### Query, display, and retention impact
+
+Homepage traffic lights load each configured target by canonical IP:
+`LatestSample` on the ping series for that IP, `ListOutages` for that
+IP, and the display name from metadata. Reachability stays the
+default status input. Latency uses `ping_rtt_avg_ms` for that same
+IP. The page reads the configured canonical IP for that target.
+
+A target subpage lists series whose `target` label is the canonical
+IP, lists outages for that IP, and selects traps whose source
+matches that IP. Alerts for the page are the rows whose `Target` is
+that IP. A per-interface subpage reads the SNMP series for that IP
+and interface, including samples written by an on-demand scan.
+
+Prometheus keeps listing series and matching labels. The `target`
+label value is the canonical IP. `/api/v1/labels` reports IP
+values for `target`. Queries use those IP labels.
+
+Retention keeps the current horizons and the current `DeleteRange`
+shape. Sample and rollup deletion still walks series ids, so an
+IP-labeled series expires the same way a name-labeled series does.
+Log, alert, and trap `DeleteRange` calls stay time-ordered and do
+not depend on the target key. Outage and blob scans still walk their
+prefixes; only the target string inside those keys changes. Display
+name metadata stays until the target is removed.
+Removing a target from config, and whether its series ids are
+deleted then or left for retention, is open.
+
+### Clean-slate IP-keyed schema
+
+Settled: `v0.3.0` writes a new store. Existing `v0.2.0` samples,
+outages, alerts, traps, logs, and blobs are not rewritten, dual-read,
+or kept as a compatibility layer.
+
+On create, the store writes a schema-version marker. `0x01` meta
+already holds named counters (`series`, `log`, `alert`, `trap`). The
+new marker can sit beside those names, for example `schema`. The
+exact key and value are open. Open of an on-disk directory reads
+that marker first:
+
+- A missing directory, or an empty directory, becomes a new
+  IP-keyed store and writes the marker.
+- A directory whose marker matches the current schema opens
+  normally.
+- A directory with no marker, or with a different marker, is a
+  pre-`v0.3.0` or otherwise incompatible store. Boot stops with a
+  clear error before any `v0.2.0` key is read as the new layout.
+
+Ephemeral storage starts empty on each boot, so it always creates
+the new schema. An operator who wants a persistent store after the
+upgrade points `storagePath` at a new directory, or replaces the old
+directory after the version check has refused it.
+
+The new schema uses the IP-keyed layout in the previous subsection:
+series labels, outage keys, blob keys, alert `Target` values, and
+display-name metadata. Sample chunks, rollups, and time-ordered
+event keys keep the current Gorilla and `DeleteRange` shapes.
+
+## Development plan (PR breakdown)
+
+Build order for the three objectives. Each item is one pull request:
+a shippable increment on the previous one. Sizes are the package
+list. The [v0.1.0 development plan](development-plan.md) stays the
+record of M0 to M10.
+
+A PR that needs an [open item](#open-items) waits until that item is
+settled. Later PRs in the same objective depend on the earlier ones
+unless the Depends line says otherwise. Objective 2 display work
+waits on Objective 1 identity. O1-6 waits on O2-1 for the parent
+field. Objective 3 waits on the per-IP config entry from Objective 2
+and on IP-keyed series from Objective 1.
+
+The release split at the end of this section is a proposal for Sean
+to confirm.
+
+### Objective 1 — IP-keyed unified target unit and storage rework
+
+#### O1-1 Canonical IP identity
+
+**Goal.** One function turns an address into the canonical target
+key. IPv4, IPv6, mapped addresses, and zone identifiers follow the
+accepted text form.
+
+**Packages.** `internal/model`. Callers in later PRs use that
+function. Collectors and the store stay on the `v0.2.0` name labels.
+
+**Depends on.** Canonical IP text form, including IPv6 compression,
+IPv4-mapped addresses, and zone identifiers. Whether two target
+units may share an IP.
+
+**Verification.**
+
+- `canonical: 192.0.2.1 stays 192.0.2.1`
+- `canonical: two spellings of one IPv6 address return the same key`
+- `canonical: a hostname is rejected as a store key`
+- `go test` on `internal/model`
+
+#### O1-2 Clean IP-keyed Pebble schema
+
+**Goal.** Implement the new store: IP-keyed series labels, outage
+keys, blob keys, alert `Target` values, and display-name metadata,
+plus the schema-version marker. A pre-`v0.3.0` data directory is
+refused. The new schema starts empty.
+
+**Packages.** `internal/storage`, `internal/storage/pebble`,
+`internal/storage/mem`, `internal/storage/storagetest`,
+`internal/model` (`LinkTarget`), `cmd/barnacle` boot.
+
+**Depends on.** O1-1. Where display-name metadata lives in Pebble.
+Interface outage key encoding. Whether traps gain a source-IP index.
+The schema-version key and value.
+
+**Verification.**
+
+- conformance: a new store writes the schema marker and accepts
+  IP-labeled series
+- `open: a v0.2.0 data directory fails the schema check with a clear error`
+- `open: an empty directory creates the new schema`
+- conformance: rename of display-name metadata leaves series ids
+  unchanged
+- `outage: ListOutages on a canonical IP returns that IP's rows`
+- `trap index: a source lookup returns traps for that IP` when the
+  index is accepted
+- `Retain` still keeps an open outage and still `DeleteRange`s
+  time-ordered logs, alerts, and traps
+
+#### O1-3 Collectors, outages, and alerts write IP identity
+
+**Goal.** Ping, SNMP, SSH, HTTP, DNS, host, and Starlink collectors
+write `{target="<canonical-ip>"}`. Outages and target-scoped alerts
+use that same IP. The optional display name stays off the series
+label set.
+
+**Packages.** `internal/collect/ping`, `internal/collect/snmp`,
+`internal/collect/ssh`, `internal/collect/http`,
+`internal/collect/dns`, `internal/collect/hoststat`,
+`internal/collect/starlink`, `internal/collect/smart`,
+`internal/collect/scheduler.go`, `internal/updown`,
+`internal/alert`, `internal/collect/trap`, `cmd/barnacle/wire.go`.
+
+**Depends on.** O1-1, O1-2. Whether every target unit is pinged.
+How inbound traps associate with a target. How DNS, HTTP, SSH,
+SMART, host stats, and Starlink map onto the unified unit. Whether
+`target_ip` stays.
+
+**Verification.**
+
+- `ping: series labels use the canonical IP`
+- `snmp: interface rates use the canonical IP and the interface name`
+- `updown: outage target is the canonical IP`
+- `trap: linkDown matches the target IP`
+- `integration/ping.sh` and `integration/snmp.sh` against the
+  updated labels
+
+#### O1-4 Read paths, dump, and Prometheus labels
+
+**Goal.** Home, detail, dump, and the Prometheus API read series,
+outages, and alerts by canonical IP.
+
+**Packages.** `internal/web/home.go`, `internal/web/pages.go`,
+`internal/web/metrics.go`, `internal/web/prom.go`,
+`internal/web/logs.go`, `cmd/barnacle/dump.go`.
+
+**Depends on.** O1-3. Target subpage URLs once identity is the IP.
+
+**Verification.**
+
+- `home: LatestSample uses {target="192.0.2.1"}`
+- `prom: query_range returns the IP label`
+- `dump: devices and samples print the canonical IP`
+
+#### O1-5 Within-target service hierarchy
+
+**Goal.** On each target, run checks in the defined order. When ping
+fails because the device is unavailable, skip that target's
+downstream network checks.
+
+**Packages.** `internal/collect/scheduler.go`, `cmd/barnacle/wire.go`
+(`joined`), `internal/collect/ping`, `internal/updown`.
+
+**Depends on.** O1-3. Whether every target unit is pinged. Targets
+that block ICMP or opt out of ping as the root gate. Whether a
+skipped downstream check records a distinct skipped state or writes
+no sample. The order of downstream checks after ping succeeds.
+
+**Verification.**
+
+- `joined: a failed ping skips SNMP, SSH, and HTTP on that target`
+- `joined: a failed ping finishes without waiting on the SNMP or SSH timeout`
+- `joined: a successful ping still runs the configured downstream checks`
+- `joined: a skipped check follows the accepted skipped-state rule`
+- `integration/ping.sh` with a down target that also has an SNMP
+  block: the poll finishes without an SNMP timeout
+
+#### O1-6 Device-to-device reachability hierarchy
+
+**Goal.** A target can name an upstream device by IP. When that
+required upstream device is not up, skip checking the downstream
+targets behind it.
+
+**Packages.** `internal/config`, `internal/collect/scheduler.go`,
+`cmd/barnacle/wire.go`, `internal/updown`, `internal/web/home.go`.
+
+**Depends on.** O1-5, O2-1. The parent field name and whether a
+target may list more than one upstream parent. Cycle detection.
+How a gated downstream device renders on the traffic-light page,
+and whether it opens an outage or alert.
+
+**Verification.**
+
+- `config: a parent IP that is not a configured target fails validation`
+- `config: a parent cycle is rejected`
+- `scheduler: a down gateway skips ping and later checks on devices that depend on it`
+- `scheduler: an up gateway still polls the downstream devices`
+- `home: a gated downstream device follows the accepted traffic-light rule`
+
+### Objective 2 — Homepage, subpages, and simplified per-IP config
+
+#### O2-1 Per-IP config schema and homepage graph groups
+
+**Goal.** Config loads, validates, and saves one pretty-printed
+entry per target IP, plus the homepage graph-group block. A
+`v0.2.0` file with `targets` and `checks` still loads, through the
+accepted migration.
+
+**Packages.** `internal/config`, `internal/config/testdata`,
+`cmd/barnacle/check.go`, `deploy/examples/lan.json`.
+
+**Depends on.** O1-1. The pretty-printed JSON schema: field names,
+nesting, required keys, whether `name` stays required. The optional
+parent or depends-on field. Homepage graph-group field names.
+Migration of split top-level blocks into one entry per IP. Where
+host stats, Starlink, syslog, and the global trap listener live.
+
+**Verification.**
+
+- `config: save, load, save is byte-for-byte the same pretty JSON`
+- `config: a v0.2.0 file loads and writes the per-IP shape`
+- `config: two entries with the same canonical IP fail validation`
+  when shared IPs are rejected
+- `config: a homepage graph group round-trips title, order, and series`
+- `barnacle check` on `deploy/examples/lan.json`
+
+#### O2-2 Editor, named configs, and probe merge
+
+**Goal.** `/config`, named configs, and probe apply write the
+per-IP entry. A save still round-trips pretty JSON.
+
+**Packages.** `internal/web/editor.go`, `internal/web/editor_form.go`,
+`internal/web/edit.go`, `internal/probe/merge.go`,
+`internal/config/named.go`, `scripts/dev.sh`, `integration/editor.sh`.
+
+**Depends on.** O2-1.
+
+**Verification.**
+
+- `editor: download matches MarshalIndent of the saved config`
+- `editor: a ping, SNMP, SSH, and web check on one IP stay on that entry`
+- `editor: homepage graph groups round-trip through save and download`
+- `integration/editor.sh` and `scripts/dev.sh config new`
+
+#### O2-3 Homepage traffic-light overview
+
+**Goal.** The top of the main page shows one traffic-light per
+target IP. Default status is reachability. Latency above the
+accepted threshold moves the target to yellow. The display name
+comes from config or store metadata.
+
+**Packages.** `internal/web/home.go`, `internal/web/templates/home.html`,
+`internal/web/static/barnacle.css`, `internal/alert`.
+
+**Depends on.** O1-4, O1-5, O1-6, O2-1. Exact traffic-light
+thresholds. Whether the status bar stays above the lights. How
+homepage sections are chosen from configured capabilities.
+
+**Verification.**
+
+- `home: the first content region is the per-target traffic lights`
+- `home: a reachable target inside the latency bound is green`
+- `home: latency above the warn threshold is yellow`
+- `home: an unreachable target is red`
+- `home: the tile label is the display name, and the link uses the IP`
+- `integration/web.sh` fetches `/`
+
+#### O2-4 Capability-driven target subpage
+
+**Goal.** The target subpage shows the sections that IP's config
+enables: ping, SNMP, traps, SSH, web checks, and device-specific
+checks when those keys are present.
+
+**Packages.** `internal/web/pages.go`, `internal/web/metrics.go`,
+`internal/web/templates/detail.html`, `internal/web/server.go`.
+
+**Depends on.** O2-3. Target subpage URLs. Which collected series,
+traps, outages, and alerts appear on that page.
+
+**Verification.**
+
+- `detail: a ping-only target shows ping series and hides SNMP`
+- `detail: a target with SNMP and traps shows both sections`
+- `detail: GET` of the accepted IP URL returns 200
+
+#### O2-5 Interface subpage for already-polled series
+
+**Goal.** A subpage off the target page graphs the SNMP interface
+bandwidth and error series the scheduler already stores.
+
+**Packages.** `internal/web/server.go`, `internal/web/graph.go`,
+`internal/web/templates`, `internal/web/static/graph.js`.
+
+**Depends on.** O2-4. Graphing time range and renderer. Whether
+those series also feed the home bandwidth graph.
+
+**Verification.**
+
+- `graph: the interface subpage queries if_in_octets_per_second for that IP and interface`
+- `graph: inbound errors and outbound errors are on the same page`
+- native renderer draws the series from `/api/v1/query_range`
+
+#### O2-6 Homepage selectable graph groups
+
+**Goal.** Below the traffic lights, the homepage shows the selected
+graph group from config: titles, order, and the target series each
+graph plots.
+
+**Packages.** `internal/web/home.go`, `internal/web/graph.go`,
+`internal/web/templates/home.html`, `internal/web/static/graph.js`,
+`internal/config`.
+
+**Depends on.** O2-1, O2-3. Whether group selection is per-visit UI
+state or a saved default. Multi-target overlay versus per-target
+panels. Time-window selector. Native versus Grafana renderer.
+
+**Verification.**
+
+- `home: graphs render below the traffic lights`
+- `home: the selected group plots the series named in config`
+- `home: graph titles and order match the config`
+- `home: changing the group follows the accepted selection rule`
+- native renderer draws those series from `/api/v1/query_range`
+
+### Objective 3 — On-demand device scan and per-interface graphing
+
+#### O3-1 Per-target scan entry
+
+**Goal.** The operator can start an on-demand scan from a target.
+The first slice reuses the `v0.2.0` probe steps, timeout, and rate
+limit, keyed by that target IP.
+
+**Packages.** `internal/probe`, `internal/web/probe_http.go`,
+`internal/web/server.go`, `internal/web/templates/probe.html`.
+
+**Depends on.** O2-1, O2-4. How the operator starts the scan,
+timeout, and rate limit. How `/probe` relates to this per-target
+scan.
+
+**Verification.**
+
+- `probe: a second scan of the same IP inside the rate-limit window is refused`
+- `probe: the scan report is attached to the target IP`
+- httptest of the target scan URL
+
+#### O3-2 Scan scope: SNMP, SSH, web, alternate ports
+
+**Goal.** The scan covers SNMP and interfaces, SSH, HTTP/HTTPS, and
+web on the accepted alternate-port list.
+
+**Packages.** `internal/probe/probe.go`, `internal/probe/live.go`,
+`internal/collect/snmp`, `internal/preflight`,
+`internal/collect/http`.
+
+**Depends on.** O3-1. Scan scope and port list. Whether every
+discovered interface is walked.
+
+**Verification.**
+
+- `probe: an open alternate web port is reported`
+- `probe: SNMP ifTable walk lists discovered interfaces`
+- `probe: SSH banner step runs when port 22 answers`
+- Compose probe against `snmpsim`, the sshd fixture, and the HTTP
+  target, as in the M9 integration job
+
+#### O3-3 Device identification
+
+**Goal.** The scan records vendor, model, and device type when the
+accepted heuristics match. An incomplete match stays unidentified.
+
+**Packages.** `internal/probe`, `internal/parse`.
+
+**Depends on.** O3-2. Device-fingerprinting heuristics and
+signatures. Where vendor, model, and device type live.
+
+**Verification.**
+
+- golden: an SNMP `sysDescr` / `sysObjectID` fixture yields the
+  expected vendor and model
+- `probe: an unmatched device stays unidentified and still returns general results`
+
+#### O3-4 Save discovered capabilities on the IP entry
+
+**Goal.** Checked or confirmed scan results write ping, SNMP, SSH,
+web, and trap association onto that IP's single config entry.
+
+**Packages.** `internal/probe/merge.go`, `internal/config`,
+`internal/web/probe_http.go`, `internal/web/editor.go`.
+
+**Depends on.** O2-2, O3-2. How discovered capabilities are saved:
+automatic write, operator confirmation, or a suggestion list.
+
+**Verification.**
+
+- `merge: a checked SNMP suggestion lands on the existing IP entry`
+- `merge: a second capability on the same IP does not create a second target`
+- pretty-JSON round trip after apply
+
+#### O3-5 Device-specific checks
+
+**Goal.** After identification, the scan can offer or run the
+accepted checks for that vendor, model, or device type, beside the
+general checks.
+
+**Packages.** `internal/probe`, `internal/collect`, `internal/config`.
+
+**Depends on.** O3-3, O3-4. Which device-specific checks exist, and
+which general checks always run.
+
+**Verification.**
+
+- `probe: an identified fixture offers that device's checks`
+- `probe: an unidentified device offers only the general checks`
+- a checked device-specific item is stored on the IP entry
+
+#### O3-6 On-demand interface bandwidth and error samples
+
+**Goal.** A scan of a multi-interface device records per-interface
+bandwidth and error samples under the canonical IP.
+
+**Packages.** `internal/collect/snmp`, `internal/probe`,
+`internal/collect/scheduler.go`, `internal/model`.
+
+**Depends on.** O1-3, O3-2. Whether scheduled SNMP polling continues
+beside the scan. Whether on-demand samples share the existing rate
+metric names.
+
+**Verification.**
+
+- `snmp: an on-demand walk stores ifHC octet rates and error rates for each discovered interface`
+- `snmp: the series labels are the canonical IP and the interface name`
+- `integration/snmp.sh` after an on-demand scan
+
+#### O3-7 Per-interface graphs of scan samples
+
+**Goal.** The interface subpage graphs the on-demand bandwidth and
+error samples together with any scheduled samples for that IP and
+interface.
+
+**Packages.** `internal/web/graph.go`, `internal/web/pages.go`,
+`internal/web/prom.go`, `internal/web/templates`.
+
+**Depends on.** O2-5, O3-6. Time range, native versus Grafana
+renderer, and whether those series also feed the home bandwidth
+graph.
+
+**Verification.**
+
+- `graph: the interface subpage includes samples written by the scan`
+- `query_range` returns those points for
+  `{target="192.0.2.1", interface="eth0"}`
+- `integration/web.sh` opens the target page and the interface
+  subpage
+
+### Proposed release split
+
+This split is a proposal for Sean to confirm before the first of
+those PRs starts.
+
+| Release | Pull requests | Outcome |
+| --- | --- | --- |
+| `v0.3.0` | O1-1 through O1-6, O2-1 through O2-6 | IP-keyed store and identity, within-target and device-to-device gating, per-IP config, traffic lights above selectable homepage graphs, capability-driven target pages, interface graphs of scheduled SNMP series |
+| `v0.4.0` | O3-1 through O3-7 | On-demand scan, identification, saved capabilities, device-specific checks, on-demand interface samples and graphs |
+
+Objective 1 lands first because series labels, outage keys, and
+config identity all move to the IP. Objective 2 follows on that
+identity. Objective 3 writes scan results onto the per-IP entry and
+graphs interface samples that Objective 1 already keys by IP.
+
+## Open items
+
+These are undecided. Later work can settle them from this list.
+
+- Exact traffic-light thresholds, including the latency value that
+  moves a reachable target to yellow, and which other samples can
+  move a target to yellow or red.
+- Canonical IP text form, including IPv6 compression, IPv4-mapped
+  addresses, and zone identifiers.
+- Where mutable display-name metadata is stored in Pebble, and
+  whether the store copy is required when config already holds the
+  name.
+- Schema-version marker key and value on the new store.
+- Interface outage key encoding once the device key is an IP.
+- Whether traps gain a source-IP index for target subpages.
+- Whether `target_ip` stays after series identity is the IP.
+- Whether removing a target from config deletes its series ids or
+  leaves them for retention.
+- How the optional user-defined name works when it is DNS-based:
+  the store key is the resolved IP, and a later change of that
+  resolved address needs a rule for the old IP's history and for
+  the display name.
+- Whether two target units may share an IP, and how IPv6 addresses
+  are stored and displayed.
+- Whether every target unit is pinged, including a unit that exists
+  mainly for SNMP or traps.
+- Check hierarchy: targets that block ICMP, or that opt out of ping
+  as the root gate, and which check becomes the gate in that case.
+- Whether a skipped downstream check records a distinct skipped
+  state or writes no sample.
+- The order of downstream checks after the root gate succeeds.
+- Whether an on-demand scan (Objective 3) uses the same ping gate
+  before SNMP, SSH, and web checks.
+- Device-to-device parent field name, and whether a target may list
+  more than one upstream parent or redundant path.
+- Cycle detection in parent references.
+- How a gated or suppressed downstream device renders in the
+  traffic-light UI, and whether it opens an outage or alert.
+- Whether a gated downstream device records a distinct skipped
+  state or writes no sample.
+- How inbound SNMP traps are associated with a target, including
+  traps whose source matches no target and traps other than
+  `linkDown` and `linkUp`. Syslog association with a target is
+  unstated in these objectives.
+- How other existing probe types map onto the unified target unit:
+  DNS checks, HTTP/HTTPS checks, agentless SSH and SMART, local host
+  stats, and Starlink dish collectors. Each of those is its own
+  named monitor in `v0.2.0`.
+- The pretty-printed JSON schema for an IP-keyed target. The
+  Objective 2 example is illustrative. Exact field names, nesting,
+  required keys, and whether `name` stays required are TBD.
+- Migration of `v0.2.0` config files from split top-level blocks
+  (`targets`, `checks`, `starlink`, and the rest) into one entry
+  per target IP. This is config only. Stored metric and event data
+  from `v0.2.0` is not migrated.
+- Where host stats, Starlink dishes, syslog, and the global trap
+  listener live after per-IP target entries hold ping, SNMP, traps,
+  SSH, web checks, device-specific checks, and display overrides.
+- Whether the current status bar stays above the homepage traffic
+  lights.
+- Homepage graph-group field names, including group id, title,
+  order, and series selectors. The Objective 2 snippet is
+  illustrative.
+- Whether homepage graph-group selection is per-visit UI state or
+  a saved default in config.
+- Whether a homepage graph overlays several targets or draws one
+  panel per target.
+- Homepage graph time-window selector, and the default range.
+- How homepage and subpage sections are chosen from each target's
+  configured capabilities.
+- Target subpage URLs once identity is the IP, and which collected
+  series, traps, outages, and alerts appear on that page.
+- On-demand query: how the operator starts it, timeout and rate
+  limit, and whether scheduled SNMP polling of configured
+  interfaces continues beside the scan.
+- Scan scope and port list: which TCP and UDP ports the on-demand
+  query tries, including alternate web ports beyond the `v0.2.0`
+  probe list in requirement 9.2, and whether every discovered
+  interface is walked or only a chosen set.
+- Device-fingerprinting heuristics and signatures: which SNMP,
+  SSH, HTTP, and other facts identify vendor, model, and device
+  type, and what happens when identification is incomplete.
+- Device-specific checks offered after identification, and which
+  general checks always run.
+- How discovered capabilities are saved into that IP's single
+  target config entry: automatic write, operator confirmation, or a
+  suggestion list like the current `/probe` apply path
+  (requirement 9.3).
+- How the `v0.2.0` `/probe` tool relates to this per-target scan.
+- Graphing of on-demand per-interface bandwidth and errors: time
+  range, native versus Grafana renderer (8.12), and whether those
+  series also feed a homepage graph group.
+- Where identified vendor, model, device type, and the capability
+  list live: config, a Pebble blob keyed by the target IP, or both.
+- Which of the three objectives ships in the first post-`v0.2.0`
+  release, and which ships in the second. The
+  [proposed release split](#proposed-release-split) is waiting on
+  Sean's confirmation.

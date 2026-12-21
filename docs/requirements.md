@@ -6,7 +6,10 @@ can cite them (for example 6.2 or 10.6). Items under
 
 The language is Go ([ADR 0001](adr/0001-choose-implementation-language.md)).
 The package layout is [ADR 0002](adr/0002-architecture.md). The build order
-is the [development plan](development-plan.md).
+is the [development plan](development-plan.md). Sean's objectives for the
+next two releases after `v0.2.0` are
+[post-v0.2.0 objectives](objectives.md). Those objectives stay outside
+this numbered list until a later note accepts them.
 
 ## 1. Platform and delivery
 
