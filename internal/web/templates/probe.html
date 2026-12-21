@@ -24,6 +24,8 @@
 <h2>Suggestions</h2>
 <form method="post" action="/probe/apply">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="token" value="{{$.Token}}">
+<input type="hidden" name="host" value="{{$.Host}}">
 {{range .Report.Suggestions}}
 <fieldset>
 <legend>{{.Title}}</legend>

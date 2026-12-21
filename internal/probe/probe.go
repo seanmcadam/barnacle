@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +68,7 @@ type SNMPFacts struct {
 	SysDescr      string
 	SysName       string
 	Interfaces    []string
+	Indexes       []int
 	HostResources bool
 	Port          int
 	Version       string
@@ -464,6 +466,52 @@ func deviceName(host, reverse string) string {
 	return name
 }
 
+// ifaceIdent turns an SNMP ifName or ifDescr into a config interface
+// name: [A-Za-z0-9._-]{1,32}, unique within used. The original name is
+// kept when it already fits. Index is used only when the sanitized
+// name would otherwise be empty.
+func ifaceIdent(raw string, index int, used map[string]struct{}) string {
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	name := strings.Trim(b.String(), "-.")
+	if name == "" {
+		if index > 0 {
+			name = "if" + strconv.Itoa(index)
+		} else {
+			name = "iface"
+		}
+	}
+	if len(name) > 32 {
+		name = strings.Trim(name[:32], "-.")
+		if name == "" {
+			name = "iface"
+		}
+	}
+	base := name
+	for n := 2; ; n++ {
+		if _, ok := used[name]; !ok {
+			used[name] = struct{}{}
+			return name
+		}
+		suffix := "-" + strconv.Itoa(n)
+		stem := base
+		if keep := 32 - len(suffix); len(stem) > keep {
+			stem = strings.Trim(stem[:keep], "-.")
+		}
+		if stem == "" {
+			stem = "if"
+		}
+		name = stem + suffix
+	}
+}
+
 func pingSuggestion(device, host string) Suggestion {
 	return Suggestion{
 		ID:     "ping",
@@ -481,11 +529,16 @@ func pingSuggestion(device, host string) Suggestion {
 
 func snmpSuggestion(device, host string, facts SNMPFacts) Suggestion {
 	ifaces := facts.Interfaces
+	indexes := facts.Indexes
 	if len(ifaces) == 0 {
 		ifaces = []string{"eth0"}
+		indexes = nil
 	}
 	if len(ifaces) > 8 {
 		ifaces = ifaces[:8]
+		if len(indexes) > 8 {
+			indexes = indexes[:8]
+		}
 	}
 	snmp := &config.SNMP{
 		Port:         facts.Port,
@@ -497,8 +550,15 @@ func snmpSuggestion(device, host string, facts SNMPFacts) Suggestion {
 		PrivProtocol: facts.PrivProtocol,
 		PrivPass:     facts.PrivPass,
 	}
-	for _, name := range ifaces {
-		snmp.Interfaces = append(snmp.Interfaces, config.Interface{Name: name})
+	used := map[string]struct{}{}
+	for i, name := range ifaces {
+		index := 0
+		if i < len(indexes) {
+			index = indexes[i]
+		}
+		snmp.Interfaces = append(snmp.Interfaces, config.Interface{
+			Name: ifaceIdent(name, index, used), Index: index,
+		})
 	}
 	if snmp.Version == "" {
 		snmp.Version = config.SNMPV2c

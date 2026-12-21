@@ -8,6 +8,8 @@
 package web
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,13 +24,20 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-const probeMemory = 10 * time.Minute
+const (
+	probeMemory  = 10 * time.Minute
+	probeHoldMax = 32
+)
 
-type probeHold struct {
-	mu     sync.Mutex
+type heldProbe struct {
 	host   string
 	report probe.Report
 	at     time.Time
+}
+
+type probeHold struct {
+	mu   sync.Mutex
+	runs map[string]heldProbe
 }
 
 type probeView struct {
@@ -37,8 +46,70 @@ type probeView struct {
 	Notice  string
 	CSRF    string
 	Host    string
+	Token   string
 	Report  *probe.Report
 	Restart []string
+}
+
+type probeJSON struct {
+	probe.Report
+	Token string `json:"token"`
+}
+
+func (h *probeHold) put(token, host string, report probe.Report, at time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.runs == nil {
+		h.runs = map[string]heldProbe{}
+	}
+	h.expireLocked(at)
+	h.runs[token] = heldProbe{host: host, report: report, at: at}
+	for len(h.runs) > probeHoldMax {
+		h.dropOldestLocked()
+	}
+}
+
+func (h *probeHold) get(token, host string, now time.Time) (heldProbe, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.expireLocked(now)
+	if token == "" || host == "" {
+		return heldProbe{}, false
+	}
+	got, ok := h.runs[token]
+	if !ok || got.host != host {
+		return heldProbe{}, false
+	}
+	return got, true
+}
+
+func (h *probeHold) expireLocked(now time.Time) {
+	for token, run := range h.runs {
+		if now.Sub(run.at) > probeMemory {
+			delete(h.runs, token)
+		}
+	}
+}
+
+func (h *probeHold) dropOldestLocked() {
+	var oldest string
+	var at time.Time
+	for token, run := range h.runs {
+		if oldest == "" || run.at.Before(at) || (run.at.Equal(at) && token < oldest) {
+			oldest, at = token, run.at
+		}
+	}
+	if oldest != "" {
+		delete(h.runs, oldest)
+	}
+}
+
+func newProbeToken() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 func (s *Server) probePage(w http.ResponseWriter, r *http.Request) {
@@ -61,17 +132,18 @@ func (s *Server) probePost(w http.ResponseWriter, r *http.Request) {
 		s.failProbe(w, r, host, err)
 		return
 	}
-	s.held.mu.Lock()
-	s.held.host = host
-	s.held.report = report
-	s.held.at = s.now()
-	s.held.mu.Unlock()
+	token, err := newProbeToken()
+	if err != nil {
+		s.failProbe(w, r, host, err)
+		return
+	}
+	s.held.put(token, host, report, s.now())
 	if api {
-		writeJSON(w, http.StatusOK, report)
+		writeJSON(w, http.StatusOK, probeJSON{Report: report, Token: token})
 		return
 	}
 	s.render(w, "probe", probeView{
-		Title: "Probe", CSRF: s.csrfToken(w, r), Host: host, Report: &report,
+		Title: "Probe", CSRF: s.csrfToken(w, r), Host: host, Token: token, Report: &report,
 	})
 }
 
@@ -79,6 +151,7 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 	ids, thresholds := []string(nil), []string(nil)
 	display := map[string]string{}
 	ack := false
+	token, host := "", ""
 	api := wantsAPI(r)
 	if api {
 		if err := checkAPI(r); err != nil {
@@ -90,12 +163,15 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 			Thresholds  []string          `json:"thresholds"`
 			Acknowledge bool              `json:"acknowledge"`
 			Display     map[string]string `json:"display"`
+			Token       string            `json:"token"`
+			Host        string            `json:"host"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, maxFormBytes)).Decode(&body); err != nil {
 			s.failProbe(w, r, "", err)
 			return
 		}
 		ids, thresholds, ack, display = body.IDs, body.Thresholds, body.Acknowledge, body.Display
+		token, host = strings.TrimSpace(body.Token), strings.TrimSpace(body.Host)
 	} else {
 		if err := s.readForm(r); err != nil {
 			s.failProbe(w, r, "", err)
@@ -105,16 +181,15 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 		thresholds = r.Form["threshold"]
 		ack = flagOn(r.FormValue("acknowledge"))
 		display = displayChoices(r.Form)
+		token, host = strings.TrimSpace(r.FormValue("token")), strings.TrimSpace(r.FormValue("host"))
 	}
-	s.held.mu.Lock()
-	host := s.held.host
-	report := s.held.report
-	at := s.held.at
-	s.held.mu.Unlock()
-	if host == "" || s.now().Sub(at) > probeMemory {
+	held, ok := s.held.get(token, host, s.now())
+	if !ok {
 		s.failProbe(w, r, host, errors.New("probe: run the probe again"))
 		return
 	}
+	host = held.host
+	report := held.report
 	note, err := s.commit(r.Context(), func(cfg *config.Config) error {
 		next, err := probe.Merge(*cfg, probe.ApplyDisplay(report.Suggestions, display), ids, thresholds, ack)
 		if err != nil {
@@ -129,12 +204,12 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.renderStatus(w, http.StatusBadRequest, "probe", probeView{
-			Title: "Probe", Error: err.Error(), CSRF: s.csrfToken(w, r), Host: host, Report: &report,
+			Title: "Probe", Error: err.Error(), CSRF: s.csrfToken(w, r), Host: host, Token: token, Report: &report,
 		})
 		return
 	}
 	s.render(w, "probe", probeView{
-		Title: "Probe", Notice: "Saved.", CSRF: s.csrfToken(w, r), Host: host, Report: &report, Restart: note.Restart,
+		Title: "Probe", Notice: "Saved.", CSRF: s.csrfToken(w, r), Host: host, Token: token, Report: &report, Restart: note.Restart,
 	})
 }
 

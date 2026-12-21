@@ -103,6 +103,31 @@ func assertSSHLogin(t *testing.T, cfg config.Config) {
 	}
 }
 
+func TestProbeSNMPKeepsIfIndex(t *testing.T) {
+	report := runLive(t, "192.0.2.9", config.Config{}, &agentDialer{
+		acceptCommunity: "public",
+		ifName:          []string{"GigabitEthernet0/1", "Intel(R) I210"},
+	})
+	sug := find(t, report, "snmp")
+	if sug.Target.SNMP == nil || len(sug.Target.SNMP.Interfaces) != 2 {
+		t.Fatalf("interfaces %+v", sug.Target.SNMP)
+	}
+	first, second := sug.Target.SNMP.Interfaces[0], sug.Target.SNMP.Interfaces[1]
+	if first.Index != 1 || second.Index != 2 {
+		t.Fatalf("indexes %+v", sug.Target.SNMP.Interfaces)
+	}
+	if first.Name == "GigabitEthernet0/1" || second.Name == "Intel(R) I210" {
+		t.Fatalf("unsanitized names %+v", sug.Target.SNMP.Interfaces)
+	}
+	next, err := probe.Merge(config.Default(), report.Suggestions, []string{"snmp"}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Targets[0].SNMP.Interfaces[0].Index != 1 || next.Targets[0].SNMP.Interfaces[1].Index != 2 {
+		t.Fatalf("saved %+v", next.Targets[0].SNMP.Interfaces)
+	}
+}
+
 func TestProbeIfDescrFallback(t *testing.T) {
 	cases := []struct {
 		name      string

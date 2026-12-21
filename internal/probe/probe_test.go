@@ -75,6 +75,39 @@ func TestProbe(t *testing.T) {
 		}
 	})
 
+	t.Run("probe: SNMP names that fail config validation still merge with other checked suggestions", func(t *testing.T) {
+		tr := &pfake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 12},
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				Interfaces: []string{"GigabitEthernet0/1", "Intel(R) I210", "GigabitEthernet0/1"},
+				Port:       161, Version: config.SNMPV2c, Community: "public",
+			},
+		}
+		report := run(t, tr)
+		next, err := probe.Merge(config.Default(), report.Suggestions, []string{"ping", "snmp"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(next.Targets) != 1 || next.Targets[0].SNMP == nil {
+			t.Fatalf("%+v", next.Targets)
+		}
+		ifaces := next.Targets[0].SNMP.Interfaces
+		if len(ifaces) != 3 {
+			t.Fatalf("interfaces %+v", ifaces)
+		}
+		seen := map[string]bool{}
+		for _, iface := range ifaces {
+			if err := validSavedIface(iface.Name); err != nil {
+				t.Fatalf("name %q: %v", iface.Name, err)
+			}
+			if seen[iface.Name] {
+				t.Fatalf("duplicate %q in %+v", iface.Name, ifaces)
+			}
+			seen[iface.Name] = true
+		}
+	})
+
 	t.Run("probe: an SSH suggestion includes the 5.5.2 preflight result", func(t *testing.T) {
 		report := sshProbe(t, false)
 		sug := find(t, report, "ssh")
@@ -241,6 +274,19 @@ func run(t *testing.T, tr probe.Transport) probe.Report {
 		t.Fatal(err)
 	}
 	return report
+}
+
+func validSavedIface(name string) error {
+	cfg := config.Default()
+	cfg.Targets = []config.Target{{
+		Name: "sw", Address: "192.0.2.10",
+		SNMP: &config.SNMP{
+			Version: config.SNMPV2c, Community: "public",
+			Interfaces: []config.Interface{{Name: name}},
+		},
+	}}
+	_, err := config.Marshal(cfg)
+	return err
 }
 
 func targetNamed(t *testing.T, cfg config.Config, name string) config.Target {
