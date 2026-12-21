@@ -30,6 +30,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/smart"
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
+	"github.com/seanmcadam/barnacle/internal/collect/starlink"
 	"github.com/seanmcadam/barnacle/internal/collect/syslog"
 	"github.com/seanmcadam/barnacle/internal/collect/trap"
 	"github.com/seanmcadam/barnacle/internal/config"
@@ -73,8 +74,8 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 	if err != nil {
 		return 0, nil, nil, nil, err
 	}
-	cols := make([]collect.Collector, 0, len(cfg.Targets)+len(cfg.Checks)+1)
-	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(cfg.Checks)+1)
+	cols := make([]collect.Collector, 0, len(cfg.Targets)+len(cfg.Checks)+len(cfg.Starlink)+1)
+	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(cfg.Checks)+len(cfg.Starlink)+1)
 	for _, target := range cfg.Targets {
 		pingCol, err := ping.New(ping.Options{
 			Name:    target.Name,
@@ -127,6 +128,14 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 		}
 		cols = append(cols, col)
 		policies[check.Name] = policyForCheck(check)
+	}
+	for _, dish := range cfg.Starlink {
+		col, err := starlinkCollector(dish, clk)
+		if err != nil {
+			return 0, nil, nil, nil, err
+		}
+		cols = append(cols, col)
+		policies[dish.Name] = collect.Policy{DownAfter: dish.DownAfter, UpAfter: dish.UpAfter}
 	}
 	if cfg.Host.Enabled {
 		host, err := hoststat.New(hoststat.Options{
@@ -358,6 +367,30 @@ func policyFor(target config.Target) collect.Policy {
 		}
 	}
 	return policy
+}
+
+func starlinkCollector(dish config.StarlinkDish, clk clock.Clock) (*starlink.Collector, error) {
+	timeout, err := time.ParseDuration(dish.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	statusEvery, err := time.ParseDuration(dish.StatusInterval)
+	if err != nil {
+		return nil, err
+	}
+	historyEvery, err := time.ParseDuration(dish.HistoryInterval)
+	if err != nil {
+		return nil, err
+	}
+	mapEvery, err := time.ParseDuration(dish.MapInterval)
+	if err != nil {
+		return nil, err
+	}
+	return starlink.New(starlink.Options{
+		Name: dish.Name, Address: dish.Address, SourceIP: dish.SourceIP,
+		Timeout: timeout, StatusInterval: statusEvery,
+		HistoryInterval: historyEvery, MapInterval: mapEvery, Clock: clk,
+	})
 }
 
 func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, error) {

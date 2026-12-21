@@ -256,6 +256,10 @@ func (d *DB) Retain(ctx context.Context, samplesHorizon, eventsHorizon time.Time
 		_ = b.Close()
 		return err
 	}
+	if err := d.deleteBlobs(b, samplesHorizon.UnixNano()); err != nil {
+		_ = b.Close()
+		return err
+	}
 	return d.apply(b, true)
 }
 

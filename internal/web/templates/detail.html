@@ -26,7 +26,32 @@
 </tbody>
 </table>
 {{end}}
-{{range .Sections}}
+{{if .Starlink}}
+{{if .Starlink.Info}}
+<section class="metrics" id="starlink-info">
+<h2>Starlink</h2>
+<table>
+<thead><tr><th>field</th><th>value</th></tr></thead>
+<tbody>
+{{range .Starlink.Info}}<tr><td>{{.Name}}</td><td>{{.Value}}</td></tr>{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
+{{if .Starlink.Outages}}
+<h2>Dish outages</h2>
+<table>
+<thead><tr><th>cause</th><th>start</th><th>duration</th></tr></thead>
+<tbody>
+{{range .Starlink.Outages}}<tr><td>{{.Cause}}</td><td>{{.Start}}</td><td>{{.Duration}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{if .Starlink.MapHref}}
+<h2>Obstruction map</h2>
+<p><img src="{{.Starlink.MapHref}}" alt="Starlink obstruction map" width="246" height="246"></p>
+{{end}}
+{{end}}{{range .Sections}}
 <section class="metrics" id="metrics-{{.Title}}">
 <h2>{{.Title}}</h2>
 <table>

@@ -42,6 +42,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: an outage with start, end, and duration is listed for its target", testOutage},
 		{"store: an alert and a trap round-trip", testAlertAndTrap},
 		{"store: concurrent appends keep every sample", testConcurrent},
+		{"store: a blob round-trips and retention drops old payloads", testBlob},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -629,6 +630,39 @@ func testConcurrent(t *testing.T, s storage.Store) {
 		if len(got) != 1 || got[0].Value != float64(i) {
 			t.Fatalf("series %d = %+v", i, got)
 		}
+	}
+}
+
+func testBlob(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	old := model.Blob{Target: "dish", Kind: model.BlobStarlinkMap, Time: at(10, 0, 0), Data: []byte("old")}
+	newer := model.Blob{Target: "dish", Kind: model.BlobStarlinkMap, Time: at(12, 0, 0), Data: []byte("new")}
+	if err := s.PutBlob(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutBlob(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.LatestBlob(ctx, "dish", model.BlobStarlinkMap)
+	if err != nil || !ok {
+		t.Fatalf("latest: ok=%v err=%v", ok, err)
+	}
+	if string(got.Data) != "new" || !got.Time.Equal(newer.Time) {
+		t.Fatalf("latest = %+v", got)
+	}
+	if err := s.Retain(ctx, at(11, 0, 0), at(11, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err = s.LatestBlob(ctx, "dish", model.BlobStarlinkMap)
+	if err != nil || !ok || string(got.Data) != "new" {
+		t.Fatalf("after retain latest = %+v ok=%v err=%v", got, ok, err)
+	}
+	if err := s.Retain(ctx, at(13, 0, 0), at(13, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	_, ok, err = s.LatestBlob(ctx, "dish", model.BlobStarlinkMap)
+	if err != nil || ok {
+		t.Fatalf("expired blob still present ok=%v err=%v", ok, err)
 	}
 }
 

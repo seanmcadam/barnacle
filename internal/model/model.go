@@ -177,6 +177,33 @@ const (
 	MetricHostNetOut = "host_net_out_bytes_per_second"
 	// MetricHostTemp is a thermal zone temperature, in celsius.
 	MetricHostTemp = "host_temp_celsius"
+
+	// Starlink dish metrics. Firmware is recorded on the info blob, not as a
+	// series label, so a software update does not create a new series.
+	MetricStarlinkPopPingLatencyMs      = "starlink_pop_ping_latency_ms"
+	MetricStarlinkPopPingDropRate       = "starlink_pop_ping_drop_rate"
+	MetricStarlinkDownlinkBps           = "starlink_downlink_bps"
+	MetricStarlinkUplinkBps             = "starlink_uplink_bps"
+	MetricStarlinkUptimeS               = "starlink_uptime_s"
+	MetricStarlinkFractionObstructed    = "starlink_fraction_obstructed"
+	MetricStarlinkCurrentlyObstructed   = "starlink_currently_obstructed"
+	MetricStarlinkObstructionValidS     = "starlink_obstruction_valid_s"
+	MetricStarlinkObstructionDurationS  = "starlink_obstruction_duration_s"
+	MetricStarlinkObstructionIntervalS  = "starlink_obstruction_interval_s"
+	MetricStarlinkBoresightAzimuthDeg   = "starlink_boresight_azimuth_deg"
+	MetricStarlinkBoresightElevationDeg = "starlink_boresight_elevation_deg"
+	MetricStarlinkTiltAngleDeg          = "starlink_tilt_angle_deg"
+	MetricStarlinkGPSValid              = "starlink_gps_valid"
+	MetricStarlinkGPSSats               = "starlink_gps_sats"
+	MetricStarlinkInhibitGPS            = "starlink_inhibit_gps"
+	MetricStarlinkEthSpeedMbps          = "starlink_eth_speed_mbps"
+	MetricStarlinkSNRAboveNoiseFloor    = "starlink_snr_above_noise_floor"
+	MetricStarlinkSNRPersistentlyLow    = "starlink_snr_persistently_low"
+	MetricStarlinkSoftwareUpdateState   = "starlink_software_update_state"
+	MetricStarlinkRebootReady           = "starlink_reboot_ready"
+	MetricStarlinkPowerIn               = "starlink_power_in"
+	MetricStarlinkAlert                 = "starlink_alert"
+	MetricStarlinkState                 = "starlink_state"
 )
 
 // Label is one name/value pair on a series.

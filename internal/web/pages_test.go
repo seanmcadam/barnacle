@@ -9,6 +9,8 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -244,6 +246,48 @@ func TestUptimeMath(t *testing.T) {
 	monthStart, monthEnd := monthWindow(now, loc)
 	if monthStart.Day() != 1 || monthEnd.Month() != time.January {
 		t.Fatalf("month %s %s", monthStart, monthEnd)
+	}
+}
+
+func TestStarlinkObstructionPNG(t *testing.T) {
+	now := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.cfg.Starlink = []config.StarlinkDish{{
+		Name: "dish", Address: "192.168.100.1:9200", Display: config.DisplayStatus,
+		DownAfter: 3, UpAfter: 2, Timeout: "5s",
+		StatusInterval: "15s", HistoryInterval: "5m", MapInterval: "1h",
+	}}
+	payload, err := json.Marshal(map[string]any{"rows": 2, "cols": 2, "snr": []float32{0, 1, 2, 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.PutBlob(context.Background(), model.Blob{
+		Target: "dish", Kind: model.BlobStarlinkMap, Time: now, Data: payload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := json.Marshal(map[string]any{"id": "ut", "softwareVersion": "fw", "location": "disabled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.PutBlob(context.Background(), model.Blob{
+		Target: "dish", Kind: model.BlobStarlinkInfo, Time: now, Data: info,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := f.handler(t)
+	body := mustOK(t, h, "/device/dish")
+	if !strings.Contains(body, "firmware") || !strings.Contains(body, "/device/dish/obstruction.png") {
+		t.Fatalf("detail\n%s", body)
+	}
+	res := do(t, h, httptest.NewRequest(http.MethodGet, "/device/dish/obstruction.png", nil))
+	defer func() { _ = res.Body.Close() }()
+	got, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/png" || len(got) < 8 || string(got[:8]) != "\x89PNG\r\n\x1a\n" {
+		t.Fatalf("png status %d type %s len %d", res.StatusCode, res.Header.Get("Content-Type"), len(got))
 	}
 }
 

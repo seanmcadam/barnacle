@@ -39,8 +39,8 @@ and 514/tcp. SNMP traps listen on 162/udp. `linkDown` and `linkUp` update
 the matching interface. Log and trap rules live in the config; none are
 built in. The Logs page lists what was received. `/config` edits
 every section, keeps a short history of the file, and round-trips
-pretty JSON. `/probe` suggests monitors for a host. The Starlink step
-records that a dish answered; which series to store is still open.
+pretty JSON. `/probe` suggests monitors for a host. A `starlink` config entry
+collects dish gRPC stats; see [docs/starlink.md](docs/starlink.md).
 Install key on `/preflight` uses a one-time password and, over plain
 HTTP, accepts it only from localhost.
 
@@ -51,14 +51,16 @@ gateway, `8.8.8.8`, or the Starlink dish, set Display to `graph`, and
 pick min, avg, max, or loss. With no metric checked, the editor saves
 avg and loss. Metrics kept on a Status target are drawn only when
 Display is graph. Choosing graph for a probe suggestion, including the
-dish, saves those same defaults. Which Starlink gRPC series to store
-is still an open decision; the dish here is the ping target.
+dish, saves those same defaults. Dish gRPC series are collected when
+the dish is listed under `starlink`. A ping target for the dish stays
+an ordinary uplink check.
 
 ## Docs
 
 - [Requirements](docs/requirements.md)
 - [Development plan](docs/development-plan.md)
 - [Local development](docs/development.md)
+- [Starlink dish collector](docs/starlink.md)
 - [v0.1.0 release checklist](docs/release-checklist.md)
 - [ADR 0001: implementation language](docs/adr/0001-choose-implementation-language.md)
 - [ADR 0002: architecture](docs/adr/0002-architecture.md)

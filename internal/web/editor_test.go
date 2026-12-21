@@ -74,6 +74,12 @@ func TestEditorSections(t *testing.T) {
 				apply:   applyCheck,
 			},
 			{
+				name:    "starlink",
+				valid:   url.Values{"name": {"dish"}, "address": {"10.0.0.2:9200"}, "sourceIp": {"192.0.2.10"}},
+				invalid: url.Values{"name": {"dish"}, "sourceIp": {"not-an-ip"}},
+				apply:   applyStarlink,
+			},
+			{
 				name:    "syslog",
 				valid:   url.Values{"enabled": {"1"}, "udp": {":514"}, "tcp": {":514"}},
 				invalid: url.Values{"enabled": {"1"}, "udp": {"nope"}, "tcp": {":514"}},

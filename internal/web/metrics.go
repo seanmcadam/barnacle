@@ -20,7 +20,7 @@ import (
 
 // metricFamilyOrder is the detail-page section order. A target can collect
 // more than one family; Kind on the monitor is only the liveness probe.
-var metricFamilyOrder = []string{"Ping", "DNS", "HTTP", "Host", "SSH", "SMART", "SNMP"}
+var metricFamilyOrder = []string{"Ping", "DNS", "HTTP", "Host", "SSH", "SMART", "SNMP", "Starlink"}
 
 func (s *Server) metricSections(ctx context.Context, name string, start, end time.Time) ([]sectionView, error) {
 	series, err := s.store.ListSeries(ctx)
@@ -89,6 +89,8 @@ func metricFamily(name string) (string, bool) {
 		return "SMART", true
 	case strings.HasPrefix(name, "if_"):
 		return "SNMP", true
+	case strings.HasPrefix(name, "starlink_"):
+		return "Starlink", true
 	case sshMetric(name):
 		return "SSH", true
 	default:

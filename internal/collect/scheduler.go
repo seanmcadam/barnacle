@@ -47,6 +47,7 @@ type Result struct {
 	Success bool
 	Problem error
 	Alerts  []model.Alert
+	Blobs   []model.Blob
 }
 
 // Collector polls one target.
@@ -344,6 +345,11 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 	}
 	if len(res.Samples) > 0 {
 		if err := s.store.AppendSamples(ctx, res.Samples); err != nil {
+			return err
+		}
+	}
+	for _, blob := range res.Blobs {
+		if err := s.store.PutBlob(ctx, blob); err != nil {
 			return err
 		}
 	}
