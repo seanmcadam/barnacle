@@ -133,14 +133,16 @@ Keys, as strings:
 - samples: `series_id|chunk_start` to a Gorilla XOR chunk
 - rollups: 5-minute and 1-hour buckets of min, avg, and max
 - retention: `DeleteRange` on the time prefix older than the configured
-  horizon
+  horizons (metrics, and logs/traps/alerts)
 - logs: `ts|seq`, plus a host/severity index
 - traps: source, numeric OID, varbinds, and the small name map from
   requirement 12.2 (`TrapEvent` on `internal/model`)
 - outages and alerts: the `Outage` and `Alert` values from `internal/model`
 
 Chunk duration is an internal constant. The conformance tests fix what
-a chunk contains. They do not hard-code a product setting.
+a chunk contains. They do not hard-code a product setting. A window
+splits into another chunk before the 65536-point Gorilla count would
+overflow.
 
 The Prometheus subset (`query_range`, `labels`) is an HTTP handler in
 `internal/web`. It only reads `Store`. Grafana uses its built-in

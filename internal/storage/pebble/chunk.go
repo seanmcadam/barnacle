@@ -27,6 +27,8 @@ import (
 const chunkMagic = "BG1"
 
 // maxPoints caps one chunk. Two hours of one-second samples is 7,200 points.
+// A denser series is split across more than one key in the same 2-hour
+// window so this 16-bit count cannot overflow.
 const maxPoints = 1 << 16
 
 var errChunk = errors.New("storage: bad chunk")

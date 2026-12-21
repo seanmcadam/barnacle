@@ -44,6 +44,7 @@ type engine struct {
 	runner ssh.Runner
 	bound  config.Config
 	listen string
+	retain *retentionPolicy
 }
 
 func (rt *engine) Apply(ctx context.Context, cfg config.Config) (result web.ApplyResult, err error) {
@@ -78,6 +79,11 @@ func (rt *engine) Apply(ctx context.Context, cfg config.Config) (result web.Appl
 	}
 	if err = rt.retune(cfg); err != nil {
 		return web.ApplyResult{}, err
+	}
+	if rt.retain != nil {
+		if err = rt.retain.set(cfg); err != nil {
+			return web.ApplyResult{}, err
+		}
 	}
 	return restartNotes(rt.bound, rt.listen, cfg), nil
 }

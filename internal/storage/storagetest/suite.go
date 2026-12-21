@@ -36,6 +36,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: a 5-minute bucket stores that bucket's min, avg, and max", testRollup5m},
 		{"store: a 1-hour bucket stores that bucket's min, avg, and max", testRollup1h},
 		{"store: DeleteRange removes samples older than the horizon and keeps newer ones", testDeleteRange},
+		{"store: Retain keeps metrics and events on independent horizons", testRetain},
 		{"store: a log is fetched by host and severity", testLogs},
 		{"store: scans visit logs, alerts, and traps in time order", testScan},
 		{"store: an outage with start, end, and duration is listed for its target", testOutage},
@@ -272,6 +273,18 @@ func testDeleteRange(t *testing.T, s storage.Store) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.AppendAlerts(ctx, []model.Alert{
+		{Time: at(16, 0, 0), Target: "pi", Name: "latency", State: model.StateWarn, Message: "old"},
+		{Time: at(18, 0, 0), Target: "pi", Name: "latency", State: model.StateWarn, Message: "new"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendTraps(ctx, []model.TrapEvent{
+		{Time: at(16, 0, 0), Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
+		{Time: at(18, 0, 0), Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.4", Name: "linkUp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.PutOutage(ctx, model.Outage{Target: "pi", Start: at(15, 0, 0), End: at(16, 0, 0)}); err != nil {
 		t.Fatal(err)
 	}
@@ -306,12 +319,88 @@ func testDeleteRange(t *testing.T, s storage.Store) {
 	if len(logs) != 1 || logs[0].Message != "new" {
 		t.Fatalf("logs = %+v", logs)
 	}
+	alerts, err := s.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Message != "new" {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+	traps, err := s.QueryTraps(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(traps) != 1 || traps[0].Name != "linkUp" {
+		t.Fatalf("traps = %+v", traps)
+	}
 	outages, err := s.ListOutages(ctx, "pi")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(outages) != 1 || !outages[0].Start.Equal(at(16, 30, 0)) || !outages[0].End.IsZero() {
 		t.Fatalf("outages = %+v", outages)
+	}
+}
+
+func testRetain(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	if err := s.AppendSamples(ctx, []model.Sample{
+		{Series: series, Time: at(10, 0, 0), Value: 1},
+		{Series: series, Time: at(16, 0, 0), Value: 2},
+		{Series: series, Time: at(18, 0, 0), Value: 3},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendLogs(ctx, []model.LogEvent{
+		{Time: at(10, 0, 0), Host: "pi", Severity: 3, Message: "old"},
+		{Time: at(16, 0, 0), Host: "pi", Severity: 3, Message: "mid"},
+		{Time: at(18, 0, 0), Host: "pi", Severity: 3, Message: "new"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendAlerts(ctx, []model.Alert{
+		{Time: at(10, 0, 0), Target: "pi", Name: "latency", State: model.StateWarn, Message: "old"},
+		{Time: at(18, 0, 0), Target: "pi", Name: "latency", State: model.StateWarn, Message: "new"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendTraps(ctx, []model.TrapEvent{
+		{Time: at(10, 0, 0), Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
+		{Time: at(18, 0, 0), Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.4", Name: "linkUp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Retain(ctx, at(12, 0, 0), at(17, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QuerySamples(ctx, series, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Value != 2 || got[1].Value != 3 {
+		t.Fatalf("samples = %+v", got)
+	}
+	logs, err := s.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].Message != "new" {
+		t.Fatalf("logs = %+v", logs)
+	}
+	alerts, err := s.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].Message != "new" {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+	traps, err := s.QueryTraps(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(traps) != 1 || traps[0].Name != "linkUp" {
+		t.Fatalf("traps = %+v", traps)
 	}
 }
 

@@ -14,6 +14,10 @@
   },
   "listen": ":8080",
   "interval": "30s",
+  "retention": {
+    "metrics": "90d",
+    "events": "30d"
+  },
   "ping": {
     "count": 5,
     "period": "200ms",

@@ -52,8 +52,8 @@ type Rollup struct {
 // inclusive and end is exclusive.
 //
 // Implementations are safe for concurrent use. AppendSamples, AppendLogs,
-// AppendAlerts, AppendTraps, PutOutage, and DeleteRange are durable when
-// they return a nil error.
+// AppendAlerts, AppendTraps, PutOutage, DeleteRange, and Retain are durable
+// when they return a nil error.
 type Store interface {
 	// SeriesID returns the id for series, creating it if this store has
 	// not seen that name and label set before. Label order does not matter.
@@ -88,6 +88,12 @@ type Store interface {
 	// on each time-ordered prefix, plus a rewrite of the one chunk or
 	// bucket that straddles horizon.
 	DeleteRange(ctx context.Context, horizon time.Time) error
+
+	// Retain removes samples and rollup buckets strictly before
+	// samplesHorizon, logs, alerts, and traps strictly before
+	// eventsHorizon, and closed outages that ended before samplesHorizon.
+	// An open outage is kept. DeleteRange is Retain with one horizon.
+	Retain(ctx context.Context, samplesHorizon, eventsHorizon time.Time) error
 
 	// AppendLogs stores syslog events. The primary key is ts|seq.
 	AppendLogs(ctx context.Context, events []model.LogEvent) error

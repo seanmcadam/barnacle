@@ -13,7 +13,9 @@
 // and leaves an existing file untouched (requirement 4.3). An empty
 // storagePath means metric storage is ephemeral (requirement 3.2). An empty
 // notifier is null. An empty auth mode is none. An empty listen address
-// is :8080. An empty graphRenderer is native. An empty target display is
+// is :8080. An empty graphRenderer is native. An empty retention keeps
+// raw metrics for 90 days and logs, traps, and alerts for 30 days. An
+// empty target display is
 // status, a bingo tile and not a home graph. Checks are DNS and HTTP
 // probes, each its own scheduler target. Host reads this machine when
 // it is enabled. This package does not open a store or run a collector.
@@ -71,6 +73,13 @@ const (
 	DefaultListen = ":8080"
 	// DefaultInterval is the scheduler period when interval is empty.
 	DefaultInterval = "30s"
+	// MinInterval is the shortest poll period. One second stays well
+	// under the 2-hour Gorilla chunk capacity of 65536 points.
+	MinInterval = time.Second
+	// DefaultMetricsRetention is how long raw samples and rollups are kept.
+	DefaultMetricsRetention = "90d"
+	// DefaultEventsRetention is how long logs, traps, and alerts are kept.
+	DefaultEventsRetention = "30d"
 	// DefaultPingCount is the fping -C probe count.
 	DefaultPingCount = 5
 	// DefaultPingPeriod is the gap between probes in one burst.
@@ -189,6 +198,9 @@ type Config struct {
 	Listen string `json:"listen"`
 	// Interval is how often the scheduler polls. Empty means DefaultInterval.
 	Interval string `json:"interval"`
+	// Retention is how long samples and events stay in the store.
+	// Empty fields mean 90d for metrics and 30d for logs, traps, and alerts.
+	Retention Retention `json:"retention"`
 	// Ping is the fping burst used for every target.
 	Ping Ping `json:"ping"`
 	// GraphRenderer is native or grafana. Empty means native.
@@ -209,6 +221,14 @@ type Config struct {
 	Traps Traps `json:"traps"`
 	// Rules are log and trap alert rules. None are built in.
 	Rules []Rule `json:"rules"`
+}
+
+// Retention is the store lifetime. Metrics covers raw samples and rollups.
+// Events covers logs, traps, and alerts. Values are Go durations, or a
+// day count with a d suffix such as 90d.
+type Retention struct {
+	Metrics string `json:"metrics"`
+	Events  string `json:"events"`
 }
 
 // Syslog is the inbound syslog receiver (requirement 12.1).
@@ -528,6 +548,10 @@ func Default() Config {
 		},
 		Listen:   DefaultListen,
 		Interval: DefaultInterval,
+		Retention: Retention{
+			Metrics: DefaultMetricsRetention,
+			Events:  DefaultEventsRetention,
+		},
 		Ping: Ping{
 			Count:   DefaultPingCount,
 			Period:  DefaultPingPeriod,
@@ -567,6 +591,20 @@ func (c Config) PollInterval() (time.Duration, error) {
 		return 0, fmt.Errorf("config: interval %q", c.Interval)
 	}
 	return d, nil
+}
+
+// RetentionDurations parses the metrics and events retention periods.
+// Call it on a config that has been validated.
+func (c Config) RetentionDurations() (metrics, events time.Duration, err error) {
+	metrics, err = parseRetention("retention.metrics", c.Retention.Metrics)
+	if err != nil {
+		return 0, 0, err
+	}
+	events, err = parseRetention("retention.events", c.Retention.Events)
+	if err != nil {
+		return 0, 0, err
+	}
+	return metrics, events, nil
 }
 
 // Burst parses the fping period and timeout.
@@ -945,6 +983,12 @@ func (c *Config) prepare() {
 	if c.Interval == "" {
 		c.Interval = DefaultInterval
 	}
+	if c.Retention.Metrics == "" {
+		c.Retention.Metrics = DefaultMetricsRetention
+	}
+	if c.Retention.Events == "" {
+		c.Retention.Events = DefaultEventsRetention
+	}
 	if c.Ping.Count == 0 {
 		c.Ping.Count = DefaultPingCount
 	}
@@ -1108,7 +1152,13 @@ func (c Config) validate() error {
 	if c.Auth.Mode == AuthLocal && len(c.Auth.Users) == 0 {
 		return errors.New("config: auth local requires a user")
 	}
-	if err := positiveDuration("interval", c.Interval, time.Millisecond, 24*time.Hour); err != nil {
+	if err := positiveDuration("interval", c.Interval, MinInterval, 24*time.Hour); err != nil {
+		return err
+	}
+	if err := validRetention("retention.metrics", c.Retention.Metrics); err != nil {
+		return err
+	}
+	if err := validRetention("retention.events", c.Retention.Events); err != nil {
 		return err
 	}
 	if c.Ping.Count < 1 || c.Ping.Count > 100 {
@@ -1338,6 +1388,40 @@ func positiveDuration(name, value string, min, max time.Duration) error {
 		return fmt.Errorf("config: %s %q", name, value)
 	}
 	if d < min || d > max {
+		return fmt.Errorf("config: %s %s", name, value)
+	}
+	return nil
+}
+
+const (
+	minRetention = time.Hour
+	maxRetention = 3650 * 24 * time.Hour
+)
+
+func parseRetention(name, value string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(value, "d"); ok && days != "" && !strings.ContainsAny(days, "hmsuµn") {
+		n, err := strconv.Atoi(days)
+		if err != nil || n <= 0 {
+			return 0, fmt.Errorf("config: %s %q", name, value)
+		}
+		if n > int(maxRetention/(24*time.Hour)) {
+			return 0, fmt.Errorf("config: %s %s", name, value)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s %q", name, value)
+	}
+	return d, nil
+}
+
+func validRetention(name, value string) error {
+	d, err := parseRetention(name, value)
+	if err != nil {
+		return err
+	}
+	if d < minRetention || d > maxRetention {
 		return fmt.Errorf("config: %s %s", name, value)
 	}
 	return nil

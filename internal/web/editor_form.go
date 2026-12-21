@@ -30,6 +30,12 @@ func applyGeneral(cfg *config.Config, v url.Values) error {
 	if interval := strings.TrimSpace(v.Get("interval")); interval != "" {
 		cfg.Interval = interval
 	}
+	if metrics := strings.TrimSpace(v.Get("retentionMetrics")); metrics != "" {
+		cfg.Retention.Metrics = metrics
+	}
+	if events := strings.TrimSpace(v.Get("retentionEvents")); events != "" {
+		cfg.Retention.Events = events
+	}
 	if notifier := strings.TrimSpace(v.Get("notifier")); notifier != "" {
 		cfg.Notifier = notifier
 	}

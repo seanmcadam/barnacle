@@ -53,8 +53,11 @@ const (
 	maxLabels = 1024
 )
 
-// chunkDuration is how long one sample chunk covers. It is an internal
+// chunkDuration is how long one sample window covers. It is an internal
 // constant. Conformance tests check the samples in a chunk, not this value.
+// A window may hold more than one Gorilla chunk when a series exceeds
+// maxPoints; the first chunk is keyed by the window start and later
+// chunks are keyed by the timestamp of their first point.
 const chunkDuration = 2 * time.Hour
 
 func chunkNanos() int64 { return int64(chunkDuration) }
