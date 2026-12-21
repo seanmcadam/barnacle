@@ -14,6 +14,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh/fake"
@@ -101,6 +102,66 @@ func TestSmartVersion(t *testing.T) {
 		}
 		if err := AllowSave(report, false); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestSmartMultiDiskFitsTimeout(t *testing.T) {
+	t.Run("preflight: three disks still pass when the first session and each disk would exhaust one shared budget", func(t *testing.T) {
+		host := key(t)
+		user := key(t)
+		out := linuxOut(t)
+		out[ssh.SmartVersionCommand(ssh.ProfileLinux)] = []byte("smartctl 7.4\n")
+		out[ssh.SmartScanCommand(ssh.ProfileLinux)] = []byte(`{"devices":[{"name":"/dev/sda","type":"ata"},{"name":"/dev/sdb","type":"ata"},{"name":"/dev/sdc","type":"ata"}]}`)
+		disk := []byte(`{"device":{"name":"/dev/sda","type":"ata"},"smart_status":{"passed":true}}`)
+		diskCmds := make([]string, 0, 3)
+		for _, name := range []string{"/dev/sda", "/dev/sdb", "/dev/sdc"} {
+			cmd, err := ssh.SmartDiskCommand(ssh.ProfileLinux, name, "ata")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[cmd] = disk
+			diskCmds = append(diskCmds, cmd)
+		}
+		inner := &fake.Runner{Key: host.PublicKey(), Out: out}
+		runner := &delayRunner{inner: inner, first: 80 * time.Millisecond, disk: 40 * time.Millisecond, diskCmds: diskCmds}
+		report, err := Run(context.Background(), runner, Request{
+			Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+			Signer: user, SMART: true, Timeout: 150 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"/dev/sda", "/dev/sdb", "/dev/sdc"} {
+			check := find(t, report, "smart:"+name)
+			if check.Status != StatusPass {
+				t.Fatalf("%s %+v", name, check)
+			}
+			if strings.Contains(strings.ToLower(check.Hint), "sudoers") {
+				t.Fatalf("timeout hint %+v", check)
+			}
+		}
+		if err := AllowSave(report, false); err != nil {
+			t.Fatal(err)
+		}
+		if runner.diskRuns != 1 {
+			t.Fatalf("disk sessions %d, want one batched run", runner.diskRuns)
+		}
+	})
+}
+
+func TestSmartHintDistinguishesTimeout(t *testing.T) {
+	t.Run("preflight: a SMART timeout does not suggest a sudoers line", func(t *testing.T) {
+		hint := smartHint("barnacle", "", context.DeadlineExceeded)
+		if strings.Contains(strings.ToLower(hint), "sudoers") {
+			t.Fatalf("hint %q", hint)
+		}
+		if !strings.Contains(strings.ToLower(hint), "timed out") && !strings.Contains(strings.ToLower(hint), "timeout") {
+			t.Fatalf("hint %q", hint)
+		}
+		sudo := smartHint("barnacle", "sudo: a password is required", errors.New("exit status 1"))
+		if !strings.Contains(sudo, ssh.SudoersLine("barnacle")) {
+			t.Fatalf("sudo hint %q", sudo)
 		}
 	})
 }
@@ -224,6 +285,44 @@ func find(t *testing.T, report Report, name string) Check {
 	}
 	t.Fatalf("missing %s in %+v", name, report.Checks)
 	return Check{}
+}
+
+// delayRunner spends first on the opening session and disk on each disk
+// command, matching a multi-disk host that shares one preflight budget.
+type delayRunner struct {
+	inner    ssh.Runner
+	first    time.Duration
+	disk     time.Duration
+	diskCmds []string
+	diskRuns int
+}
+
+func (r *delayRunner) Run(ctx context.Context, dial ssh.Dial, commands []string) (ssh.Result, error) {
+	wait := r.first
+	disk := false
+	for _, cmd := range commands {
+		for _, diskCmd := range r.diskCmds {
+			if cmd == diskCmd {
+				disk = true
+				wait = r.disk * time.Duration(len(commands))
+				break
+			}
+		}
+	}
+	if disk {
+		r.diskRuns++
+		if len(commands) == 1 {
+			wait = r.disk
+		}
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ssh.Result{}, ctx.Err()
+	case <-timer.C:
+	}
+	return r.inner.Run(ctx, dial, commands)
 }
 
 func key(t *testing.T) gossh.Signer {
