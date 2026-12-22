@@ -562,3 +562,79 @@ func TestLatestSampleReadsOneChunk(t *testing.T) {
 		}
 	}
 }
+
+func TestTrapIndexBackfill(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	if err := db.AppendTraps(ctx, []model.TrapEvent{
+		{Time: when, Source: "192.0.2.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
+		{Time: when.Add(time.Minute), Source: "198.51.100.20", OID: "1.3.6.1.6.3.1.1.5.1", Name: "coldStart"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a v0.3.0 development directory written before the source
+	// index: keep the schema marker and the time-ordered traps, and drop
+	// the index keys and the trapIndex marker.
+	raw, err := pebble.Open(dir, options(vfs.Default))
+	if err != nil {
+		t.Fatal(err)
+	}
+	iter, err := raw.NewIter(&pebble.IterOptions{
+		LowerBound: []byte{prefixTrapIdx},
+		UpperBound: prefixSuccessor([]byte{prefixTrapIdx}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doomed [][]byte
+	for valid := iter.First(); valid; valid = iter.Next() {
+		doomed = append(doomed, append([]byte(nil), iter.Key()...))
+	}
+	if err := iter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range doomed {
+		if err := raw.Delete(key, pebble.Sync); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := raw.Delete(metaKey(metaTrapIndex), pebble.Sync); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	got, err := reopened.QueryTrapsBySource(ctx, "192.0.2.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Name != "linkDown" {
+		t.Fatalf("backfill = %+v", got)
+	}
+	other, err := reopened.QueryTrapsBySource(ctx, "198.51.100.20", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 1 || other[0].Name != "coldStart" {
+		t.Fatalf("other backfill = %+v", other)
+	}
+}

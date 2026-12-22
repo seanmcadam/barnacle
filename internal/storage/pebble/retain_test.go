@@ -224,4 +224,11 @@ func TestRetainIndependentHorizons(t *testing.T) {
 	if len(traps) != 1 || traps[0].Name != "linkUp" {
 		t.Fatalf("traps = %+v", traps)
 	}
+	bySource, err := db.QueryTrapsBySource(ctx, "10.0.0.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bySource) != 1 || bySource[0].Name != "linkUp" {
+		t.Fatalf("trap index after retain = %+v", bySource)
+	}
 }

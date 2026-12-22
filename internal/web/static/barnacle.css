@@ -128,8 +128,45 @@ a.tile-green { background: var(--green); }
 a.tile-yellow { background: var(--yellow); }
 a.tile-red { background: var(--red); }
 a.tile-gated { background: #e7e5e4; }
-table { border-collapse: collapse; background: #fff; }
-th, td { padding: 0.35rem 0.7rem; border: 1px solid var(--line); text-align: left; }
+table { border-collapse: collapse; background: #fff; max-width: 100%; }
+th, td { padding: 0.35rem 0.7rem; border: 1px solid var(--line); text-align: left; overflow-wrap: break-word; }
+header.target-head {
+  display: grid;
+  grid-template-columns: 1.35rem minmax(0, 1fr);
+  column-gap: 0.6rem;
+  margin: 0.5rem 0 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 2px solid #44403c;
+  border-radius: 0.45rem;
+  background: #fff;
+}
+header.target-head .lamp {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.35rem;
+  border: 2px solid #1c1917;
+  background: #fff;
+}
+header.target-head h1, header.target-head p { margin: 0.15rem 0; overflow-wrap: anywhere; }
+header.target-head .addr, header.target-head .detail, header.target-head .mode { font-size: 0.85rem; }
+header.target-head .state {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+header.light-green { background: #d9f5e3; }
+header.light-green .lamp { border-radius: 50%; background: #166534; }
+header.light-yellow { background: #fff3c4; }
+header.light-yellow .lamp { border-radius: 0.15rem; background: #a16207; transform: rotate(45deg); }
+header.light-red { background: #ffd8d2; }
+header.light-red .lamp { border-radius: 0.1rem; background: #9f1239; }
+header.light-gated { background: #e7e5e4; }
+header.light-gated .lamp { border-radius: 50%; background: #fff; border-style: dashed; }
+header.light-unknown { background: #f5f5f4; }
+header.light-unknown .lamp { border-radius: 50%; background: #fff; border-style: dotted; }
+p.note-line { margin: 0.35rem 0 0.75rem; }
+main.page, main.page section, main.page table, main.page header { max-width: 100%; }
 form.signout { padding: 1rem; }
 p.more { padding: 0.25rem 1rem 1rem; }
 table { margin: 0.5rem 0 1.25rem; }
@@ -175,4 +212,9 @@ textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; f
   input, select, textarea, button { width: 100%; }
   input[type="checkbox"] { width: auto; }
   a.light { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
+  th, td { padding: 0.3rem 0.4rem; }
+  main.page table, main.page thead, main.page tbody, main.page tr, main.page th, main.page td { display: block; width: 100%; }
+  main.page thead { display: none; }
+  main.page td { border-top: 0; }
+  main.page tr { border: 1px solid var(--line); margin: 0 0 0.5rem; background: #fff; }
 }

@@ -141,6 +141,12 @@ type Store interface {
 	// QueryTraps returns traps in the time range, ordered by time.
 	QueryTraps(ctx context.Context, start, end time.Time) ([]model.TrapEvent, error)
 
+	// QueryTrapsBySource returns traps whose canonical source is source,
+	// newest first. start and end bound time the same way as QueryTraps.
+	// limit <= 0 means no count bound. The read walks the source index
+	// and does not scan traps from other sources.
+	QueryTrapsBySource(ctx context.Context, source string, start, end time.Time, limit int) ([]model.TrapEvent, error)
+
 	// ScanTraps calls fn for each trap in the time range, ordered by time.
 	// The scan holds one trap at a time.
 	ScanTraps(ctx context.Context, start, end time.Time, fn func(model.TrapEvent) error) error

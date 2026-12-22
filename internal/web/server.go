@@ -393,6 +393,9 @@ func (s *Server) user(r *http.Request) string {
 }
 
 func (s *Server) known(name string) bool {
+	if _, ok := findConfiguredTarget(s.config(), name); ok {
+		return true
+	}
 	_, ok := findMonitor(s.config(), name)
 	return ok
 }

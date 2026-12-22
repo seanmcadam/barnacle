@@ -111,10 +111,10 @@ awk -v days="$days" 'BEGIN { if (!(days+0 >= 29 && days+0 <= 31)) exit 1 }' || {
 }
 
 web="$(curl -fsS "http://${addr}/device/web")"
-printf '%s\n' "$web" | grep -q 'id="metrics-HTTP"'
+printf '%s\n' "$web" | grep -q 'id="section-check-web"'
 printf '%s\n' "$web" | grep -q 'certificate days'
 resolver="$(curl -fsS "http://${addr}/device/resolver")"
-printf '%s\n' "$resolver" | grep -q 'id="metrics-DNS"'
+printf '%s\n' "$resolver" | grep -q 'id="section-check-resolver"'
 host="$(curl -fsS "http://${addr}/device/host")"
 printf '%s\n' "$host" | grep -q 'id="metrics-Host"'
 printf '%s\n' "$host" | grep -q 'memory total bytes'

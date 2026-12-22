@@ -302,9 +302,10 @@ means the item is a tile only. New devices default to Status (8.9).
 **8.7** The operator chooses which items and metrics feed the home
 graphs in the web UI. The choice is stored in the JSON config.
 
-**8.8** Every home item links to a detail page with all metrics, history,
-outages, and alerts. The status bar and each home graph are links too
-(8.10).
+**8.8** Every home item links to a detail page with the metrics that
+item's config enables, plus history, outages, and alerts. The target
+page is 8.13. The status bar and each home graph are links too
+(8.10). Host stats and Starlink dishes keep their own detail pages.
 
 **8.9** Alerts show on the home page in either display mode, including
 the status-bar count (8.10, 8.11). A target light uses the rules in
@@ -388,6 +389,44 @@ The `..` on the status bar is reserved space for a later status item,
 including the fallback note in 8.12. Each graph header also carries
 the session renderer toggle (8.12). Each band (each light, the status
 bar, each graph, each remaining tile) is a link to a detail page.
+
+### Target page
+
+**8.13** A target page is `/device/<canonical-ip>`. `/device/<name>`
+and a nested check name open the same page. The header shows the
+display name, or the address when the entry has no name, then the
+address, and the same light state and reason the homepage shows.
+The page reads stored samples. It does not wait on DNS or run a
+live probe.
+
+Config chooses the sections. A pinged entry shows ping. `"ping":
+false` omits ping and still shows that entry's checks. SNMP, SSH,
+and SMART appear when those keys are present. SMART also needs SSH.
+Each named DNS or HTTP check is its own section, with its own state
+and latest values. A configured section with no samples says so. A
+section that is not configured is absent, even if older series for
+that IP are still stored. Credentials such as an SNMP community or
+an SSH secret are not rendered.
+
+The trap listener is global. The trap section appears when that
+listener is enabled and either the target has SNMP configured or
+traps from its canonical IP are stored. The list is that IP's traps,
+newest first, and bounded. Device-supplied trap and SNMP text is
+escaped.
+
+When ping fails, SNMP, SSH, and SMART say they were skipped and do
+not show older values as current. When the target is skipped because
+its upstream is down, ping and those later sections say so. HTTP and
+DNS checks are not gated by ping or upstream state.
+
+Downtime, outages, and alerts for that IP stay on the page. Those
+lists are newest first and bounded. Interface state stays on the
+page when SNMP is configured and SNMP is not skipped. When SNMP is
+skipped, Interfaces shows the same skipped message and does not
+present stored interface state as current. Stored traps and
+outage or alert history still show. Per-interface graphs are a later
+change. The page works at phone width: long trap or interface text
+wraps, and the state does not depend on color alone.
 
 **8.11** Every metric threshold is two levels, warn and critical, set
 per target in the config. Evaluation is a pure function of the sample

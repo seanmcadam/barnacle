@@ -1,0 +1,69 @@
+{{define "target"}}{{template "head" .}}
+<main class="page">
+<p class="back"><a href="/">Home</a> <a href="/report">Uptime</a></p>
+<header class="target-head light-{{.Tone}}">
+<span class="lamp" aria-hidden="true"></span>
+<div>
+<h1>{{.Label}}</h1>
+{{if .Addr}}<p class="addr">{{.Addr}}</p>{{end}}
+<p class="state">{{.State}}</p>
+<p class="detail">{{.Detail}}</p>
+<p class="mode">{{.Mode}}</p>
+</div>
+</header>
+<h2>Downtime</h2>
+<ul>
+<li>day {{.Day}}</li>
+<li>week {{.Week}}</li>
+<li>month {{.Month}}</li>
+</ul>
+<h2>Outages</h2>
+<table>
+<thead><tr><th>start</th><th>end</th><th>duration</th></tr></thead>
+<tbody>
+{{range .Outages}}<tr><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Duration}}</td></tr>
+{{else}}<tr><td colspan="3">No outages.</td></tr>{{end}}</tbody>
+</table>
+<h2>Alerts</h2>
+<table id="alerts">
+<thead><tr><th>time</th><th>name</th><th>state</th><th>message</th></tr></thead>
+<tbody>
+{{range .Alerts}}<tr><td>{{.When}}</td><td>{{.Name}}</td><td>{{.State}}</td><td>{{.Message}}</td></tr>
+{{else}}<tr><td colspan="4">No alerts.</td></tr>{{end}}</tbody>
+</table>
+{{if .ShowInterfaces}}
+<h2>Interfaces</h2>
+{{if .InterfaceNote}}<p class="note-line" id="interfaces-skip">{{.InterfaceNote}}</p>
+{{else}}
+<table id="interfaces">
+<thead><tr><th>interface</th><th>state</th></tr></thead>
+<tbody>
+{{range .Links}}<tr><td>{{.Name}}</td><td>{{.State}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{end}}
+{{range .Sections}}
+<section class="metrics" id="section-{{.ID}}">
+<h2>{{.Title}}</h2>
+{{if .Note}}<p class="note-line">{{.Note}}</p>{{end}}
+{{if .Rows}}
+<table>
+<thead><tr><th>metric</th><th>value</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td>{{.Name}}</td><td>{{.Value}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{if .Traps}}
+<table>
+<thead><tr><th>time</th><th>name</th><th>oid</th><th>varbinds</th></tr></thead>
+<tbody>
+{{range .Traps}}<tr><td>{{.When}}</td><td>{{.Name}}</td><td>{{.OID}}</td><td>{{.Binds}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</section>
+{{end}}
+</main>
+{{template "foot" .}}{{end}}

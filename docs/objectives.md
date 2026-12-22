@@ -478,9 +478,12 @@ Series identity uses the IP as the `target` label value:
   working shape.
 - Traps keep the time-ordered `0x0b` primary key and the source IP
   in the value. Association with a target is source IP equal to the
-  canonical target key. A source index, `source|ts|seq`, would make
-  a target subpage read traps the way logs already read by host.
-  Whether to add that index is open.
+  canonical target key. Settled in O2-4: a source index, `0x0e`
+  `source|ts|seq`, lets a target page read that IP's traps without
+  scanning the whole trap history. Retention deletes those index
+  rows with the traps. The schema marker stays `v0.3.0`. A writable
+  open of an earlier `v0.3.0` development directory rebuilds the
+  index from the stored traps.
 - Alerts keep `0x0a`. `Target` on a target-scoped alert becomes the
   canonical IP. Display uses metadata for the name.
 - Blobs, if a later mapping puts Starlink or another payload on an
@@ -834,17 +837,46 @@ Settled for this slice:
 enables: ping, SNMP, traps, SSH, web checks, and device-specific
 checks when those keys are present.
 
-**Packages.** `internal/web/pages.go`, `internal/web/metrics.go`,
-`internal/web/templates/detail.html`, `internal/web/server.go`.
+**Packages.** `internal/web/pages.go`, `internal/web/target.go`,
+`internal/web/sections.go`, `internal/web/metrics.go`,
+`internal/web/templates/target.html`, `internal/web/server.go`,
+`internal/storage`.
 
-**Depends on.** O2-3. Target subpage URLs. Which collected series,
-traps, outages, and alerts appear on that page.
+**Depends on.** O2-3.
+
+Settled for this slice:
+
+- `/device/<canonical-ip>` is the canonical URL. `/device/<name>`
+  and a nested check name open the same page.
+- The header uses the homepage light decision, so the two pages
+  cannot disagree. The display name is the address when unnamed.
+- Config chooses sections. A configured section with no samples
+  says so. An unconfigured section is absent, even if older series
+  remain. `"ping": false` has no ping section.
+- Ping failure skips SNMP, SSH, and SMART on the page and hides
+  older values. An upstream-down gate skips ping and those later
+  sections. HTTP and DNS checks stay ungated.
+- Traps show when the global listener is on and the target has
+  SNMP or stored traps from its IP. The source index is `0x0e`.
+- Downtime, outages, alerts, and interface state stay on the page.
+  When SNMP is skipped, Interfaces shows the same skip message and
+  does not present stored interface state as current. Host stats
+  and Starlink pages are unchanged. Per-interface graphs are O2-5.
+  `homeGraphs` rendering is O2-6.
 
 **Verification.**
 
 - `detail: a ping-only target shows ping series and hides SNMP`
 - `detail: a target with SNMP and traps shows both sections`
 - `detail: GET` of the accepted IP URL returns 200
+- `detail: a check-only entry has no ping section`
+- `detail: unnamed target uses the address`
+- `detail: configured section with no samples says so`
+- `detail: leftover series stay hidden when the capability is gone`
+- `detail: ping failure skips SNMP and hides old values`
+- `detail: a gated target says so and keeps check results`
+- `detail: traps from another IP do not appear`
+- `integration/web.sh` fetches a target page and checks its sections
 
 #### O2-5 Interface subpage for already-polled series
 
@@ -1045,7 +1077,10 @@ These are undecided. Later work can settle them from this list.
   name.
 - Schema-version marker key and value on the new store.
 - Interface outage key encoding once the device key is an IP.
-- Whether traps gain a source-IP index for target subpages.
+- Whether traps gain a source-IP index for target subpages. Settled
+  in O2-4: the store keeps `0x0e` `source|ts|seq`. Retention deletes
+  those rows. A writable open of an earlier `v0.3.0` development
+  directory rebuilds the index.
 - Whether `target_ip` stays after series identity is the IP.
 - Whether removing a target from config deletes its series ids or
   leaves them for retention.
@@ -1113,9 +1148,14 @@ These are undecided. Later work can settle them from this list.
   panel per target.
 - Homepage graph time-window selector, and the default range.
 - How homepage and subpage sections are chosen from each target's
-  configured capabilities.
+  configured capabilities. Settled for the target page in O2-4:
+  config keys choose ping, SNMP, traps, SSH, SMART, and each named
+  check. Homepage `homeGraphs` rendering is still O2-6.
 - Target subpage URLs once identity is the IP, and which collected
-  series, traps, outages, and alerts appear on that page.
+  series, traps, outages, and alerts appear on that page. Settled
+  in O2-4: `/device/<canonical-ip>` is canonical, `/device/<name>`
+  still opens, and the page shows the configured sections plus
+  downtime, outages, alerts, and interface state.
 - On-demand query: how the operator starts it, timeout and rate
   limit, and whether scheduled SNMP polling of configured
   interfaces continues beside the scan.

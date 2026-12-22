@@ -41,6 +41,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: scans visit logs, alerts, and traps in time order", testScan},
 		{"store: an outage with start, end, and duration is listed for its target", testOutage},
 		{"store: an alert and a trap round-trip", testAlertAndTrap},
+		{"trap index: a source lookup returns traps for that IP", testTrapSourceIndex},
 		{"store: concurrent appends keep every sample", testConcurrent},
 		{"store: a blob round-trips and retention drops old payloads", testBlob},
 		{"conformance: a new store writes the schema marker and accepts IP-labeled series", testSchemaAndIPSeries},
@@ -605,6 +606,52 @@ func testAlertAndTrap(t *testing.T, s storage.Store) {
 	}
 }
 
+func testTrapSourceIndex(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	if err := s.AppendTraps(ctx, []model.TrapEvent{
+		{Time: at(17, 1, 0), Source: "192.0.2.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
+		{Time: at(17, 2, 0), Source: "198.51.100.20", OID: "1.3.6.1.6.3.1.1.5.1", Name: "coldStart"},
+		{Time: at(17, 3, 0), Source: "::ffff:192.0.2.1", OID: "1.3.6.1.6.3.1.1.5.4", Name: "linkUp"},
+		{Time: at(17, 4, 0), Source: "192.0.2.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QueryTrapsBySource(ctx, "192.0.2.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Name != "linkDown" || got[1].Name != "linkUp" || got[2].Name != "linkDown" {
+		t.Fatalf("source traps = %+v", got)
+	}
+	if got[0].Source != "192.0.2.1" || got[1].Source != "192.0.2.1" {
+		t.Fatalf("canonical source = %+v", got)
+	}
+	limited, err := s.QueryTrapsBySource(ctx, "::ffff:192.0.2.1", time.Time{}, time.Time{}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limited) != 2 || limited[0].Time != at(17, 4, 0) || limited[1].Time != at(17, 3, 0) {
+		t.Fatalf("limited = %+v", limited)
+	}
+	other, err := s.QueryTrapsBySource(ctx, "198.51.100.20", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 1 || other[0].Name != "coldStart" {
+		t.Fatalf("other = %+v", other)
+	}
+	if err := s.Retain(ctx, at(17, 3, 0), at(17, 3, 0)); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := s.QueryTrapsBySource(ctx, "192.0.2.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 2 || kept[0].Time != at(17, 4, 0) || kept[1].Time != at(17, 3, 0) {
+		t.Fatalf("after retain = %+v", kept)
+	}
+}
+
 func testConcurrent(t *testing.T, s storage.Store) {
 	ctx := context.Background()
 	const n = 8
@@ -873,6 +920,13 @@ func testRetainIPKeyed(t *testing.T, s storage.Store) {
 	}
 	if len(traps) != 1 || traps[0].Name != "linkUp" || traps[0].Source != "192.0.2.1" {
 		t.Fatalf("traps = %+v", traps)
+	}
+	bySource, err := s.QueryTrapsBySource(ctx, "192.0.2.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bySource) != 1 || bySource[0].Name != "linkUp" {
+		t.Fatalf("source index after retain = %+v", bySource)
 	}
 	meta, ok, err := s.GetTargetMeta(ctx, "192.0.2.1")
 	if err != nil || !ok || meta.Name != "gateway" {

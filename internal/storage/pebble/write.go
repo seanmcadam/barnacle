@@ -240,6 +240,9 @@ func (d *DB) Retain(ctx context.Context, samplesHorizon, eventsHorizon time.Time
 	if err := d.deleteLogIndex(eventsHorizon.UnixNano()); err != nil {
 		return err
 	}
+	if err := d.deleteTrapIndex(eventsHorizon.UnixNano()); err != nil {
+		return err
+	}
 	b := d.pdb.NewBatch()
 	if err := d.deleteSamples(b, samplesHorizon.UnixNano()); err != nil {
 		_ = b.Close()
@@ -611,7 +614,16 @@ func (d *DB) AppendTraps(ctx context.Context, traps []model.TrapEvent) error {
 			if err != nil {
 				return err
 			}
-			if err := b.Set(trapKey(trap.Time.UnixNano(), seq+uint64(i)), val, nil); err != nil {
+			ts := trap.Time.UnixNano()
+			nseq := seq + uint64(i)
+			if err := b.Set(trapKey(ts, nseq), val, nil); err != nil {
+				return err
+			}
+			idx, err := trapIndexKey(trap.Source, ts, nseq)
+			if err != nil {
+				return err
+			}
+			if err := b.Set(idx, append([]byte(nil), val...), nil); err != nil {
 				return err
 			}
 		}

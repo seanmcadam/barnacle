@@ -73,4 +73,32 @@ if printf '%s\n' "$home" | grep -q 'id="devices"'; then
 fi
 # Existing name URLs still open. The light itself links by IP when it has one.
 curl -fsS "http://${addr}/device/blackhole" | grep -q 'blackhole'
-curl -fsS "http://${addr}/device/192.0.2.1" >/dev/null
+page="$(curl -fsS "http://${addr}/device/192.0.2.1")"
+printf '%s\n' "$page" | grep -q 'blackhole'
+printf '%s\n' "$page" | grep -q 'id="section-ping"'
+printf '%s\n' "$page" | grep -q 'id="section-snmp"'
+printf '%s\n' "$page" | grep -q '192.0.2.1'
+# blackhole is down, so SNMP and Interfaces are skipped rather than
+# showing the last stored interface state.
+printf '%s\n' "$page" | grep -q 'Skipped because ping failed'
+if printf '%s\n' "$page" | grep -q 'id="interfaces"'; then
+  echo "down target still showed interface states" >&2
+  printf '%s\n' "$page" >&2
+  exit 1
+fi
+# Ping-only answer host has no SNMP section.
+up_page="$(curl -fsS "http://${addr}/device/up")"
+printf '%s\n' "$up_page" | grep -q 'id="section-ping"'
+if printf '%s\n' "$up_page" | grep -q 'id="section-snmp"'; then
+  echo "ping-only target page showed SNMP" >&2
+  printf '%s\n' "$up_page" >&2
+  exit 1
+fi
+# Nested checks keep their own sections. Check-only units are not pinged.
+resolver="$(curl -fsS "http://${addr}/device/resolver")"
+printf '%s\n' "$resolver" | grep -q 'id="section-check-resolver"'
+if printf '%s\n' "$resolver" | grep -q 'id="section-ping"'; then
+  echo "check-only target page showed ping" >&2
+  printf '%s\n' "$resolver" >&2
+  exit 1
+fi

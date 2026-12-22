@@ -100,13 +100,16 @@ func TestCheckDetailSections(t *testing.T) {
 	}
 	h := f.handler(t)
 	dnsPage := mustOK(t, h, "/device/resolver")
-	for _, part := range []string{`id="metrics-DNS"`, "lookup ms", "4.5", ">pass<"} {
+	for _, part := range []string{`id="section-check-resolver"`, "lookup ms", "4.5", ">pass<"} {
 		if !strings.Contains(dnsPage, part) {
 			t.Fatalf("dns detail missing %q\n%s", part, dnsPage)
 		}
 	}
+	if strings.Contains(dnsPage, `id="section-ping"`) {
+		t.Fatalf("check-only page showed ping\n%s", dnsPage)
+	}
 	httpPage := mustOK(t, h, "/device/wiki")
-	for _, part := range []string{`id="metrics-HTTP"`, "total ms", "12.5", "status", "200", "certificate days", "30", ">valid<"} {
+	for _, part := range []string{`id="section-check-wiki"`, "total ms", "12.5", "status", "200", "certificate days", "30", ">valid<"} {
 		if !strings.Contains(httpPage, part) {
 			t.Fatalf("http detail missing %q\n%s", part, httpPage)
 		}
@@ -125,6 +128,8 @@ func TestDeviceCollectorMetrics(t *testing.T) {
 	f.cfg.Targets = []config.Target{{
 		Name: "router", Address: "192.0.2.10", Display: config.DisplayGraph,
 		DownAfter: 1, UpAfter: 1,
+		SNMP: &config.SNMP{Interfaces: []config.Interface{{Name: "eth0"}}},
+		SSH:  &config.SSH{User: "monitor", SMART: &config.SMART{Enabled: true}},
 	}}
 	f.sample(t, "router", now, 0)
 	err := f.store.AppendSamples(context.Background(), []model.Sample{
@@ -142,11 +147,10 @@ func TestDeviceCollectorMetrics(t *testing.T) {
 	body := mustOK(t, f.handler(t), "/device/router")
 	for _, part := range []string{
 		`<p class="mode">Graph</p>`,
-		`id="metrics-SSH"`, "load 1m", "1.25", "cpu percent", ">37<", "memory used bytes", "4096",
-		`id="metrics-SNMP"`, "in octets/s eth0", "2048",
-		`id="metrics-SMART"`, "smart temperature celsius sda", "41", ">pass<",
-		`id="metrics-Host"`, ">12<",
-		`id="metrics-Ping"`,
+		`id="section-ssh"`, "load 1m", "1.25", "cpu percent", ">37<", "memory used bytes", "4096",
+		`id="section-snmp"`, "in octets/s eth0", "2048",
+		`id="section-smart"`, "smart temperature celsius sda", "41", ">pass<",
+		`id="section-ping"`,
 	} {
 		if !strings.Contains(body, part) {
 			t.Fatalf("missing %q\n%s", part, body)
@@ -154,6 +158,9 @@ func TestDeviceCollectorMetrics(t *testing.T) {
 	}
 	if strings.Contains(body, `<p class="mode">Status</p>`) {
 		t.Fatalf("detail hardcoded Status\n%s", body)
+	}
+	if strings.Contains(body, `id="section-host"`) || strings.Contains(body, ">12<") {
+		t.Fatalf("unconfigured host series leaked onto the target page\n%s", body)
 	}
 }
 
