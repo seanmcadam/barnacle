@@ -30,7 +30,11 @@ const (
 	// SchemaVersion is the marker a new IP-keyed store writes on create.
 	// Open refuses a directory whose marker is missing or different, so a
 	// pre-v0.3.0 data directory is not read as the new layout.
-	SchemaVersion = "v0.3.0"
+	// Development directories written before DNS and HTTP series carried
+	// a check label used "v0.3.0". Those shared series must not mix with
+	// the per-check layout, so the marker changed and there is no
+	// migration. v0.3.0 itself is unreleased.
+	SchemaVersion = "v0.3.0-checks"
 )
 
 // SeriesID is the stable id of one series. It is assigned from the metric

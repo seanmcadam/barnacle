@@ -193,6 +193,24 @@ func TestSchemaOpen(t *testing.T) {
 			t.Fatalf("read-only error %q", err)
 		}
 	})
+	t.Run("open: a v0.3.0 development directory is refused so shared check series cannot mix", func(t *testing.T) {
+		dir := t.TempDir()
+		db, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		overwriteSchema(t, dir, "v0.3.0")
+		_, err = Open(dir)
+		if err == nil {
+			t.Fatal("v0.3.0 development store opened")
+		}
+		if !strings.Contains(err.Error(), "incompatible") || !strings.Contains(err.Error(), "v0.3.0") {
+			t.Fatalf("error %q", err)
+		}
+	})
 	t.Run("open: a different schema marker is refused", func(t *testing.T) {
 		dir := t.TempDir()
 		db, err := Open(dir)

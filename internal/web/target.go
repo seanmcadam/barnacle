@@ -78,6 +78,13 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 		if err != nil {
 			return targetView{}, err
 		}
+		for _, check := range target.Checks {
+			rows, err := s.store.ListOutages(ctx, model.CheckTarget(key, check.Identity()))
+			if err != nil {
+				return targetView{}, err
+			}
+			outages = append(outages, rows...)
+		}
 	}
 	gated, since, err := s.targetGate(ctx, cfg, key)
 	if err != nil {
@@ -291,6 +298,9 @@ func (s *Server) sectionRows(ctx context.Context, choice sectionChoice, key stri
 		if labelValue(item, model.LabelTarget) != key {
 			continue
 		}
+		if choice.Kind == sectionCheck && labelValue(item, model.LabelCheck) != choice.CheckID {
+			continue
+		}
 		if !sectionMetric(choice, item.Name) {
 			continue
 		}
@@ -324,7 +334,7 @@ func (s *Server) checkStateRow(ctx context.Context, choice sectionChoice, key st
 		failAt = 0
 	}
 	window := s.interval() * freshIntervals
-	sample, ok, err := s.latestSample(ctx, key, series, now.Add(-window), now.Add(time.Second))
+	sample, ok, err := s.latestCheckSample(ctx, key, choice.CheckID, series, now.Add(-window), now.Add(time.Second))
 	if err != nil {
 		return metricRow{}, err
 	}
@@ -419,13 +429,21 @@ func (s *Server) newestOutages(outages []model.Outage, now time.Time) ([]outageR
 	return rows, nil
 }
 
+func alertOnTarget(alertTarget, key string) bool {
+	if alertTarget == key {
+		return true
+	}
+	device, _, ok := model.SplitCheckTarget(alertTarget)
+	return ok && device == key
+}
+
 func (s *Server) targetAlerts(alerts []model.Alert, key string) ([]alertRow, error) {
 	if key == "" {
 		return nil, nil
 	}
 	var matched []model.Alert
 	for _, al := range alerts {
-		if al.Target == key {
+		if alertOnTarget(al.Target, key) {
 			matched = append(matched, al)
 		}
 	}

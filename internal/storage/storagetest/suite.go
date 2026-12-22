@@ -48,6 +48,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"conformance: rename of display-name metadata leaves series ids unchanged", testTargetMetaRename},
 		{"outage: ListOutages on a canonical IP returns that IP's rows", testOutageCanonicalIP},
 		{"store: Retain keeps an open IP outage and DeleteRanges time-ordered events", testRetainIPKeyed},
+		{"store: check-labeled series roll up, retain, and keep separate outages", testCheckLabeledSeries},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -931,6 +932,78 @@ func testRetainIPKeyed(t *testing.T, s storage.Store) {
 	meta, ok, err := s.GetTargetMeta(ctx, "192.0.2.1")
 	if err != nil || !ok || meta.Name != "gateway" {
 		t.Fatalf("metadata after retain = %+v ok=%v err=%v", meta, ok, err)
+	}
+}
+
+func testCheckLabeledSeries(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	admin := model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{
+		{Name: model.LabelTarget, Value: "192.0.2.1"},
+		{Name: model.LabelCheck, Value: "admin"},
+	}}
+	docs := model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{
+		{Name: model.LabelTarget, Value: "192.0.2.1"},
+		{Name: model.LabelCheck, Value: "docs"},
+	}}
+	if err := s.AppendSamples(ctx, []model.Sample{
+		{Series: admin, Time: at(16, 0, 0), Value: 1},
+		{Series: admin, Time: at(18, 0, 0), Value: 1},
+		{Series: docs, Time: at(16, 0, 0), Value: 0},
+		{Series: docs, Time: at(18, 0, 0), Value: 0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adminID, err := s.SeriesID(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docsID, err := s.SeriesID(ctx, docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adminID == 0 || docsID == 0 || adminID == docsID {
+		t.Fatalf("series ids admin=%d docs=%d", adminID, docsID)
+	}
+	rolls, err := s.QueryRollup(ctx, docs, at(16, 0, 0), at(19, 0, 0), storage.Rollup1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rolls) == 0 {
+		t.Fatal("check-labeled series wrote no rollup")
+	}
+	if err := s.PutOutage(ctx, model.Outage{Target: model.CheckTarget("192.0.2.1", "docs"), Start: at(16, 30, 0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Retain(ctx, at(17, 0, 0), at(17, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QuerySamples(ctx, admin, at(15, 0, 0), at(19, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Value != 1 {
+		t.Fatalf("admin after retain = %+v", got)
+	}
+	other, err := s.QuerySamples(ctx, docs, at(15, 0, 0), at(19, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 1 || other[0].Value != 0 {
+		t.Fatalf("docs after retain = %+v", other)
+	}
+	outages, err := s.ListOutages(ctx, model.CheckTarget("192.0.2.1", "docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outages) != 1 || !outages[0].End.IsZero() {
+		t.Fatalf("open check outage = %+v", outages)
+	}
+	device, err := s.ListOutages(ctx, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(device) != 0 {
+		t.Fatalf("device outages = %+v", device)
 	}
 }
 

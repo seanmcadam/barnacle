@@ -65,6 +65,7 @@ type homeSeriesLegend struct {
 	Target string
 	Metric string
 	Iface  string
+	Check  string
 }
 
 type homeGraphPanel struct {
@@ -200,6 +201,7 @@ func (s *Server) homeGraphPanel(ctx context.Context, cfg config.Config, graph co
 	}
 	built := make([]seriesView, 0, len(graph.Series))
 	anySamples := false
+	var notes []string
 	for i, item := range graph.Series {
 		series := s.homeSeriesView(cfg, item)
 		style := panelLineStyle(i)
@@ -213,7 +215,12 @@ func (s *Server) homeGraphPanel(ctx context.Context, cfg config.Config, graph co
 			Target: series.Target,
 			Metric: series.Metric,
 			Iface:  series.Interface,
+			Check:  series.Check,
 		})
+		if series.Check == "" && (strings.Contains(series.Legend, "needs check") || strings.Contains(series.Legend, "is not a matching check")) {
+			notes = append(notes, series.Legend)
+			continue
+		}
 		has, err := s.seriesHasSamples(ctx, series, start, end)
 		if err != nil {
 			return homeGraphPanel{}, false, err
@@ -222,8 +229,15 @@ func (s *Server) homeGraphPanel(ctx context.Context, cfg config.Config, graph co
 			anySamples = true
 		}
 	}
+	if len(notes) > 0 {
+		panel.UnitNote = strings.Join(notes, " ")
+	}
 	if !anySamples {
-		panel.Empty = noRangeSamples
+		if panel.UnitNote != "" {
+			panel.Empty = panel.UnitNote
+		} else {
+			panel.Empty = noRangeSamples
+		}
 		return panel, false, nil
 	}
 	units := splitSeriesByUnit(built)
@@ -244,22 +258,89 @@ func (s *Server) homeSeriesView(cfg config.Config, item config.HomeSeries) serie
 		display = homeTargetName(target)
 		key = s.pageKey(target.Address)
 	}
+	check, checkNote := resolveHomeCheck(target, ok, item)
 	legend := display + " " + item.Metric
 	if item.Interface != "" {
 		legend = display + " " + item.Interface + " " + item.Metric
 	}
+	if check != "" {
+		legend = display + " " + check + " " + item.Metric
+	}
+	if checkNote != "" {
+		legend = checkNote
+	}
 	query := item.Metric + `{target="` + promEscape(key) + `"}`
 	if item.Interface != "" {
 		query = item.Metric + `{interface="` + promEscape(item.Interface) + `",target="` + promEscape(key) + `"}`
+	}
+	if check != "" {
+		query = item.Metric + `{check="` + promEscape(check) + `",target="` + promEscape(key) + `"}`
 	}
 	return seriesView{
 		Legend:    legend,
 		Target:    key,
 		Metric:    item.Metric,
 		Interface: item.Interface,
+		Check:     check,
 		Role:      homeSeriesRole(item.Metric),
 		Query:     query,
 	}
+}
+
+// resolveHomeCheck picks the check label for a homepage DNS or HTTP
+// series. An explicit check wins. One matching check is used when the
+// field is omitted. An ambiguous saved series returns a visible note
+// and no check, so boot still draws the rest of the page.
+func resolveHomeCheck(target config.Target, found bool, item config.HomeSeries) (check, note string) {
+	if !found {
+		return strings.TrimSpace(item.Check), ""
+	}
+	want := strings.TrimSpace(item.Check)
+	matches := homeMatchingChecks(target, item.Metric)
+	if len(matches) == 0 && want == "" {
+		return "", ""
+	}
+	if want != "" {
+		for _, candidate := range matches {
+			if candidate.Identity() == want || strings.TrimSpace(candidate.Name) == want {
+				return candidate.Identity(), ""
+			}
+		}
+		return "", "homeGraphs check " + want + " is not a matching check on " + item.Target
+	}
+	switch len(matches) {
+	case 0:
+		return "", ""
+	case 1:
+		return matches[0].Identity(), ""
+	default:
+		choices := make([]string, 0, len(matches))
+		for _, candidate := range matches {
+			choices = append(choices, candidate.Identity())
+		}
+		return "", "homeGraphs series " + item.Metric + " on " + item.Target + " needs check; choices: " + strings.Join(choices, ", ")
+	}
+}
+
+func homeMatchingChecks(target config.Target, metric string) []config.Check {
+	var kind string
+	switch {
+	case strings.HasPrefix(metric, "dns_"):
+		kind = config.KindDNS
+	case strings.HasPrefix(metric, "http_"):
+		kind = config.KindHTTP
+	case metric == model.MetricProbeFail:
+		kind = ""
+	default:
+		return nil
+	}
+	var out []config.Check
+	for _, check := range target.Checks {
+		if kind == "" || check.Kind == kind {
+			out = append(out, check)
+		}
+	}
+	return out
 }
 
 func homeTargetName(target config.Target) string {
@@ -318,6 +399,9 @@ func (s *Server) seriesHasSamples(ctx context.Context, series seriesView, start,
 	labels := []model.Label{{Name: model.LabelTarget, Value: series.Target}}
 	if series.Interface != "" {
 		labels = append(labels, model.Label{Name: model.LabelInterface, Value: series.Interface})
+	}
+	if series.Check != "" {
+		labels = append(labels, model.Label{Name: model.LabelCheck, Value: series.Check})
 	}
 	samples, err := s.store.QuerySamples(ctx, model.Series{Name: series.Metric, Labels: labels}, start, end)
 	if err != nil {

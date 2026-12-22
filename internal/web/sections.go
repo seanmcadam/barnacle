@@ -37,14 +37,16 @@ type sectionInput struct {
 type namedCheck struct {
 	Name string
 	Kind string
+	ID   string
 }
 
 // sectionChoice is one section the target page should render.
-// Check sections carry the configured check name and kind.
+// Check sections carry the configured check name, kind, and identity.
 type sectionChoice struct {
 	Kind      string
 	CheckName string
 	CheckKind string
+	CheckID   string
 }
 
 // targetSections chooses the capability sections for one target entry.
@@ -73,10 +75,17 @@ func targetSections(in sectionInput) []sectionChoice {
 	for _, check := range in.Checks {
 		name := strings.TrimSpace(check.Name)
 		kind := strings.TrimSpace(check.Kind)
-		if name == "" && kind == "" {
+		id := strings.TrimSpace(check.ID)
+		if id == "" {
+			id = name
+		}
+		if name == "" && kind == "" && id == "" {
 			continue
 		}
-		out = append(out, sectionChoice{Kind: sectionCheck, CheckName: name, CheckKind: kind})
+		if name == "" {
+			name = id
+		}
+		out = append(out, sectionChoice{Kind: sectionCheck, CheckName: name, CheckKind: kind, CheckID: id})
 	}
 	return out
 }
@@ -93,7 +102,7 @@ func sectionInputFrom(target config.Target, trapsOn, storedTraps bool) sectionIn
 		in.SMART = true
 	}
 	for _, check := range target.Checks {
-		in.Checks = append(in.Checks, namedCheck{Name: check.Name, Kind: check.Kind})
+		in.Checks = append(in.Checks, namedCheck{Name: check.Name, Kind: check.Kind, ID: check.Identity()})
 	}
 	return in
 }

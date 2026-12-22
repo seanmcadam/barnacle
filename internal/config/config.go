@@ -403,10 +403,14 @@ type HomeGraph struct {
 // HomeSeries is one line on a homepage graph.
 // Target is a configured target's name, address, or canonical IP.
 // Interface is set for an interface series and omitted otherwise.
+// Check selects one DNS or HTTP check on that target. It is omitted
+// when the series is not a check metric, or when the target has
+// exactly one matching check.
 type HomeSeries struct {
 	Target    string `json:"target"`
 	Metric    string `json:"metric"`
 	Interface string `json:"interface,omitempty"`
+	Check     string `json:"check,omitempty"`
 }
 
 // SNMP is one agent. Bandwidth thresholds are octets per second.
@@ -478,8 +482,10 @@ type Host struct {
 // stores probe_fail and alerts, and the tile stays up.
 // Slow is total response time in milliseconds. CertDays is days of
 // certificate life remaining, and a smaller number is worse.
+// Name is optional. Identity is the series label: the configured name,
+// or a deterministic value from the check fields when the name is empty.
 type Check struct {
-	Name      string `json:"name"`
+	Name      string `json:"name,omitempty"`
 	Kind      string `json:"kind"`
 	Display   string `json:"display"`
 	Liveness  bool   `json:"liveness"`
@@ -526,6 +532,9 @@ type Monitor struct {
 	Kind      string
 	Address   string
 	DependsOn string
+	// Check is the DNS or HTTP check identity. Empty for ping, host,
+	// and Starlink monitors.
+	Check string
 }
 
 // Threshold is a higher-is-worse warn and critical pair.
@@ -743,7 +752,7 @@ func (c Config) Monitors() []Monitor {
 		if display == "" {
 			display = DisplayStatus
 		}
-		out = append(out, Monitor{Name: check.Name, Display: display, Kind: check.Kind, Address: checkHost(check)})
+		out = append(out, Monitor{Name: check.CollectorName(), Display: display, Kind: check.Kind, Address: checkHost(check), Check: check.Identity()})
 	}
 	if c.Host.Enabled {
 		out = append(out, Monitor{Name: HostName, Display: DisplayStatus, Kind: KindHost})
@@ -879,7 +888,7 @@ func Unmarshal(data []byte) (Config, error) {
 		return Config{}, err
 	}
 	cfg.prepare()
-	if err := cfg.validate(); err != nil {
+	if err := cfg.validateLoad(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -893,7 +902,7 @@ func UnmarshalBundle(data []byte) (Bundle, error) {
 		return Bundle{}, err
 	}
 	b.prepare()
-	if err := b.validate(); err != nil {
+	if err := b.validateLoad(); err != nil {
 		return Bundle{}, err
 	}
 	if b.Keys != nil {
@@ -1387,17 +1396,32 @@ func (c Config) validate() error {
 				return err
 			}
 		}
+		seenCheck := make(map[string]string, len(target.Checks))
 		for _, check := range target.Checks {
-			if err := validTargetName(check.Name); err != nil {
-				return err
+			if check.Name != "" {
+				if err := validTargetName(check.Name); err != nil {
+					return err
+				}
+				if _, ok := seenTarget[check.Name]; ok {
+					return fmt.Errorf("config: duplicate target %q", check.Name)
+				}
+				seenTarget[check.Name] = struct{}{}
 			}
-			if _, ok := seenTarget[check.Name]; ok {
-				return fmt.Errorf("config: duplicate target %q", check.Name)
-			}
-			seenTarget[check.Name] = struct{}{}
 			if err := check.validate(); err != nil {
 				return err
 			}
+			id := check.Identity()
+			if id == "" {
+				return fmt.Errorf("config: check on %s has no identity", label)
+			}
+			if strings.Contains(id, "\x1e") {
+				return fmt.Errorf("config: check identity %q is not usable", id)
+			}
+			key := check.Kind + "\x00" + id
+			if prev, ok := seenCheck[key]; ok {
+				return fmt.Errorf("config: %s checks %q and %q on %s share identity %q", check.Kind, prev, checkLabel(check), label, id)
+			}
+			seenCheck[key] = checkLabel(check)
 		}
 	}
 	if err := c.validateDependsOn(); err != nil {
@@ -1445,7 +1469,21 @@ func (c Config) validate() error {
 		}
 		seenRule[rule.Name] = struct{}{}
 	}
-	if err := c.HomeGraphs.validate(c.Targets); err != nil {
+	if err := c.HomeGraphs.validate(c.Targets, true); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateLoad is validate, except an ambiguous homeGraphs check series
+// is left for the homepage to report. A saved file from before the
+// check field existed must not stop boot.
+func (c Config) validateLoad() error {
+	if err := c.validate(); err != nil {
+		var amb *HomeGraphAmbiguousError
+		if errors.As(err, &amb) {
+			return c.HomeGraphs.validate(c.Targets, false)
+		}
 		return err
 	}
 	return nil
@@ -1471,7 +1509,7 @@ func (c *Config) prepareHomeGraphs() {
 	}
 }
 
-func (h *HomeGraphs) validate(targets []Target) error {
+func (h *HomeGraphs) validate(targets []Target, strictCheck bool) error {
 	if h == nil {
 		return nil
 	}
@@ -1497,6 +1535,9 @@ func (h *HomeGraphs) validate(targets []Target) error {
 						return fmt.Errorf("config: homeGraphs %w", err)
 					}
 				}
+				if err := validateHomeSeriesCheck(targets, series, strictCheck); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -1510,9 +1551,14 @@ func (h *HomeGraphs) validate(targets []Target) error {
 }
 
 func seriesTargetKnown(targets []Target, ref string) bool {
+	_, ok := findSeriesTarget(targets, ref)
+	return ok
+}
+
+func findSeriesTarget(targets []Target, ref string) (Target, bool) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return false
+		return Target{}, false
 	}
 	want := ""
 	if ip, err := model.CanonicalIP(ref); err == nil {
@@ -1520,16 +1566,97 @@ func seriesTargetKnown(targets []Target, ref string) bool {
 	}
 	for _, target := range targets {
 		if target.ScheduleName() == ref || target.Name == ref || strings.TrimSpace(target.Address) == ref {
-			return true
+			return target, true
 		}
 		if want == "" {
 			continue
 		}
 		if ip, err := model.CanonicalIP(strings.TrimSpace(target.Address)); err == nil && ip == want {
-			return true
+			return target, true
 		}
 	}
-	return false
+	return Target{}, false
+}
+
+func checkLabel(check Check) string {
+	if name := strings.TrimSpace(check.Name); name != "" {
+		return name
+	}
+	return check.Identity()
+}
+
+func checkMetricKind(metric string) string {
+	switch {
+	case strings.HasPrefix(metric, "dns_"):
+		return KindDNS
+	case strings.HasPrefix(metric, "http_"):
+		return KindHTTP
+	case metric == "probe_fail":
+		return ""
+	default:
+		return "none"
+	}
+}
+
+func matchingChecks(target Target, metric string) []Check {
+	kind := checkMetricKind(metric)
+	if kind == "none" {
+		return nil
+	}
+	var out []Check
+	for _, check := range target.Checks {
+		if kind == "" || check.Kind == kind {
+			out = append(out, check)
+		}
+	}
+	return out
+}
+
+func validateHomeSeriesCheck(targets []Target, series HomeSeries, strict bool) error {
+	check := strings.TrimSpace(series.Check)
+	kind := checkMetricKind(series.Metric)
+	if kind == "none" {
+		if check != "" {
+			return fmt.Errorf("config: homeGraphs series %s is not a DNS or HTTP metric", series.Metric)
+		}
+		return nil
+	}
+	target, ok := findSeriesTarget(targets, series.Target)
+	if !ok {
+		return nil
+	}
+	matches := matchingChecks(target, series.Metric)
+	if check != "" {
+		for _, candidate := range matches {
+			if candidate.Identity() == check || strings.TrimSpace(candidate.Name) == check {
+				return nil
+			}
+		}
+		choices := checkChoices(matches)
+		if len(choices) == 0 {
+			return fmt.Errorf("config: homeGraphs check %q is not a matching check on %s", check, series.Target)
+		}
+		return fmt.Errorf("config: homeGraphs check %q is not a matching check on %s; choices: %s", check, series.Target, strings.Join(choices, ", "))
+	}
+	switch len(matches) {
+	case 0:
+		return fmt.Errorf("config: homeGraphs series %s on %s has no matching check", series.Metric, series.Target)
+	case 1:
+		return nil
+	default:
+		if !strict {
+			return nil
+		}
+		return &HomeGraphAmbiguousError{Target: series.Target, Metric: series.Metric, Choices: checkChoices(matches)}
+	}
+}
+
+func checkChoices(checks []Check) []string {
+	out := make([]string, 0, len(checks))
+	for _, check := range checks {
+		out = append(out, check.Identity())
+	}
+	return out
 }
 
 func (s *Syslog) prepare() {

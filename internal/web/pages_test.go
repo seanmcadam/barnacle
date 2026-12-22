@@ -83,14 +83,14 @@ func TestCheckDetailSections(t *testing.T) {
 	f.cfg.SetCheck(config.Check{Name: "wiki", Kind: config.KindHTTP, URL: "https://192.0.2.80/", Timeout: "5s", Status: []int{200}})
 	f.cfg.Host.Enabled = true
 	err := f.store.AppendSamples(context.Background(), []model.Sample{
-		{Series: model.Series{Name: model.MetricDNSLookup, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}}}, Time: now, Value: 4.5},
-		{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}}}, Time: now, Value: 1},
-		{Series: model.Series{Name: model.MetricProbeFail, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}}}, Time: now, Value: 0},
-		{Series: model.Series{Name: model.MetricHTTPTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 12.5},
-		{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 200},
-		{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 1},
-		{Series: model.Series{Name: model.MetricHTTPCertDays, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 30},
-		{Series: model.Series{Name: model.MetricHTTPCertValid, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricDNSLookup, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}, {Name: model.LabelCheck, Value: "resolver"}}}, Time: now, Value: 4.5},
+		{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}, {Name: model.LabelCheck, Value: "resolver"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricProbeFail, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}, {Name: model.LabelCheck, Value: "resolver"}}}, Time: now, Value: 0},
+		{Series: model.Series{Name: model.MetricHTTPTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}, {Name: model.LabelCheck, Value: "wiki"}}}, Time: now, Value: 12.5},
+		{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}, {Name: model.LabelCheck, Value: "wiki"}}}, Time: now, Value: 200},
+		{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}, {Name: model.LabelCheck, Value: "wiki"}}}, Time: now, Value: 1},
+		{Series: model.Series{Name: model.MetricHTTPCertDays, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}, {Name: model.LabelCheck, Value: "wiki"}}}, Time: now, Value: 30},
+		{Series: model.Series{Name: model.MetricHTTPCertValid, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}, {Name: model.LabelCheck, Value: "wiki"}}}, Time: now, Value: 1},
 		{Series: model.Series{Name: model.MetricHostCPU, Labels: []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}}}, Time: now, Value: 4},
 		{Series: model.Series{Name: model.MetricHostTemp, Labels: []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}, {Name: model.LabelZone, Value: "cpu-thermal"}}}, Time: now, Value: 47.5},
 		{Series: model.Series{Name: model.MetricHostMemTotal, Labels: []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}}}, Time: now, Value: 16777216},

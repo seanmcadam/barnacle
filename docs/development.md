@@ -40,9 +40,17 @@ after you replace the active file by hand.
 Each target is one entry, keyed by its address. Ping, SNMP, SSH, and
 the DNS and HTTP checks for that address live on the entry. `name` is
 optional; when it is missing, the address is the name used by
-`/device` URLs, the scheduler, and logs. `dependsOn` is one canonical
+`/device` URLs, the scheduler, and logs. A check `name` is also
+optional. DNS and HTTP series use `{target="<canonical-ip>", check="<identity>"}`.
+The identity is the configured check name. An unnamed check uses its
+URL for HTTP, or `query type` plus the expected answer when one is
+set for DNS. Two checks of the same kind on one target cannot share
+that identity. Ping, SNMP, SSH, and host series keep `{target="<canonical-ip>"}`
+and the labels they already had. `dependsOn` is one canonical
 IP and is omitted when there is no parent. A unit that is not pinged
 stores `"ping": false`. Homepage graph groups live in `homeGraphs`.
+A DNS or HTTP series may set `check`. When `check` is omitted and the
+target has exactly one matching check, that check is used.
 Host stats, Starlink, syslog, retention, and the trap listener stay
 top-level. A `v0.2.0` file with separate `targets` and `checks` still
 loads. Loading does not rewrite the file. The next save writes the

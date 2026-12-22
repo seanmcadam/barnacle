@@ -106,7 +106,34 @@ func pingedLight(in lightInput) lightResult {
 	if len(reasons) > 0 {
 		return lightResult{Tone: toneYellow, Reason: yellowReason(in, reasons), Detail: strings.Join(reasons, "; ")}
 	}
+	if missing := unknownCheckResult(in.Checks); missing.Tone != "" {
+		return missing
+	}
 	return lightResult{Tone: toneGreen, Reason: reasonUp, Detail: "up"}
+}
+
+func unknownCheckResult(checks []lightCheck) lightResult {
+	unknown := false
+	stale := false
+	for _, check := range checks {
+		if check.Kind == "snmp" {
+			continue
+		}
+		if check.Known {
+			continue
+		}
+		unknown = true
+		if check.Stale {
+			stale = true
+		}
+	}
+	if !unknown {
+		return lightResult{}
+	}
+	if stale {
+		return lightResult{Tone: toneUnknown, Reason: reasonStale, Detail: "stale"}
+	}
+	return lightResult{Tone: toneUnknown, Reason: reasonNoData, Detail: "no data"}
 }
 
 func checkOnlyLight(in lightInput) lightResult {

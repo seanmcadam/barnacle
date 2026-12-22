@@ -1,7 +1,7 @@
 {
   "uid": "barnacle",
   "title": "Barnacle",
-  "description": "MRTG-style traffic for 1 day, 7 days, 30 days, and 1 year. Inbound is an area, outbound is a line, and the legend shows max, avg, and current.",
+  "description": "MRTG-style traffic for 1 day, 7 days, 30 days, and 1 year. Inbound is an area, outbound is a line, and the legend shows max, avg, and current. Interface series stay labeled by target and interface. DNS and HTTP checks add a check label.",
   "schemaVersion": 39,
   "version": 1,
   "timezone": "utc",

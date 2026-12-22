@@ -573,7 +573,7 @@ func TestHomeLights(t *testing.T) {
 		f.target("gw", "192.0.2.1")
 		f.cfg.Targets[0].Checks = []config.Check{{Name: "admin", Kind: config.KindHTTP, URL: "http://192.0.2.1/admin"}}
 		f.sample(t, "gw", now, 0)
-		f.metric(t, "gw", model.MetricHTTPOK, now, 0)
+		f.checkMetric(t, "gw", "admin", model.MetricHTTPOK, now, 0)
 		light := lightByName(mustOK(t, f.handler(t), "/"), "gw")
 		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "admin http failing") {
 			t.Fatalf("light %s", light)
@@ -588,7 +588,7 @@ func TestHomeLights(t *testing.T) {
 		f.target("gw", "192.0.2.1")
 		f.cfg.Targets[0].Checks = []config.Check{{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.1", Query: "example.com"}}
 		f.sample(t, "gw", now, 0)
-		f.metric(t, "gw", model.MetricDNSOK, now, 0)
+		f.checkMetric(t, "gw", "resolver", model.MetricDNSOK, now, 0)
 		light := lightByName(mustOK(t, f.handler(t), "/"), "gw")
 		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "resolver dns failing") {
 			t.Fatalf("light %s", light)
@@ -655,19 +655,20 @@ func TestHomeLights(t *testing.T) {
 				{Name: "docs", Kind: config.KindHTTP, URL: "http://192.0.2.80/docs"},
 			},
 		})
-		f.metric(t, "wiki", model.MetricHTTPOK, now, 1)
-		f.metric(t, "wiki", model.MetricDNSOK, now, 1)
+		f.checkMetric(t, "wiki", "admin", model.MetricHTTPOK, now, 1)
+		f.checkMetric(t, "wiki", "docs", model.MetricHTTPOK, now, 1)
 		light := lightByName(mustOK(t, f.handler(t), "/"), "wiki")
 		if !strings.Contains(light, "light-green") {
 			t.Fatalf("all pass %s", light)
 		}
 		f.cfg.Targets[0].Checks = append(f.cfg.Targets[0].Checks, config.Check{Name: "lookup", Kind: config.KindDNS, Server: "192.0.2.80", Query: "example.com"})
-		f.metric(t, "wiki", model.MetricDNSOK, now, 0)
+		f.checkMetric(t, "wiki", "lookup", model.MetricDNSOK, now, 0)
 		light = lightByName(mustOK(t, f.handler(t), "/"), "wiki")
 		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "lookup dns failing") {
 			t.Fatalf("some fail %s", light)
 		}
-		f.metric(t, "wiki", model.MetricHTTPOK, now, 0)
+		f.checkMetric(t, "wiki", "admin", model.MetricHTTPOK, now, 0)
+		f.checkMetric(t, "wiki", "docs", model.MetricHTTPOK, now, 0)
 		light = lightByName(mustOK(t, f.handler(t), "/"), "wiki")
 		if !strings.Contains(light, "light-red") {
 			t.Fatalf("all fail %s", light)
@@ -691,7 +692,7 @@ func TestHomeLights(t *testing.T) {
 			Address: "192.0.2.53", Ping: &off, DownAfter: 1, UpAfter: 1,
 			Checks: []config.Check{{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com"}},
 		})
-		f.metric(t, "192.0.2.53", model.MetricDNSOK, now, 1)
+		f.checkMetric(t, "192.0.2.53", "resolver", model.MetricDNSOK, now, 1)
 		light := lightByName(mustOK(t, f.handler(t), "/"), "resolver")
 		if !strings.Contains(light, ">resolver<") || !strings.Contains(light, ">192.0.2.53<") {
 			t.Fatalf("check-only label %s", light)

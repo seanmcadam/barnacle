@@ -18,6 +18,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/dns"
 	"github.com/seanmcadam/barnacle/internal/collect/dns/fake"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/storage/mem"
 )
 
 func TestFakeResolver(t *testing.T) {
@@ -136,12 +137,105 @@ func TestCancelledContext(t *testing.T) {
 	}
 }
 
+func TestTwoDNSChecksOnOneIPKeepSeparateSeries(t *testing.T) {
+	t.Run("dns: two checks on one IP write separate series so a pass cannot hide a fail", func(t *testing.T) {
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		okCol, err := dns.New(dns.Options{
+			Name: "ok", Server: "192.0.2.53", Query: "ok.example", Timeout: time.Second,
+			Resolver: &fake.Resolver{Answer: dns.Answer{Values: []string{"192.0.2.10"}}},
+			Clock:    clock.NewFake(when),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		badCol, err := dns.New(dns.Options{
+			Name: "bad", Server: "192.0.2.53", Query: "bad.example", Timeout: time.Second,
+			Resolver: &fake.Resolver{Answer: dns.Answer{NXDOMAIN: true}},
+			Clock:    clock.NewFake(when),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		sched, err := collect.New(collect.Options{
+			Store: store, Clock: clock.NewFake(when), Interval: time.Second,
+			Collectors: []collect.Collector{okCol, badCol},
+			Policies: map[string]collect.Policy{
+				okCol.Name():  {DownAfter: 1, UpAfter: 1},
+				badCol.Name(): {DownAfter: 1, UpAfter: 1},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		series, err := store.ListSeries(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]float64{}
+		for _, item := range series {
+			if item.Name != model.MetricDNSOK {
+				continue
+			}
+			sample, found, err := store.LatestSample(context.Background(), item, time.Time{})
+			if err != nil || !found {
+				t.Fatalf("latest %v: ok=%v err=%v", item, found, err)
+			}
+			got[labelValue(item.Labels, model.LabelCheck)] = sample.Value
+		}
+		if got["ok"] != 1 || got["bad"] != 0 {
+			t.Fatalf("dns_ok by check = %+v", got)
+		}
+
+		rev, err := collect.New(collect.Options{
+			Store: store, Clock: clock.NewFake(when), Interval: time.Second,
+			Collectors: []collect.Collector{badCol, okCol},
+			Policies: map[string]collect.Policy{
+				okCol.Name():  {DownAfter: 1, UpAfter: 1},
+				badCol.Name(): {DownAfter: 1, UpAfter: 1},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rev.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		sample, found, err := store.LatestSample(context.Background(), model.Series{
+			Name: model.MetricDNSOK,
+			Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.53"},
+				{Name: model.LabelCheck, Value: "bad"},
+			},
+		}, time.Time{})
+		if err != nil || !found || sample.Value != 0 {
+			t.Fatalf("bad after reverse order = %+v ok=%v err=%v", sample, found, err)
+		}
+	})
+}
+
+func labelValue(labels []model.Label, name string) string {
+	for _, label := range labels {
+		if label.Name == name {
+			return label.Value
+		}
+	}
+	return ""
+}
+
 func sampleMap(t *testing.T, res collect.Result) map[string]float64 {
 	t.Helper()
 	got := make(map[string]float64, len(res.Samples))
 	for _, sample := range res.Samples {
 		got[sample.Series.Name] = sample.Value
-		if len(sample.Series.Labels) != 1 || sample.Series.Labels[0].Name != model.LabelTarget || sample.Series.Labels[0].Value != "192.0.2.53" {
+		if labelValue(sample.Series.Labels, model.LabelTarget) != "192.0.2.53" || labelValue(sample.Series.Labels, model.LabelCheck) == "" {
 			t.Fatalf("labels = %+v", sample.Series.Labels)
 		}
 	}

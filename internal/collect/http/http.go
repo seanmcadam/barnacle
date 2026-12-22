@@ -41,6 +41,15 @@ import (
 	"github.com/seanmcadam/barnacle/internal/model"
 )
 
+// CheckLabels are the series labels for one HTTP check: the canonical
+// IP and the stable check identity.
+func CheckLabels(target, check string) []model.Label {
+	return []model.Label{
+		{Name: model.LabelTarget, Value: target},
+		{Name: model.LabelCheck, Value: check},
+	}
+}
+
 const (
 	// MatchSubstring passes when the body contains the expression.
 	MatchSubstring = "substring"
@@ -55,6 +64,7 @@ const (
 // to that private transport; an injected Transport keeps its own TLS config.
 type Options struct {
 	Name            string
+	Check           string
 	URL             string
 	Method          string
 	Status          []int
@@ -71,6 +81,7 @@ type Options struct {
 // Collector polls one URL.
 type Collector struct {
 	name      string
+	check     string
 	identity  string
 	url       string
 	method    string
@@ -87,9 +98,24 @@ type Collector struct {
 
 var _ collect.Collector = (*Collector)(nil)
 
-// New returns a collector. Name and URL are required.
+// New returns a collector. URL is required. Name is the scheduler name.
+// Check is the series label; empty uses Name, then the URL.
 func New(opt Options) (*Collector, error) {
-	if opt.Name == "" || opt.URL == "" {
+	if opt.URL == "" {
+		return nil, errors.New("http: url is required")
+	}
+	check := strings.TrimSpace(opt.Check)
+	if check == "" {
+		check = strings.TrimSpace(opt.Name)
+	}
+	if check == "" {
+		check = strings.TrimSpace(opt.URL)
+	}
+	name := strings.TrimSpace(opt.Name)
+	if name == "" {
+		name = check
+	}
+	if name == "" {
 		return nil, errors.New("http: name and url are required")
 	}
 	method := opt.Method
@@ -139,7 +165,8 @@ func New(opt Options) (*Collector, error) {
 		clk = clock.Real{}
 	}
 	return &Collector{
-		name:      opt.Name,
+		name:      name,
+		check:     check,
 		identity:  collect.LiteralIdentity(collect.URLIdentity(opt.URL)),
 		url:       opt.URL,
 		method:    method,
@@ -160,6 +187,17 @@ func (c *Collector) Name() string { return c.name }
 
 // Identity is the canonical IP of the URL host.
 func (c *Collector) Identity() string { return c.identity }
+
+// Check is the stable series label for this HTTP check.
+func (c *Collector) Check() string { return c.check }
+
+// StoreKey is the outage and alert identity of this check.
+func (c *Collector) StoreKey() string {
+	if c.identity == "" || c.check == "" {
+		return c.identity
+	}
+	return model.CheckTarget(c.identity, c.check)
+}
 
 // Collect requests the URL once.
 // A cancelled parent context is returned and nothing is stored. A timeout,
@@ -278,7 +316,7 @@ func (c *Collector) finish(now time.Time, sp *span, status int, cert *x509.Certi
 }
 
 func (c *Collector) sample(name string, extra []model.Label, now time.Time, value float64) model.Sample {
-	labels := []model.Label{{Name: model.LabelTarget, Value: c.identity}}
+	labels := CheckLabels(c.identity, c.check)
 	labels = append(labels, extra...)
 	return model.Sample{Series: model.Series{Name: name, Labels: labels}, Time: now, Value: value}
 }

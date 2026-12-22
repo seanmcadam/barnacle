@@ -69,6 +69,7 @@ type Resolver interface {
 // A nil Resolver dials Server with the pure Go resolver.
 type Options struct {
 	Name     string
+	Check    string
 	Server   string
 	Query    string
 	Type     string
@@ -82,6 +83,7 @@ type Options struct {
 // Collector polls one DNS check.
 type Collector struct {
 	name     string
+	check    string
 	identity string
 	server   string
 	query    string
@@ -95,9 +97,24 @@ type Collector struct {
 
 var _ collect.Collector = (*Collector)(nil)
 
-// New returns a collector. Name, server, and query are required.
+// New returns a collector. Server and query are required. Name is the
+// scheduler name. Check is the series label; empty uses Name, then the query.
 func New(opt Options) (*Collector, error) {
-	if opt.Name == "" || opt.Server == "" || opt.Query == "" {
+	if opt.Server == "" || opt.Query == "" {
+		return nil, errors.New("dns: server and query are required")
+	}
+	check := strings.TrimSpace(opt.Check)
+	if check == "" {
+		check = strings.TrimSpace(opt.Name)
+	}
+	if check == "" {
+		check = strings.TrimSpace(opt.Query)
+	}
+	name := strings.TrimSpace(opt.Name)
+	if name == "" {
+		name = check
+	}
+	if name == "" {
 		return nil, errors.New("dns: name, server, and query are required")
 	}
 	qtype := strings.ToUpper(opt.Type)
@@ -121,7 +138,8 @@ func New(opt Options) (*Collector, error) {
 		clk = clock.Real{}
 	}
 	return &Collector{
-		name:     opt.Name,
+		name:     name,
+		check:    check,
 		identity: collect.LiteralIdentity(opt.Server),
 		server:   opt.Server,
 		query:    opt.Query,
@@ -139,6 +157,17 @@ func (c *Collector) Name() string { return c.name }
 
 // Identity is the canonical IP of the DNS server.
 func (c *Collector) Identity() string { return c.identity }
+
+// Check is the stable series label for this DNS check.
+func (c *Collector) Check() string { return c.check }
+
+// StoreKey is the outage and alert identity of this check.
+func (c *Collector) StoreKey() string {
+	if c.identity == "" || c.check == "" {
+		return c.identity
+	}
+	return model.CheckTarget(c.identity, c.check)
+}
 
 // Collect resolves the name once.
 // A cancelled parent context is returned and nothing is stored. Any other
@@ -202,8 +231,11 @@ func (c *Collector) result(now time.Time, elapsed time.Duration, ok bool, proble
 func (c *Collector) sample(name string, now time.Time, value float64) model.Sample {
 	return model.Sample{
 		Series: model.Series{
-			Name:   name,
-			Labels: []model.Label{{Name: model.LabelTarget, Value: c.identity}},
+			Name: name,
+			Labels: []model.Label{
+				{Name: model.LabelTarget, Value: c.identity},
+				{Name: model.LabelCheck, Value: c.check},
+			},
 		},
 		Time:  now,
 		Value: value,

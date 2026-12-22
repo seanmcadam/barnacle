@@ -70,8 +70,8 @@ func TestTargetPageSections(t *testing.T) {
 		f.sample(t, "switch", now, 0)
 		err := f.store.AppendSamples(context.Background(), []model.Sample{
 			{Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now, Value: 99},
-			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}}}, Time: now, Value: 1},
-			{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}}}, Time: now, Value: 200},
+			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}, {Name: model.LabelCheck, Value: "admin"}}}, Time: now, Value: 1},
+			{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}, {Name: model.LabelCheck, Value: "admin"}}}, Time: now, Value: 200},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -129,7 +129,7 @@ func TestTargetPageSections(t *testing.T) {
 			Checks: []config.Check{{Name: "wiki", Kind: config.KindHTTP, URL: "https://192.0.2.80/", Timeout: "5s"}},
 		}}
 		err := f.store.AppendSamples(context.Background(), []model.Sample{
-			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 1},
+			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}, {Name: model.LabelCheck, Value: "wiki"}}}, Time: now, Value: 1},
 			{Series: model.Series{Name: model.MetricPingUnreachable, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.80"}}}, Time: now, Value: 0},
 		})
 		if err != nil {
@@ -201,7 +201,7 @@ func TestTargetPageSections(t *testing.T) {
 			{Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.12"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now.Add(-time.Minute), Value: 777},
 			{Series: model.Series{Name: model.MetricLoad1, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.12"}}}, Time: now.Add(-time.Minute), Value: 2.5},
 			{Series: model.Series{Name: model.MetricSmartHealthOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.12"}, {Name: model.LabelDisk, Value: "sda"}}}, Time: now.Add(-time.Minute), Value: 1},
-			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.12"}}}, Time: now, Value: 0},
+			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.12"}, {Name: model.LabelCheck, Value: "cam-http"}}}, Time: now, Value: 0},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -242,7 +242,7 @@ func TestTargetPageSections(t *testing.T) {
 		f.sample(t, "camera", now.Add(-2*time.Minute), 0)
 		err := f.store.AppendSamples(context.Background(), []model.Sample{
 			{Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.40"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now.Add(-2 * time.Minute), Value: 555},
-			{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.40"}}}, Time: now, Value: 1},
+			{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.40"}, {Name: model.LabelCheck, Value: "cam-dns"}}}, Time: now, Value: 1},
 		})
 		if err != nil {
 			t.Fatal(err)
