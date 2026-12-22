@@ -406,7 +406,7 @@ func TestIntegrationConfig(t *testing.T) {
 	if cfg.Targets[0].Name != "up" || cfg.Targets[0].Address != "answer" || cfg.Targets[0].DownAfter != 5 {
 		t.Fatalf("up = %+v", cfg.Targets[0])
 	}
-	if cfg.Targets[1].Name != "blackhole" || cfg.Targets[1].Address != "192.0.2.1" || cfg.Targets[1].DownAfter != 2 {
+	if cfg.Targets[1].Name != "blackhole" || cfg.Targets[1].Address != "192.0.2.1" || cfg.Targets[1].DownAfter != 2 || cfg.Targets[1].SNMP == nil || cfg.Targets[1].SNMP.Timeout != "5s" {
 		t.Fatalf("blackhole = %+v", cfg.Targets[1])
 	}
 	if cfg.Targets[2].Name != "switch" || cfg.Targets[2].Display != DisplayStatus || cfg.Targets[2].SNMP == nil || cfg.Targets[2].SNMP.Interfaces[0].Name != "lo" {

@@ -132,6 +132,10 @@ func (c *Collector) Identity() string {
 }
 
 // Collect runs one burst.
+// Success is false when the device is unavailable: no reply arrived, or
+// the probe failed. The target's joined collector uses that bit as the
+// root gate and does not run later network checks. A burst with at least
+// one reply stays Success true, including partial loss.
 // A pinger or parser failure is a liveness failure with loss 100 and
 // unreachable 1, returned as Problem with a nil error, so the scheduler
 // stores it. A hostname lookup uses Timeout. Lookup failure is a Problem

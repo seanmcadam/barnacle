@@ -1,6 +1,8 @@
 #!/bin/sh
 # Ping integration. One target answers, one does not. After N failures the
 # blackhole has an outage row in the store, and the answering target does not.
+# The blackhole also has an SNMP block. A failed ping skips that poll, so
+# the outage opens without an SNMP timeout.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -34,6 +36,17 @@ while [ "$i" -lt 45 ]; do
 done
 if [ "$ready" != 1 ]; then
   echo "blackhole did not go down" >&2
+  exit 1
+fi
+logs="$(compose logs barnacle 2>&1)"
+if printf '%s\n' "$logs" | grep -q 'collect blackhole: timed out'; then
+  echo "blackhole poll waited on a downstream timeout" >&2
+  printf '%s\n' "$logs" >&2
+  exit 1
+fi
+if printf '%s\n' "$logs" | grep -q 'snmp: dial'; then
+  echo "down target ran SNMP" >&2
+  printf '%s\n' "$logs" >&2
   exit 1
 fi
 

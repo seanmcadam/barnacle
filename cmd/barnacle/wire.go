@@ -155,9 +155,17 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 	return interval, cols, policies, n, nil
 }
 
-// joined runs ping for liveness and the other collectors for samples.
-// The scheduler name stays the device name, so a failed SSH or SNMP poll
-// does not open an outage. Alerts from later parts are stored with that name.
+// joined runs one target's checks in order. The first part is the root
+// gate. planCollectors puts ping there. When that part reports the device
+// unavailable (Success false), later parts are not called. A skipped part
+// writes no sample, problem, or alert. The poll keeps the gate result, so
+// up/down follows the ping, and a check with no path does not time out or
+// add a failure. The scheduler name stays the device name.
+//
+// When the gate succeeds, including a reachable burst with partial loss,
+// the remaining parts run in the order they were joined: SNMP, then SSH,
+// then SMART. Every target is pinged. There is no opt-out for a target
+// that blocks ICMP, so a failed ping skips its later checks.
 func joinCollectors(name string, parts ...collect.Collector) collect.Collector {
 	if len(parts) == 1 {
 		return parts[0]
@@ -183,6 +191,11 @@ func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 	var out collect.Result
 	var problems []error
 	for i, part := range j.parts {
+		// The device is unavailable. Downstream checks need a path to it,
+		// so they are not started and they contribute nothing.
+		if i > 0 && !out.Success {
+			break
+		}
 		res, err := part.Collect(ctx)
 		if err != nil {
 			return collect.Result{}, err
@@ -194,8 +207,8 @@ func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 		out.Samples = append(out.Samples, res.Samples...)
 		out.Alerts = append(out.Alerts, res.Alerts...)
 	}
-	// Join every child's problem so a later SSH or SNMP error is still
-	// logged and can trigger preflight.
+	// Join every problem from a part that ran, so an SSH or SNMP error on
+	// a reachable device is still logged and can trigger preflight.
 	out.Problem = errors.Join(problems...)
 	return out, nil
 }

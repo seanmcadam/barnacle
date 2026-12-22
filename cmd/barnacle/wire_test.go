@@ -13,11 +13,20 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
+	"github.com/seanmcadam/barnacle/internal/collect/ping"
+	"github.com/seanmcadam/barnacle/internal/collect/ping/canned"
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
+	"github.com/seanmcadam/barnacle/internal/collect/snmp/fake"
+	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/storage"
+	"github.com/seanmcadam/barnacle/internal/storage/mem"
 )
 
 type partCollector struct {
@@ -88,7 +97,10 @@ func TestJoinedCollectSingleProblem(t *testing.T) {
 			name: "first collector",
 			parts: []collect.Collector{
 				partCollector{name: "ping", result: collect.Result{Success: false, Problem: pingProblem, Samples: []model.Sample{sample("ping_loss_percent", 100)}}},
-				partCollector{name: "ssh", result: collect.Result{Success: true, Samples: []model.Sample{sample("ssh_load1", 0.2)}}},
+				partCollector{name: "ssh", collect: func(context.Context) (collect.Result, error) {
+					t.Error("ssh ran after a failed ping")
+					return collect.Result{}, nil
+				}},
 			},
 			want: pingProblem,
 		},
@@ -136,9 +148,9 @@ func TestJoinedCollectKeepsEveryProblem(t *testing.T) {
 	smartProblem := errors.New("smart: no scan output")
 	col := joinCollectors("pc",
 		partCollector{name: "ping", result: collect.Result{
-			Success: false,
+			Success: true,
 			Problem: pingProblem,
-			Samples: []model.Sample{sample("ping_unreachable", 1)},
+			Samples: []model.Sample{sample("ping_unreachable", 0)},
 		}},
 		partCollector{name: "snmp", result: collect.Result{Success: true, Problem: snmpProblem}},
 		partCollector{name: "ssh", result: collect.Result{Success: true, Problem: sshProblem}},
@@ -152,8 +164,8 @@ func TestJoinedCollectKeepsEveryProblem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Success {
-		t.Fatal("later success overwrote ping liveness")
+	if !got.Success {
+		t.Fatal("later problem cleared ping liveness")
 	}
 	if got.Problem == nil {
 		t.Fatal("missing joined problem")
@@ -175,9 +187,9 @@ func TestJoinedCollectKeepsEveryProblem(t *testing.T) {
 	}
 }
 
-func TestJoinedCollectPingProblemDoesNotHideSSH(t *testing.T) {
+func TestJoinedCollectUpPingKeepsSSHProblem(t *testing.T) {
 	col := joinCollectors("pc",
-		partCollector{name: "ping", result: collect.Result{Success: false, Problem: errors.New("ping: no summary")}},
+		partCollector{name: "ping", result: collect.Result{Success: true, Problem: errors.New("ping: no summary")}},
 		partCollector{name: "ssh", result: collect.Result{Success: true, Problem: errors.New("ssh: permission denied")}},
 	)
 	got, err := col.Collect(context.Background())
@@ -219,11 +231,11 @@ func TestJoinCollectorsSinglePart(t *testing.T) {
 	}
 }
 
-func TestRecheckRunsPreflightWhenPingHidesSSHPermission(t *testing.T) {
+func TestRecheckRunsPreflightOnSSHPermission(t *testing.T) {
 	var buf bytes.Buffer
 	ran := 0
 	inner := joinCollectors("pc",
-		partCollector{name: "ping", result: collect.Result{Success: false, Problem: errors.New("ping: no summary")}},
+		partCollector{name: "ping", result: collect.Result{Success: true}},
 		partCollector{name: "ssh", result: collect.Result{Success: true, Problem: errors.New("ssh: permission denied")}},
 	)
 	col := &recheck{
@@ -257,7 +269,7 @@ func TestRecheckRunsPreflightWhenPingHidesSSHPermission(t *testing.T) {
 func TestRecheckSkipsPreflightWithoutPermissionDenied(t *testing.T) {
 	ran := 0
 	inner := joinCollectors("pc",
-		partCollector{name: "ping", result: collect.Result{Success: false, Problem: errors.New("ping: no summary")}},
+		partCollector{name: "ping", result: collect.Result{Success: true}},
 		partCollector{name: "ssh", result: collect.Result{Success: true, Problem: errors.New("ssh: connection refused")}},
 	)
 	col := &recheck{name: "pc", inner: inner, run: func(context.Context) { ran++ }}
@@ -266,5 +278,306 @@ func TestRecheckSkipsPreflightWithoutPermissionDenied(t *testing.T) {
 	}
 	if ran != 0 {
 		t.Fatalf("preflight runs %d", ran)
+	}
+}
+
+func TestRecheckSkipsPreflightWhenPingFails(t *testing.T) {
+	ran := 0
+	var sshCalls atomic.Int32
+	inner := joinCollectors("pc",
+		partCollector{name: "ping", result: collect.Result{Success: false, Problem: errors.New("ping: no reply")}},
+		partCollector{name: "ssh", collect: func(context.Context) (collect.Result, error) {
+			sshCalls.Add(1)
+			return collect.Result{Success: true, Problem: errors.New("ssh: permission denied")}, nil
+		}},
+	)
+	col := &recheck{name: "pc", inner: inner, run: func(context.Context) { ran++ }}
+	got, err := col.Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sshCalls.Load() != 0 || ran != 0 {
+		t.Fatalf("ssh calls %d preflight %d", sshCalls.Load(), ran)
+	}
+	if got.Success || got.Problem == nil || strings.Contains(got.Problem.Error(), "permission denied") {
+		t.Fatalf("result %+v", got)
+	}
+}
+
+func TestJoinedServiceHierarchy(t *testing.T) {
+	pingSample := sample("ping_unreachable", 1)
+	snmpSample := sample("if_in_octets_per_second", 10)
+	sshSample := sample("ssh_load1", 0.4)
+	httpSample := sample("http_total_ms", 20)
+	snmpAlert := model.Alert{Target: "pc", Name: "bandwidth-in/eth0", Message: "high"}
+
+	t.Run("joined: a failed ping skips SNMP, SSH, and HTTP on that target", func(t *testing.T) {
+		var snmpCalls, sshCalls, httpCalls atomic.Int32
+		col := joinCollectors("pc",
+			partCollector{name: "ping", result: collect.Result{Success: false, Samples: []model.Sample{pingSample}}},
+			countingPart("snmp", &snmpCalls, collect.Result{Success: true, Samples: []model.Sample{snmpSample}, Alerts: []model.Alert{snmpAlert}}),
+			countingPart("ssh", &sshCalls, collect.Result{Success: true, Samples: []model.Sample{sshSample}, Problem: errors.New("ssh: permission denied")}),
+			countingPart("http", &httpCalls, collect.Result{Success: false, Samples: []model.Sample{httpSample}, Problem: errors.New("http: timeout")}),
+		)
+		got, err := col.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snmpCalls.Load() != 0 || sshCalls.Load() != 0 || httpCalls.Load() != 0 {
+			t.Fatalf("calls snmp %d ssh %d http %d", snmpCalls.Load(), sshCalls.Load(), httpCalls.Load())
+		}
+		if got.Success || len(got.Samples) != 1 || got.Samples[0].Series.Name != pingSample.Series.Name {
+			t.Fatalf("result %+v", got)
+		}
+	})
+
+	t.Run("joined: a failed ping finishes without waiting on the SNMP or SSH timeout", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var started atomic.Int32
+		col := joinCollectors("pc",
+			partCollector{name: "ping", result: collect.Result{Success: false, Samples: []model.Sample{pingSample}}},
+			blockingPart("snmp", &started),
+			blockingPart("ssh", &started),
+		)
+		done := make(chan collect.Result, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			got, err := col.Collect(ctx)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			done <- got
+		}()
+		select {
+		case err := <-errCh:
+			t.Fatal(err)
+		case got := <-done:
+			if started.Load() != 0 {
+				t.Fatalf("downstream started %d times", started.Load())
+			}
+			if got.Success || len(got.Samples) != 1 {
+				t.Fatalf("result %+v", got)
+			}
+		case <-time.After(500 * time.Millisecond):
+			cancel()
+			t.Fatal("joined waited on SNMP or SSH")
+		}
+	})
+
+	t.Run("joined: a successful ping still runs the configured downstream checks", func(t *testing.T) {
+		var order []string
+		part := func(name string, res collect.Result) collect.Collector {
+			return partCollector{name: name, collect: func(context.Context) (collect.Result, error) {
+				order = append(order, name)
+				return res, nil
+			}}
+		}
+		// A reachable burst with partial loss is still a successful gate.
+		col := joinCollectors("pc",
+			part("ping", collect.Result{Success: true, Samples: []model.Sample{sample("ping_loss_percent", 40)}}),
+			part("snmp", collect.Result{Success: true, Samples: []model.Sample{snmpSample}}),
+			part("ssh", collect.Result{Success: true, Samples: []model.Sample{sshSample}}),
+			part("http", collect.Result{Success: true, Samples: []model.Sample{httpSample}}),
+		)
+		got, err := col.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Success {
+			t.Fatal("ping success was lost")
+		}
+		if strings.Join(order, ",") != "ping,snmp,ssh,http" {
+			t.Fatalf("order %q", order)
+		}
+		if len(got.Samples) != 4 {
+			t.Fatalf("samples %+v", got.Samples)
+		}
+	})
+
+	t.Run("joined: a skipped check follows the accepted skipped-state rule", func(t *testing.T) {
+		pingProblem := errors.New("ping: no reply")
+		col := joinCollectors("pc",
+			partCollector{name: "ping", result: collect.Result{
+				Success: false,
+				Problem: pingProblem,
+				Samples: []model.Sample{pingSample},
+			}},
+			partCollector{name: "snmp", result: collect.Result{
+				Success: true,
+				Problem: errors.New("snmp: timeout"),
+				Samples: []model.Sample{snmpSample},
+				Alerts:  []model.Alert{snmpAlert},
+			}},
+			partCollector{name: "ssh", result: collect.Result{
+				Problem: errors.New("ssh: timeout"),
+				Samples: []model.Sample{sshSample},
+			}},
+		)
+		got, err := col.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Success {
+			t.Fatal("gate success")
+		}
+		if len(got.Samples) != 1 || got.Samples[0].Series.Name != "ping_unreachable" || got.Samples[0].Value != 1 {
+			t.Fatalf("samples %+v", got.Samples)
+		}
+		if len(got.Alerts) != 0 {
+			t.Fatalf("alerts %+v", got.Alerts)
+		}
+		if got.Problem == nil || !errors.Is(got.Problem, pingProblem) || strings.Contains(got.Problem.Error(), "timeout") {
+			t.Fatalf("problem %v", got.Problem)
+		}
+	})
+}
+
+func countingPart(name string, calls *atomic.Int32, res collect.Result) collect.Collector {
+	return partCollector{name: name, collect: func(context.Context) (collect.Result, error) {
+		calls.Add(1)
+		return res, nil
+	}}
+}
+
+func blockingPart(name string, started *atomic.Int32) collect.Collector {
+	return partCollector{name: name, collect: func(ctx context.Context) (collect.Result, error) {
+		started.Add(1)
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return collect.Result{}, ctx.Err()
+		case <-timer.C:
+			return collect.Result{Problem: errors.New(name + ": timed out")}, nil
+		}
+	}}
+}
+
+func TestPollSkipsSNMPWhenPingUnavailable(t *testing.T) {
+	t.Run("joined: a failed ping finishes without waiting on the SNMP or SSH timeout", func(t *testing.T) {
+		ctx := context.Background()
+		store := openGateStore(t)
+		dialer := &gateDialer{delay: 5 * time.Second}
+		sched := gateScheduler(t, store, "192.0.2.1", []byte("192.0.2.1 : -\n"), dialer)
+		start := time.Now()
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed >= time.Second {
+			t.Fatalf("poll took %s", elapsed)
+		}
+		if dialer.calls.Load() != 0 {
+			t.Fatalf("snmp dials %d", dialer.calls.Load())
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || outages[0].Target != "192.0.2.1" || !outages[0].End.IsZero() {
+			t.Fatalf("outages %+v", outages)
+		}
+		samples, err := store.QuerySamples(ctx, ping.Series(ping.SeriesUnreachable, "192.0.2.1"), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(samples) != 1 || samples[0].Value != 1 {
+			t.Fatalf("ping samples %+v", samples)
+		}
+		rates, err := store.QuerySamples(ctx, snmp.Series(model.MetricIfInOctets, "192.0.2.1", "eth0"), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rates) != 0 {
+			t.Fatalf("snmp samples %+v", rates)
+		}
+		alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 1 || alerts[0].Target != "192.0.2.1" || alerts[0].Name != "updown" {
+			t.Fatalf("alerts %+v", alerts)
+		}
+	})
+
+	t.Run("joined: a successful ping still runs the configured downstream checks", func(t *testing.T) {
+		ctx := context.Background()
+		store := openGateStore(t)
+		dialer := fake.New(fake.Snapshot{
+			InOctets:  map[int]uint64{1: 0},
+			OutOctets: map[int]uint64{1: 0},
+			InErrors:  map[int]uint64{1: 0},
+			OutErrors: map[int]uint64{1: 0},
+		})
+		sched := gateScheduler(t, store, "192.0.2.10", []byte("192.0.2.10 : 1.00\n"), dialer)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(dialer.Gets) == 0 && len(dialer.Walks) == 0 {
+			t.Fatal("snmp was not polled")
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 0 {
+			t.Fatalf("outages %+v", outages)
+		}
+	})
+}
+
+func openGateStore(t *testing.T) storage.Store {
+	t.Helper()
+	store, err := mem.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func gateScheduler(t *testing.T, store storage.Store, address string, output []byte, dialer snmp.Dialer) *collect.Scheduler {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Interval = "30s"
+	cfg.Ping.Count = 1
+	cfg.Ping.Period = "50ms"
+	cfg.Ping.Timeout = "200ms"
+	cfg.Targets = []config.Target{{
+		Name:      "device",
+		Address:   address,
+		Display:   config.DisplayStatus,
+		DownAfter: 1,
+		UpAfter:   1,
+		SNMP: &config.SNMP{
+			Port: 161, Version: "2c", Community: "public", Timeout: "5s", Retries: 1,
+			Interfaces: []config.Interface{{Name: "eth0", Index: 1}},
+		},
+	}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	sched, err := buildSchedulerWith(cfg, store, clock.NewFake(time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)), nil, &canned.Pinger{Output: output}, dialer, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sched
+}
+
+type gateDialer struct {
+	calls atomic.Int32
+	delay time.Duration
+}
+
+func (d *gateDialer) Dial(ctx context.Context, target snmp.Target) (snmp.Client, error) {
+	d.calls.Add(1)
+	timer := time.NewTimer(d.delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, errors.New("snmp: dial " + target.Address + ": timed out")
 	}
 }
