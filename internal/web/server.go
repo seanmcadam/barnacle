@@ -126,6 +126,7 @@ type Server struct {
 	resolve    func(context.Context, string) (string, error)
 	keysMu     sync.Mutex
 	resolved   map[string]resolvedAddr
+	resolving  map[string]struct{}
 	mu         sync.RWMutex
 	saveMu     sync.Mutex
 	reach      grafanaCache
@@ -392,12 +393,8 @@ func (s *Server) user(r *http.Request) string {
 }
 
 func (s *Server) known(name string) bool {
-	for _, monitor := range s.config().Monitors() {
-		if monitor.Name == name {
-			return true
-		}
-	}
-	return false
+	_, ok := findMonitor(s.config(), name)
+	return ok
 }
 
 func (s *Server) stamp(t time.Time) (string, error) {

@@ -28,9 +28,11 @@ the HTTP server, and stays running, so Compose leaves the container up.
 The first boot writes a blank `/config/config.json`. The next boot
 reuses that file. Metric storage is ephemeral until the config sets
 `storagePath`. A set path is created on boot and kept across restarts.
-The home page is one status line, the uplink and bandwidth graphs, and
-a device bingo board. `graphRenderer` is `native` unless it is
-`grafana`. A new device is a Status tile until `display` is `graph`.
+The home page starts with one traffic light per target, then the
+status line, then the uplink and bandwidth graphs. Host stats and
+Starlink dishes stay tiles under the lights. `graphRenderer` is
+`native` unless it is `grafana`. A new device is a Status target
+until `display` is `graph`.
 `barnacle version` prints the version and exits. `barnacle check`
 loads the config and exits. `barnacle dump` prints devices, outages,
 alerts, syslog, traps, and the latest samples. Dump does not create a
@@ -89,9 +91,9 @@ The process logs its version, whether it created or loaded the config,
 It then polls the ping targets in the config, polls SNMP agents when a
 target has an `snmp` block, runs each DNS and HTTP check, and, when
 `host.enabled` is true, reads local CPU, load, memory, disk, network,
-and temperature. Each check is its own bingo tile. `liveness` on a
-check feeds a failure into up/down. The detail page has a section for
-the check. It serves the home page. Interface rates
+and temperature. Nested DNS and HTTP checks share that target's
+light. `liveness` on a check feeds a failure into up/down. The detail
+page has a section for the check. It serves the home page. Interface rates
 are octets per second from `ifHCInOctets` and `ifHCOutOctets`, plus
 `ifInErrors` and `ifOutErrors`. Discard counters are not collected.
 `notifier` defaults to `null`, which keeps the alerts in the store and

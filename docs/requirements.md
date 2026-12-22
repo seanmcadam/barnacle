@@ -271,7 +271,8 @@ unit tests use a fake transport.
 **8.1** The display is a web interface.
 
 **8.2** A top-level home page summarizes every monitored item. The
-sections and their order are 8.10. Each item links to its detail page.
+sections and their order are 8.10. Each target light and each remaining
+tile links to its detail page.
 
 **8.3** The home page alerts when any metric is out of bounds: packet
 loss, high latency, high bandwidth, unreachable links, and the other
@@ -292,7 +293,8 @@ from config and defaults to the host timezone. The same clock is the
 first item on the home status bar (8.10). Remaining date-format details
 are an open decision; this shape is the working assumption.
 
-**8.6** Every device has a tile on the bingo board (8.10). Separately,
+**8.6** Every target has a traffic light on the home page (8.10). Host
+stats and Starlink dishes keep a tile. Separately,
 an item can feed the home graphs. Graph means that item's chosen
 metrics are drawn on the uplink graph or the interface graph. Status
 means the item is a tile only. New devices default to Status (8.9).
@@ -305,35 +307,70 @@ outages, and alerts. The status bar and each home graph are links too
 (8.10).
 
 **8.9** Alerts show on the home page in either display mode, including
-the status-bar count and the tile color (8.10, 8.11). A new device
-defaults to Status.
+the status-bar count (8.10, 8.11). A target light uses the rules in
+8.10. Host and Starlink tiles still use warn and critical colors. A
+new device defaults to Status.
 
 ### Home page layout
 
 **8.10** The home page is one page, top to bottom:
 
-1. System status bar. One line across the top. It shows the date and
-   time (8.5, 12-hour or 24-hour) and the overall Barnacle status:
-   alert count, storage mode (ephemeral or persistent), and collector
-   health. The line is an ordered list of status items, and it keeps
-   room for later items on that same line.
-2. Uplink latency graph. A time-series of latency for the uplinks, with
+1. Target traffic lights. One light per target entry, in config order.
+   The label is the display name, or the address when the entry has no
+   name. An unnamed check-only entry with one named check uses that
+   check name. Nested DNS and HTTP checks are not separate lights. The light
+   links to `/device/<canonical-ip>` when the entry has an IP, and
+   `/device/<name>` still opens the same page. Each light shows a
+   shape, a state word, and the reason in text, so the state does not
+   depend on color or hover.
+2. System status bar. One line. It shows the date and time (8.5,
+   12-hour or 24-hour) and the overall Barnacle status: alert count,
+   storage mode (ephemeral or persistent), and collector health. The
+   line is an ordered list of status items, and it keeps room for
+   later items on that same line.
+3. Host stats and Starlink dishes, when configured, as tiles.
+4. Uplink latency graph. A time-series of latency for the uplinks, with
    a configurable time range. A min/avg/max band and a loss overlay fit
    this graph. Which uplinks appear is 8.6 and 8.7.
-3. Interface bandwidth graph. A time-series of bandwidth for the
+5. Interface bandwidth graph. A time-series of bandwidth for the
    selected interfaces, in and out, with a configurable time range.
    Which interfaces appear is 8.6 and 8.7.
-4. Device bingo board. A grid of tiles, one per device or target. The
-   tile shows the name and how long it has been in the current color.
-   Green means up and inside both thresholds. Yellow means the warn
-   threshold is crossed, the reading is degraded, or the target is
-   flapping (10.2). Red means down or the critical threshold is
-   crossed (8.11).
+
+Light rules for a pinged target:
+
+- Red: the target is down, using its downAfter/upAfter state, not a
+  single missed poll. A down target stays red even if a check is also
+  failing.
+- Yellow: the target is reachable and its latency is at or above that
+  target's own latency warn threshold. With no latency threshold,
+  latency never turns the light yellow. Latency at or above critical
+  is still yellow on the light.
+- Yellow: the target is reachable and a web, DNS, or SNMP check is
+  failing.
+- Yellow: any other existing warn condition on a reachable target,
+  including a missed ping that has not reached downAfter, packet loss,
+  flapping, SSH, SMART, or interface errors.
+- Green: reachable, inside the latency bound when one is set, and
+  nothing failing.
+- Gated: a target skipped because its upstream is down keeps the
+  neutral gated look and the upstream reason. It is not red.
+- No data or stale: neutral, never green.
+
+A check-only entry (`"ping": false`) has no reachability. Its light is
+green when every check passes, yellow when some fail, and red when
+every check fails.
+
+The detail page and alerts keep the warn and critical levels in 8.11.
+Those levels are not collapsed into the three light colors.
 
 How those graphs are drawn is 8.12. The page order is the same for
-both renderers.
+both renderers. Selectable homepage graph groups are a later change.
 
 ```text
++--------------------------------------------------------------------------------+
+| Targets                                                                        |
+| (green) router     (yellow) pi              (red) nas                          |
+| up                 latency 80 ms, warn 50 ms down                              |
 +--------------------------------------------------------------------------------+
 | 2026 12 10 (Thu) 17:16:05 | alerts 2 | storage persistent | collectors ok | .. |
 +--------------------------------------------------------------------------------+
@@ -345,26 +382,21 @@ both renderers.
 | in / out                                                                       |
 | ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                         |
 +--------------------------------------------------------------------------------+
-| Devices                                                                        |
-| +------------------+  +------------------+  +------------------+               |
-| | router           |  | pi               |  | nas              |               |
-| | GREEN            |  | YELLOW           |  | RED              |               |
-| | up for 2h        |  | warn for 14m     |  | down for 3m      |               |
-| +------------------+  +------------------+  +------------------+               |
-+--------------------------------------------------------------------------------+
 ```
 
 The `..` on the status bar is reserved space for a later status item,
 including the fallback note in 8.12. Each graph header also carries
-the session renderer toggle (8.12). Each band (the status bar, each
-graph, each tile) is a link to a detail page.
+the session renderer toggle (8.12). Each band (each light, the status
+bar, each graph, each remaining tile) is a link to a detail page.
 
 **8.11** Every metric threshold is two levels, warn and critical, set
 per target in the config. Evaluation is a pure function of the sample
 and those two levels: inside both bounds, warn crossed, or critical
-crossed. Warn is yellow on the bingo board. Critical is red. A down
-target is red even when no metric sample is critical. Recovery clears
-the level when the sample is back inside the warn bound.
+crossed. Warn and critical stay those two levels on the detail page
+and in alerts. The homepage light uses the rules in 8.10: a reachable
+target over its latency warn bound is yellow, including when latency
+is critical, and a down target is red. Recovery clears the level when
+the sample is back inside the warn bound.
 
 **8.12** Home graphs and graph detail pages have two renderers behind
 one `Renderer` interface. Both draw the same series from the same

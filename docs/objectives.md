@@ -10,10 +10,10 @@ The current product keys monitors by name. Ping targets live in
 each Starlink dish have their own entries. Config uniqueness, series
 labels, outages, and `/device/<name>` pages all use that name. A
 target's `address` may already be an IP or a hostname. Series still
-carry `target="<name>"`. The home page is the status bar, the uplink
-graph, the interface bandwidth graph, and the device bingo board
-(requirement 8.10). Each tile is already green, yellow, or red from
-up/down state and the warn and critical levels (8.11).
+carry `target="<name>"`. The home page starts with one traffic light per target, then the
+status bar, host and Starlink tiles, and the uplink and interface
+graphs (requirement 8.10). Light colors follow the rules settled in
+O2-3. Detail pages and alerts still use warn and critical (8.11).
 
 Which of the three objectives lands in which of the two releases is
 an [open item](#open-items). A proposed PR split is under
@@ -114,12 +114,10 @@ webpage display and the configuration files that lead to it.
 
 Webpage display:
 
-The homepage has two sections, top to bottom:
-
-1. **Top section.** Individual targets' stop-light / traffic-light
-   status indicators, green, yellow, or red.
-2. **Lower section.** A selectable group of graphs below those
-   stop lights.
+The homepage starts with one traffic light per target. The status
+bar sits below those lights. Host stats and Starlink dishes stay
+tiles. The existing uplink and interface graphs stay below the
+status bar until selectable `homeGraphs` rendering lands in O2-6.
 
 Graph configuration lives in the pretty-printed JSON config file:
 which graphs and groups exist, which target series and metrics they
@@ -144,16 +142,10 @@ target entry.
 In `v0.2.0` the same kinds of settings live in separate top-level
 blocks such as `targets` and `checks`.
 
-`v0.2.0` already links each bingo tile to `/device/<name>`, and that
-detail page shows downtime, outages, interface state, and metric
-sections. Ping targets, DNS and HTTP checks, Starlink dishes, and
-the local host currently occupy separate config lists, and each
-named monitor is its own tile. The new homepage puts the traffic
-lights above the selectable graphs. Whether the current status bar
-stays above those lights, and how `/device/<name>` URLs map onto
-the new subpages, are [open items](#open-items). Host stats,
-Starlink, syslog, retention, and the global trap listener stay
-top-level.
+Lights link to `/device/<canonical-ip>` when the entry has an IP.
+Existing `/device/<name>` URLs still open. The subpage redesign is
+O2-4. Host stats, Starlink, syslog, retention, and the global trap
+listener stay top-level.
 
 Settled per-IP target config. Existing field names stay. `name` is
 optional and is omitted when unset. `dependsOn` is one canonical IP
@@ -786,17 +778,39 @@ not rewritten until an explicit save.
 
 #### O2-3 Homepage traffic-light overview
 
-**Goal.** The top of the main page shows one traffic-light per
-target IP. Default status is reachability. Latency above the
-accepted threshold moves the target to yellow. The display name
-comes from config or store metadata.
+**Goal.** The top of the main page shows one traffic light per
+target entry. Default status is reachability. Latency at or above
+that target's own warn threshold moves a reachable target to yellow.
+The display name comes from config. An unnamed entry uses the
+address.
 
-**Packages.** `internal/web/home.go`, `internal/web/templates/home.html`,
-`internal/web/static/barnacle.css`, `internal/alert`.
+**Packages.** `internal/web/home.go`, `internal/web/light.go`,
+`internal/web/templates/home.html`, `internal/web/static/barnacle.css`.
 
-**Depends on.** O1-4, O1-5, O1-6, O2-1. Exact traffic-light
-thresholds. Whether the status bar stays above the lights. How
-homepage sections are chosen from configured capabilities.
+**Depends on.** O1-4, O1-5, O1-6, O2-1.
+
+Settled for this slice:
+
+- The status bar sits below the lights.
+- Red is the ping downAfter/upAfter state. A single missed poll is
+  yellow, not red.
+- Yellow is latency at or above that target's warn bound, a failing
+  web, DNS, or SNMP check on a reachable target, or another existing
+  warn condition. No latency threshold means latency never yellows
+  the light. Latency critical stays yellow on the light.
+- A gated target keeps the neutral gated look and the upstream
+  reason.
+- No data or stale is neutral, never green.
+- A check-only entry is green when every check passes, yellow when
+  some fail, and red when every check fails.
+- Host stats and Starlink dishes stay tiles below the lights.
+- Nested checks are not separate lights. The reason is visible text.
+- Lights follow config order. The link uses the canonical IP when
+  the entry has one. `/device/<name>` still works. An unnamed
+  check-only entry with one named check uses that check name.
+- Collection, thresholds, alerting, and outages are unchanged. HTTP
+  and DNS checks stay ungated by ping. Rendering `homeGraphs` is
+  O2-6.
 
 **Verification.**
 
@@ -805,7 +819,14 @@ homepage sections are chosen from configured capabilities.
 - `home: latency above the warn threshold is yellow`
 - `home: an unreachable target is red`
 - `home: the tile label is the display name, and the link uses the IP`
-- `integration/web.sh` fetches `/`
+- `home: no threshold set, latency never turns the light yellow`
+- `home: a failing web, DNS, or SNMP check on a reachable target is yellow`
+- `home: gated stays neutral with the upstream reason`
+- `home: no data or stale is never green`
+- `home: a check-only entry uses its checks`
+- `home: unnamed entries use the address`
+- `home: a target below its downAfter count is not red`
+- `integration/web.sh` fetches `/` and checks the lights
 
 #### O2-4 Capability-driven target subpage
 
@@ -1013,9 +1034,10 @@ graphs interface samples that Objective 1 already keys by IP.
 
 These are undecided. Later work can settle them from this list.
 
-- Exact traffic-light thresholds, including the latency value that
-  moves a reachable target to yellow, and which other samples can
-  move a target to yellow or red.
+- Exact traffic-light thresholds. Settled in O2-3: each target uses
+  its own latency warn bound; with none set, latency never yellows
+  the light. Other reachable warn conditions are yellow. Only down
+  is red for a pinged target.
 - Canonical IP text form, including IPv6 compression, IPv4-mapped
   addresses, and zone identifiers.
 - Where mutable display-name metadata is stored in Pebble, and
@@ -1048,7 +1070,10 @@ These are undecided. Later work can settle them from this list.
   more than one upstream parent or redundant path.
 - Cycle detection in parent references.
 - How a gated or suppressed downstream device renders in the
-  traffic-light UI, and whether it opens an outage or alert.
+  traffic-light UI. Settled in O2-3: the light stays the neutral
+  gated look with the upstream reason, and it is not red. Whether a
+  gated device opens an outage or alert is unchanged from O1-6: the
+  skip writes neither.
 - Whether a gated downstream device records a distinct skipped
   state or writes no sample.
 - How inbound SNMP traps are associated with a target, including
@@ -1077,7 +1102,7 @@ These are undecided. Later work can settle them from this list.
   Settled in O2-1: those stay top-level. Per-target trap association
   still has no config field.
 - Whether the current status bar stays above the homepage traffic
-  lights.
+  lights. Settled in O2-3: the status bar sits below the lights.
 - Homepage graph-group field names, including group id, title,
   order, and series selectors. Settled in O2-1: `homeGraphs`,
   `selectedGroup`, `groups`, `id`, `title`, `order`, `graphs`,

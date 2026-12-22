@@ -1,16 +1,24 @@
 {{define "home"}}{{template "head" .}}
 <main>
+<section class="lights" id="lights" aria-label="Target status">
+<h2>Targets</h2>
+<ul class="lamps">
+{{range .Lights}}<li><a class="light light-{{.Tone}}" href="{{.Href}}" data-reason="{{.Reason}}" title="{{.Title}}" aria-label="{{.Label}}, {{.State}}, {{.Detail}}"><span class="lamp" aria-hidden="true"></span><span class="name">{{.Label}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="state">{{.State}}</span><span class="detail">{{.Detail}}</span></a></li>
+{{end}}</ul>
+</section>
 <ol class="status" id="status" aria-label="System status">
 {{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
 {{end}}</ol>
-{{template "band" .Uplink}}
-{{template "band" .Bandwidth}}
+{{if .Tiles}}
 <section class="board" id="devices">
-<h2>Devices</h2>
+<h2>Host and dishes</h2>
 <ul class="tiles">
 {{range .Tiles}}<li><a class="tile tile-{{.Tone}}" href="{{.Href}}" data-mode="{{.Mode}}" data-reason="{{.Reason}}" title="{{.Title}}"><span class="name">{{.Name}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="tone">{{.Tone}}</span><span class="mode">{{.ModeLabel}}</span><span class="since">{{.Since}}</span></a></li>
 {{end}}</ul>
 </section>
+{{end}}
+{{template "band" .Uplink}}
+{{template "band" .Bandwidth}}
 <p class="more"><a href="/logs">Logs and traps</a> · <a href="/config">Config</a> · <a href="/probe">Probe</a></p>
 {{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
 {{if .Charts}}{{template "charts" .}}{{end}}

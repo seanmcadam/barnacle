@@ -49,6 +49,12 @@ loads. Loading does not rewrite the file. The next save writes the
 per-IP shape. Two entries with the same canonical IP are rejected.
 Hostnames are not looked up while the file is loaded.
 
+The home page starts with one traffic light per target entry. The
+status bar is below those lights. A pinged target is red only when
+it is down. Latency at or above that target's warn threshold, a
+failing nested check, or another warn condition on a reachable
+target is yellow. Host stats and Starlink dishes stay tiles.
+
 `barnacle check` validates one file and does not create it, open the
 store, or start collectors. `scripts/dev.sh` runs that command in the
 image built from this tree, so the check matches the binary that will

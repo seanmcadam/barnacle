@@ -65,7 +65,62 @@ func (s *Server) targetKey(address string) string {
 		return ip
 	}
 	s.keysMu.Unlock()
+	return s.resolveAndStore(address)
+}
 
+// pageKey is the store identity used while rendering the homepage.
+// An IP literal is canonicalized and is not looked up. A hostname uses
+// a cached answer when one is still fresh. A cache miss starts a lookup
+// and returns immediately, so drawing the page does not wait on DNS.
+func (s *Server) pageKey(address string) string {
+	if ip := collect.LiteralIdentity(address); ip != "" {
+		return ip
+	}
+	address = strings.TrimSpace(address)
+	if address == "" {
+		return ""
+	}
+	if ip, ok := s.cachedKey(address); ok {
+		return ip
+	}
+	s.resolveLater(address)
+	return ""
+}
+
+func (s *Server) cachedKey(address string) (string, bool) {
+	now := s.clock.Now()
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	row, ok := s.resolved[address]
+	if !ok || !now.Before(row.until) {
+		return "", false
+	}
+	return row.ip, true
+}
+
+func (s *Server) resolveLater(address string) {
+	s.keysMu.Lock()
+	if s.resolving == nil {
+		s.resolving = map[string]struct{}{}
+	}
+	if _, busy := s.resolving[address]; busy {
+		s.keysMu.Unlock()
+		return
+	}
+	s.resolving[address] = struct{}{}
+	s.keysMu.Unlock()
+	go func() {
+		defer func() {
+			s.keysMu.Lock()
+			delete(s.resolving, address)
+			s.keysMu.Unlock()
+		}()
+		s.resolveAndStore(address)
+	}()
+}
+
+func (s *Server) resolveAndStore(address string) string {
+	now := s.clock.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
 	defer cancel()
 	resolve := s.resolve

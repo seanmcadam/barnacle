@@ -1,26 +1,76 @@
 #!/bin/sh
-# HTTPS target for the service-check job.
-# The certificate is created at start and is valid for 30 days, which is
-# what the cert-days assertion allows. DNS for this container's name is
-# the compose resolver at 127.0.0.11, not a server on this container:
-# Docker redirects UDP 53, and a dnsmasq on another port never saw a query.
+# Fetch the home page and check the traffic-light overview.
+# The compose stack is the same one ping.sh uses. Blackhole is the
+# documentation address 192.0.2.1 and should go red after downAfter.
 set -eu
 
-apk add --no-cache openssl
+cd "$(dirname "$0")/.."
 
-mkdir -p /srv
-printf 'barnacle-ok\n' > /srv/index.html
-# notBefore is yesterday so a clock skew of a few seconds still counts the
-# leaf as valid. notAfter is 30 days out, which the cert-days check expects.
-now="$(date -u +%s)"
-start="$(date -u -d "@$((now - 86400))" +%Y%m%d%H%M%SZ 2>/dev/null || date -u +%Y%m%d%H%M%SZ)"
-end="$(date -u -d "@$((now + 30 * 86400))" +%Y%m%d%H%M%SZ 2>/dev/null || true)"
-if [ -n "$end" ] && openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem -nodes -subj /CN=web -not_before "$start" -not_after "$end"; then
-  :
-else
-  openssl req -x509 -newkey rsa:2048 -keyout /tmp/key.pem -out /tmp/cert.pem -days 30 -nodes -subj /CN=web
+. ./integration/config-dir.sh
+prepare_ci_config
+
+compose() {
+  docker compose -f integration/compose.yaml "$@"
+}
+
+compose down -v --remove-orphans >/dev/null 2>&1 || true
+compose up -d
+
+cleanup() {
+  compose logs barnacle || true
+  compose down -v --remove-orphans >/dev/null 2>&1 || true
+  remove_ci_dir "$CI_CONFIG_DIR"
+}
+trap cleanup EXIT
+
+addr=""
+i=0
+while [ "$i" -lt 90 ]; do
+  addr="$(compose port barnacle 8080 2>/dev/null | tr -d '[:space:]' || true)"
+  if [ -n "$addr" ] && curl -fsS "http://${addr}/" >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ -z "$addr" ]; then
+  echo "barnacle did not listen" >&2
+  exit 1
 fi
-openssl x509 -in /tmp/cert.pem -noout -enddate
 
-cd /srv
-exec openssl s_server -accept 443 -cert /tmp/cert.pem -key /tmp/key.pem -WWW -quiet
+home=""
+i=0
+while [ "$i" -lt 40 ]; do
+  home="$(curl -fsS "http://${addr}/")"
+  if printf '%s\n' "$home" | grep -q 'id="lights"' \
+    && printf '%s\n' "$home" | grep -q 'light-red' \
+    && printf '%s\n' "$home" | grep -q 'blackhole'; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+
+printf '%s\n' "$home" | grep -q 'id="lights"'
+# Lights are the first content region. The status bar follows them.
+lights_at="$(printf '%s\n' "$home" | grep -n 'id="lights"' | head -n 1 | cut -d: -f1)"
+status_at="$(printf '%s\n' "$home" | grep -n 'id="status"' | head -n 1 | cut -d: -f1)"
+if [ -z "$lights_at" ] || [ -z "$status_at" ] || [ "$lights_at" -ge "$status_at" ]; then
+  echo "status bar is not below the lights" >&2
+  printf '%s\n' "$home" >&2
+  exit 1
+fi
+for part in 'class="light ' 'light-red' 'data-reason="down"' 'blackhole' 'id="status"' 'id="uplink"' 'id="bandwidth"'; do
+  if ! printf '%s\n' "$home" | grep -q -F "$part"; then
+    echo "home page missing $part" >&2
+    printf '%s\n' "$home" >&2
+    exit 1
+  fi
+done
+# Host stats stay a tile under the lights when host collection is on.
+if printf '%s\n' "$home" | grep -q 'id="devices"'; then
+  printf '%s\n' "$home" | grep -q 'href="/device/host"'
+fi
+# Existing name URLs still open. The light itself links by IP when it has one.
+curl -fsS "http://${addr}/device/blackhole" | grep -q 'blackhole'
+curl -fsS "http://${addr}/device/192.0.2.1" >/dev/null

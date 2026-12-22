@@ -9,6 +9,14 @@
 <body>
 
 <main>
+<section class="lights" id="lights" aria-label="Target status">
+<h2>Targets</h2>
+<ul class="lamps">
+<li><a class="light light-green" href="/device/192.0.2.10" data-reason="up" title="router 192.0.2.10" aria-label="router, green, up"><span class="lamp" aria-hidden="true"></span><span class="name">router</span><span class="addr">192.0.2.10</span><span class="state">green</span><span class="detail">up</span></a></li>
+<li><a class="light light-yellow" href="/device/192.0.2.11" data-reason="warn" title="pi 192.0.2.11" aria-label="pi, yellow, latency 80 ms, warn 50 ms"><span class="lamp" aria-hidden="true"></span><span class="name">pi</span><span class="addr">192.0.2.11</span><span class="state">yellow</span><span class="detail">latency 80 ms, warn 50 ms</span></a></li>
+<li><a class="light light-red" href="/device/192.0.2.12" data-reason="down" title="nas 192.0.2.12" aria-label="nas, red, down"><span class="lamp" aria-hidden="true"></span><span class="name">nas</span><span class="addr">192.0.2.12</span><span class="state">red</span><span class="detail">down</span></a></li>
+</ul>
+</section>
 <ol class="status" id="status" aria-label="System status">
 <li class="status-clock"><a href="/status">2026 12 10 (Thu) 17:16:05  dev (none)</a></li>
 <li class="status-alerts"><a href="/status">alerts 2</a></li>
@@ -17,6 +25,7 @@
 <li class="status-config"><a href="/status">config not persistent</a></li>
 <li class="status-reserve"><a href="/status">..</a></li>
 </ol>
+
 
 <section class="graph" id="uplink" data-renderer="native" data-range="1d">
 <div class="region">
@@ -79,14 +88,6 @@
 </div>
 </section>
 
-<section class="board" id="devices">
-<h2>Devices</h2>
-<ul class="tiles">
-<li><a class="tile tile-green" href="/device/router" data-mode="status" data-reason="up" title="router 192.0.2.10"><span class="name">router</span><span class="addr">192.0.2.10</span><span class="tone">green</span><span class="mode">Status</span><span class="since">up for 2h</span></a></li>
-<li><a class="tile tile-yellow" href="/device/pi" data-mode="status" data-reason="warn" title="pi 192.0.2.11"><span class="name">pi</span><span class="addr">192.0.2.11</span><span class="tone">yellow</span><span class="mode">Status</span><span class="since">warn for 14m</span></a></li>
-<li><a class="tile tile-red" href="/device/nas" data-mode="status" data-reason="down" title="nas 192.0.2.12"><span class="name">nas</span><span class="addr">192.0.2.12</span><span class="tone">red</span><span class="mode">Status</span><span class="since">down for 3m</span></a></li>
-</ul>
-</section>
 <p class="more"><a href="/logs">Logs and traps</a> · <a href="/config">Config</a> · <a href="/probe">Probe</a></p>
 
 
