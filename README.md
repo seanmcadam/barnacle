@@ -40,7 +40,8 @@ stored bandwidth and errors for 1d, 7d, 30d, or 1y. `graphRenderer` is
 `native` unless it is `grafana`. A new device is a Status target
 until `display` is `graph`.
 `barnacle version` prints the version and exits. `barnacle check`
-loads the config and exits. `barnacle dump` prints devices, outages,
+loads the config and exits. The file format is [docs/config.md](docs/config.md).
+`barnacle dump` prints devices, outages,
 alerts, syslog, traps, and the latest samples. Dump does not create a
 missing config, key directory, or metric store. DNS and HTTP samples
 carry a `check` label beside the canonical IP. Ping, SNMP, SSH, and
@@ -73,6 +74,7 @@ an ordinary uplink check.
 ## Docs
 
 - [Requirements](docs/requirements.md)
+- [Config file](docs/config.md)
 - [Development plan](docs/development-plan.md)
 - [Post-v0.2.0 objectives](docs/objectives.md)
 - [Local development](docs/development.md)

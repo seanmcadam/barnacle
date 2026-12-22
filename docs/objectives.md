@@ -101,11 +101,11 @@ looks like this in pretty-printed JSON:
 }
 ```
 
-That object is the `v0.2.0` shape from
-[`deploy/examples/lan.json`](../deploy/examples/lan.json). The
-simplified per-IP config is under
+That object is an older named-target sketch. The current example
+file is [`deploy/examples/lan.json`](../deploy/examples/lan.json),
+which nests DNS and HTTP checks on the target. The field reference
+is [config.md](config.md). The simplified per-IP config is under
 [Objective 2](#objective-2--reorganize-how-target-data-is-displayed-on-the-homepage-and-subpages).
-Exact field names stay open.
 
 ## Objective 2 — Reorganize how target data is displayed on the homepage and subpages
 
@@ -136,11 +136,11 @@ Configuration:
 Once an IP is identified as a target, every sub-configuration for
 the data collected on that IP lives under that single target entry.
 That includes `fping` ping, latency, and loss; SNMP polling and
-interfaces; SNMP traps associated with the target; SSH; HTTP/HTTPS
-and alternate-port web checks; device-specific checks; display or
-traffic-light overrides; and an optional parent or depends-on IP
-for the device-to-device hierarchy. Those settings stay on the
-target entry.
+interfaces; SSH; HTTP/HTTPS and alternate-port web checks;
+device-specific checks; display or traffic-light overrides; and an
+optional parent or depends-on IP for the device-to-device hierarchy.
+Those settings stay on the target entry. Trap reception stays the
+global listener in `traps`.
 In `v0.2.0` the same kinds of settings live in separate top-level
 blocks such as `targets` and `checks`.
 
@@ -160,7 +160,8 @@ with the names they already had. A `v0.2.0` file with a top-level
 `checks` array still loads. Load does not rewrite the file. The next
 save writes this shape. Host stats, Starlink, syslog, retention, and
 the global trap listener stay top-level. There is no per-target trap
-block yet: trap association is still the source-IP match.
+block yet: trap association is still the source-IP match. Field
+defaults and validation are in [config.md](config.md).
 
 ```json
 {
@@ -252,7 +253,8 @@ per-target `traps` block. `dependsOn` is one canonical IP and is
 omitted when there is no parent. A saved file uses the
 pretty-printed JSON rules in requirement 4.5.
 
-Settled homepage graph-group config. An absent `homeGraphs` block is
+Settled homepage graph-group config. The field reference is
+[config.md](config.md). An absent `homeGraphs` block is
 valid. Group `id` values are unique. `selectedGroup`, when set, names
 an existing group and is the saved default. A series `target` is a
 configured target's name, address, or canonical IP. `interface` is

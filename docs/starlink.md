@@ -8,7 +8,8 @@ It never sends reboot, stow, unstow, power-save, or set-config.
 
 ## Config
 
-Each dish is a named entry in the pretty-printed `starlink` array:
+Each dish is a named entry in the pretty-printed `starlink` array.
+The full field list is in [config.md](config.md).
 
 ```json
 {
