@@ -236,6 +236,7 @@ func (s *Server) routes() http.Handler {
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", s.home)
 	protected.HandleFunc("GET /device/{name}", s.device)
+	protected.HandleFunc("GET /device/{name}/interface/{iface...}", s.ifacePage)
 	protected.HandleFunc("GET /device/{name}/obstruction.png", s.obstructionPNG)
 	protected.HandleFunc("GET /report", s.report)
 	protected.HandleFunc("GET /status", s.status)

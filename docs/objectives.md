@@ -886,8 +886,26 @@ bandwidth and error series the scheduler already stores.
 **Packages.** `internal/web/server.go`, `internal/web/graph.go`,
 `internal/web/templates`, `internal/web/static/graph.js`.
 
-**Depends on.** O2-4. Graphing time range and renderer. Whether
-those series also feed the home bandwidth graph.
+**Depends on.** O2-4.
+
+Settled for this slice:
+
+- Time ranges are the existing 1d / 7d / 30d / 1y choices, default 1d.
+- The page uses the native renderer only. Grafana, provisioning, and
+  the renderer toggle stay off this page.
+- The homepage bandwidth graph is unchanged. Homepage graph groups
+  are O2-6.
+- Canonical URL is `/device/<canonical-ip>/interface/<name>`.
+  `/device/<name>/interface/<name>` opens the same page. Slash-
+  separated pieces of the interface name are path-escaped.
+- Bandwidth and errors are two charts. Units follow the stored
+  series: octets/s and errors/s.
+- Configured SNMP interfaces have pages. Unknown targets and
+  unconfigured interfaces return 404. Display mode and homepage
+  metric picks do not hide the page.
+- When SNMP is skipped, the page shows the skip message, still
+  draws history, and leaves the gap visible. The target Interfaces
+  section keeps the links and does not show stored interface state.
 
 **Verification.**
 
@@ -1155,7 +1173,8 @@ These are undecided. Later work can settle them from this list.
   series, traps, outages, and alerts appear on that page. Settled
   in O2-4: `/device/<canonical-ip>` is canonical, `/device/<name>`
   still opens, and the page shows the configured sections plus
-  downtime, outages, alerts, and interface state.
+  downtime, outages, alerts, and interface state. Interface pages
+  are O2-5: `/device/<canonical-ip>/interface/<name>`.
 - On-demand query: how the operator starts it, timeout and rate
   limit, and whether scheduled SNMP polling of configured
   interfaces continues beside the scan.

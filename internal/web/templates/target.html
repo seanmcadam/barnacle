@@ -33,15 +33,13 @@
 </table>
 {{if .ShowInterfaces}}
 <h2>Interfaces</h2>
-{{if .InterfaceNote}}<p class="note-line" id="interfaces-skip">{{.InterfaceNote}}</p>
-{{else}}
+{{if .InterfaceNote}}<p class="note-line" id="interfaces-skip">{{.InterfaceNote}}</p>{{end}}
 <table id="interfaces">
-<thead><tr><th>interface</th><th>state</th></tr></thead>
+<thead><tr><th>interface</th>{{if not .InterfaceNote}}<th>state</th>{{end}}</tr></thead>
 <tbody>
-{{range .Links}}<tr><td>{{.Name}}</td><td>{{.State}}</td></tr>{{end}}
+{{range .Links}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td>{{if .State}}<td{{if eq .State "no data"}} class="nodata"{{end}}>{{.State}}</td>{{end}}</tr>{{end}}
 </tbody>
 </table>
-{{end}}
 {{end}}
 {{range .Sections}}
 <section class="metrics" id="section-{{.ID}}">

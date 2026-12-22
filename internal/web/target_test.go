@@ -86,7 +86,7 @@ func TestTargetPageSections(t *testing.T) {
 		for _, part := range []string{
 			`id="section-ping"`, `id="section-snmp"`, `id="section-traps"`, `id="section-check-admin"`,
 			"in octets/s eth0", "99", "linkDown", "eth0&lt;script&gt;", `id="interfaces"`,
-			">eth0<", ">up<",
+			`href="/device/192.0.2.20/interface/eth0"`, ">eth0<", ">up<",
 			"admin (HTTP)", ">pass<",
 		} {
 			if !strings.Contains(body, part) {
@@ -220,7 +220,7 @@ func TestTargetPageSections(t *testing.T) {
 			t.Fatalf("http section claimed skip\n%s", body)
 		}
 		ifaces := between(body, "<h2>Interfaces</h2>", "<section")
-		if !strings.Contains(ifaces, skipPing) || strings.Contains(ifaces, `id="interfaces"`) || strings.Contains(ifaces, ">up<") {
+		if !strings.Contains(ifaces, skipPing) || !strings.Contains(ifaces, `href="/device/192.0.2.12/interface/eth0"`) || strings.Contains(ifaces, ">up<") || strings.Contains(ifaces, ">down<") || strings.Contains(ifaces, "no data") {
 			t.Fatalf("ping-failed interfaces\n%s", ifaces)
 		}
 	})
@@ -263,7 +263,7 @@ func TestTargetPageSections(t *testing.T) {
 			t.Fatalf("header and homepage disagree\nhome %s\npage %s", home, body)
 		}
 		ifaces := between(body, "<h2>Interfaces</h2>", "<section")
-		if !strings.Contains(ifaces, skipUpstream) || strings.Contains(ifaces, `id="interfaces"`) || strings.Contains(ifaces, ">up<") {
+		if !strings.Contains(ifaces, skipUpstream) || !strings.Contains(ifaces, `href="/device/192.0.2.40/interface/eth0"`) || strings.Contains(ifaces, ">up<") || strings.Contains(ifaces, ">down<") || strings.Contains(ifaces, "no data") {
 			t.Fatalf("gated interfaces\n%s", ifaces)
 		}
 	})

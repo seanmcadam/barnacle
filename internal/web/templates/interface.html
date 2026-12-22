@@ -1,0 +1,42 @@
+{{define "iface"}}{{template "head" .}}
+<main class="page">
+<p class="back"><a href="{{.TargetHref}}">{{.Label}}</a> <a href="/">Home</a></p>
+<header class="target-head light-{{.Tone}}">
+<span class="lamp" aria-hidden="true"></span>
+<div>
+<h1>{{.Iface}}</h1>
+<p class="addr">{{.Label}}{{if .Addr}} {{.Addr}}{{end}}</p>
+<p class="state">{{.State}}</p>
+<p class="detail">{{.Detail}}</p>
+</div>
+</header>
+{{if .Skip}}<p class="note-line" id="snmp-skip">{{.Skip}}</p>{{end}}
+{{if .IfaceState}}<p class="iface-state{{if eq .IfaceState "no data"}} nodata{{end}}" id="iface-state">{{.IfaceState}}</p>{{end}}
+<nav class="ranges" id="iface-ranges">
+<a href="{{.Self}}?range=1d">1d</a>
+<a href="{{.Self}}?range=7d">7d</a>
+<a href="{{.Self}}?range=30d">30d</a>
+<a href="{{.Self}}?range=1y">1y</a>
+</nav>
+<p class="range" id="iface-range">{{.Range}}</p>
+{{if .Empty}}
+<p class="empty" id="iface-empty">{{.Empty}}</p>
+{{else}}
+<section class="graph" id="bandwidth" data-renderer="native" data-range="{{.Range}}">
+<div class="region">
+<h2>Bandwidth</h2>
+<p class="unit">octets/s</p>
+{{.Bandwidth}}
+</div>
+</section>
+<section class="graph" id="errors" data-renderer="native" data-range="{{.Range}}">
+<div class="region">
+<h2>Errors</h2>
+<p class="unit">errors/s</p>
+{{.Errors}}
+</div>
+</section>
+{{template "charts" .}}
+{{end}}
+</main>
+{{template "foot" .}}{{end}}

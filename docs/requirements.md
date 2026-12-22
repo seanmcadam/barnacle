@@ -421,12 +421,37 @@ DNS checks are not gated by ping or upstream state.
 
 Downtime, outages, and alerts for that IP stay on the page. Those
 lists are newest first and bounded. Interface state stays on the
-page when SNMP is configured and SNMP is not skipped. When SNMP is
-skipped, Interfaces shows the same skipped message and does not
-present stored interface state as current. Stored traps and
-outage or alert history still show. Per-interface graphs are a later
-change. The page works at phone width: long trap or interface text
-wraps, and the state does not depend on color alone.
+page when SNMP is configured and SNMP is not skipped. A configured
+interface with no SNMP sample still in the store shows no data, not
+up. An open outage still shows down. When SNMP is skipped, Interfaces
+shows the same skipped message and does not present stored interface
+state as current. Each configured interface
+still links to its page. Stored traps and outage or alert history
+still show. The page works at phone width: long trap or interface
+text wraps, and the state does not depend on color alone.
+
+**8.14** An interface page is
+`/device/<canonical-ip>/interface/<name>`. `/device/<name>/interface/<name>`
+opens the same page. Each slash-separated piece of the interface
+name is path-escaped, so a name such as `GigabitEthernet1/0/1` stays
+readable and a space cannot break the path. The page graphs the
+scheduled SNMP series for that IP and interface: inbound and
+outbound bandwidth (`if_in_octets_per_second`,
+`if_out_octets_per_second`, labeled octets/s) and inbound and
+outbound errors (`if_in_errors_per_second`,
+`if_out_errors_per_second`, labeled errors/s), as two charts. The
+time range is 1d, 7d, 30d, or 1y, default 1d. The native renderer
+reads `/api/v1/query_range`. Grafana is not used on this page. The
+header shows the same light and reason as the target page, and the
+page links back to that target. When SNMP is not skipped, the page
+also shows that interface's state: down for an open outage, up when
+a sample is still stored and no outage is open, and no data when the
+store holds no sample for it. An unknown target or an interface
+that is not configured under that target's SNMP returns 404. The
+page does not depend on the target display setting or the homepage
+graph metrics. No samples in the chosen range says so. When SNMP is
+skipped, the page shows the same skip message, still draws stored
+history, and leaves the gap visible. The page works at phone width.
 
 **8.11** Every metric threshold is two levels, warn and critical, set
 per target in the config. Evaluation is a pure function of the sample

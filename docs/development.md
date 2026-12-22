@@ -53,7 +53,9 @@ The home page starts with one traffic light per target entry. The
 status bar is below those lights. A pinged target is red only when
 it is down. Latency at or above that target's warn threshold, a
 failing nested check, or another warn condition on a reachable
-target is yellow. Host stats and Starlink dishes stay tiles.
+target is yellow. Host stats and Starlink dishes stay tiles. A
+light opens the target page. Each configured SNMP interface on that
+page links to its bandwidth and error graphs.
 
 `barnacle check` validates one file and does not create it, open the
 store, or start collectors. `scripts/dev.sh` runs that command in the

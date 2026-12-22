@@ -179,7 +179,46 @@ func (s *Server) linkState(ctx context.Context, target string) (string, error) {
 			return "down", nil
 		}
 	}
+	key, iface, ok := model.SplitLinkTarget(target)
+	if !ok {
+		return "no data", nil
+	}
+	recorded, err := s.ifaceRecorded(ctx, key, iface)
+	if err != nil {
+		return "", err
+	}
+	if !recorded {
+		return "no data", nil
+	}
 	return "up", nil
+}
+
+// ifaceRecorded reports whether the store still holds an SNMP sample for
+// this target and interface. A series index row with no remaining samples
+// is not evidence: retention keeps the index after the samples expire.
+func (s *Server) ifaceRecorded(ctx context.Context, key, iface string) (bool, error) {
+	if key == "" || iface == "" {
+		return false, nil
+	}
+	for _, metric := range []string{
+		model.MetricIfInOctets,
+		model.MetricIfOutOctets,
+		model.MetricIfInErrors,
+		model.MetricIfOutErrors,
+	} {
+		series := model.Series{Name: metric, Labels: []model.Label{
+			{Name: model.LabelTarget, Value: key},
+			{Name: model.LabelInterface, Value: iface},
+		}}
+		_, ok, err := s.store.LatestSample(ctx, series, time.Time{})
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func tailLogs(events []model.LogEvent, n int) []model.LogEvent {

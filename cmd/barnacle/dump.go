@@ -149,11 +149,22 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 			if err != nil {
 				return err
 			}
-			state := "up"
+			state := "no data"
+			open := false
 			for _, outage := range outages {
 				if outage.End.IsZero() {
 					state = "down"
+					open = true
 					break
+				}
+			}
+			if !open {
+				recorded, err := dumpIfaceRecorded(ctx, store, key, iface.Name)
+				if err != nil {
+					return err
+				}
+				if recorded {
+					state = "up"
 				}
 			}
 			if _, err := fmt.Fprintf(w, "interface device=%s name=%s state=%s\n", key, iface.Name, state); err != nil {
@@ -186,6 +197,31 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 		}
 	}
 	return nil
+}
+
+func dumpIfaceRecorded(ctx context.Context, store storage.Store, key, iface string) (bool, error) {
+	if key == "" || iface == "" {
+		return false, nil
+	}
+	for _, metric := range []string{
+		model.MetricIfInOctets,
+		model.MetricIfOutOctets,
+		model.MetricIfInErrors,
+		model.MetricIfOutErrors,
+	} {
+		series := model.Series{Name: metric, Labels: []model.Label{
+			{Name: model.LabelTarget, Value: key},
+			{Name: model.LabelInterface, Value: iface},
+		}}
+		_, ok, err := store.LatestSample(ctx, series, time.Time{})
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // readKey is the canonical IP dump uses for one monitor.
