@@ -29,8 +29,11 @@ The first boot writes a blank `/config/config.json`. The next boot
 reuses that file. Metric storage is ephemeral until the config sets
 `storagePath`. A set path is created on boot and kept across restarts.
 The home page starts with one traffic light per target, then the
-status line, then the uplink and bandwidth graphs. Host stats and
-Starlink dishes stay tiles under the lights. A light opens
+status line, then the homepage graphs. Host stats and
+Starlink dishes stay tiles under the lights. With no `homeGraphs`
+groups, those graphs are the uplink and bandwidth graphs. With
+groups configured, the selected group replaces them. A visit can
+choose another group with `?group=`. A light opens
 `/device/<canonical-ip>`. Each configured SNMP interface on that
 page opens `/device/<canonical-ip>/interface/<name>`, which graphs
 stored bandwidth and errors for 1d, 7d, 30d, or 1y. `graphRenderer` is

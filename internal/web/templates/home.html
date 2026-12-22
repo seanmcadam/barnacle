@@ -16,9 +16,38 @@
 {{range .Tiles}}<li><a class="tile tile-{{.Tone}}" href="{{.Href}}" data-mode="{{.Mode}}" data-reason="{{.Reason}}" title="{{.Title}}"><span class="name">{{.Name}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="tone">{{.Tone}}</span><span class="mode">{{.ModeLabel}}</span><span class="since">{{.Since}}</span></a></li>
 {{end}}</ul>
 </section>
+{{end}}{{if .UseGroups}}
+<section class="home-graphs" id="home-graphs" aria-label="Homepage graphs">
+{{if .GroupNote}}<p class="note-line" id="group-note">{{.GroupNote}}</p>{{end}}
+<nav class="groups" id="home-groups" aria-label="Graph groups">
+{{range .Groups}}<a href="{{.Href}}"{{if .On}} aria-current="page" class="on"{{end}}>{{.Title}}</a>
+{{end}}</nav>
+<nav class="ranges" id="home-ranges" aria-label="Time range">
+{{range .GroupRanges}}<a href="{{.Href}}"{{if .On}} aria-current="true" class="on"{{end}}>{{.Span}}</a>
+{{end}}</nav>
+<p class="range" id="home-range">{{.GroupRange}}</p>
+{{range $i, $graph := .HomeGraphs}}
+<section class="graph" id="home-graph-{{$i}}" data-renderer="native" data-range="{{$graph.Range}}">
+<div class="region">
+<h2>{{$graph.Title}}</h2>
+{{if $graph.Empty}}
+<p class="empty">{{$graph.Empty}}</p>
+{{else}}
+{{if $graph.UnitNote}}<p class="note-line">{{$graph.UnitNote}}</p>{{end}}
+<ul class="series">
+{{range $graph.Series}}<li data-target="{{.Target}}" data-metric="{{.Metric}}"{{if .Iface}} data-interface="{{.Iface}}"{{end}}><span class="stroke stroke-{{.Stroke}}">{{.Stroke}}</span> {{.Text}}</li>
+{{end}}</ul>
+{{range $graph.Drawings}}{{.}}
 {{end}}
+{{end}}
+</div>
+</section>
+{{end}}
+</section>
+{{- else}}
 {{template "band" .Uplink}}
 {{template "band" .Bandwidth}}
+{{end -}}
 <p class="more"><a href="/logs">Logs and traps</a> · <a href="/config">Config</a> · <a href="/probe">Probe</a></p>
 {{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
 {{if .Charts}}{{template "charts" .}}{{end}}

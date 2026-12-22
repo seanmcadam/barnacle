@@ -58,14 +58,21 @@ type StatusItem struct {
 }
 
 type homeView struct {
-	Title     string
-	Status    []StatusItem
-	Uplink    graphView
-	Bandwidth graphView
-	Lights    []lightView
-	Tiles     []tileView
-	User      string
-	Charts    bool
+	Title         string
+	Status        []StatusItem
+	Uplink        graphView
+	Bandwidth     graphView
+	Lights        []lightView
+	Tiles         []tileView
+	User          string
+	Charts        bool
+	UseGroups     bool
+	GroupNote     string
+	GroupRange    string
+	Groups        []homeGroupChoice
+	HomeGraphs    []homeGraphPanel
+	SelectedGroup string
+	GroupRanges   []homeRangeChoice
 }
 
 // lightView is one homepage traffic light. Label is the display name,
@@ -117,22 +124,40 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		return homeView{}, err
 	}
 
-	uplink, bandwidth, note, charts := s.bands(r, cfg)
+	view := homeView{
+		Title:  "Home",
+		Lights: lights,
+		Tiles:  tiles,
+		User:   s.user(r),
+	}
+	note := ""
+	if homeGroupsConfigured(cfg) {
+		groups, err := s.loadHomeGroups(r, cfg)
+		if err != nil {
+			return homeView{}, err
+		}
+		view.UseGroups = true
+		view.GroupNote = groups.Note
+		view.GroupRange = groups.Range
+		view.Groups = groups.Choices
+		view.HomeGraphs = groups.Panels
+		view.SelectedGroup = groups.Selected
+		view.GroupRanges = groups.Ranges
+		view.Charts = groups.Charts
+	} else {
+		var uplink, bandwidth graphView
+		var charts bool
+		uplink, bandwidth, note, charts = s.bands(r, cfg)
+		view.Uplink = uplink
+		view.Bandwidth = bandwidth
+		view.Charts = charts
+	}
 	items, err := s.statusItems(now, collectorsOK, openAlertCount(latest), note)
 	if err != nil {
 		return homeView{}, err
 	}
-
-	return homeView{
-		Title:     "Home",
-		Status:    items,
-		Uplink:    uplink,
-		Bandwidth: bandwidth,
-		Lights:    lights,
-		Tiles:     tiles,
-		User:      s.user(r),
-		Charts:    charts,
-	}, nil
+	view.Status = items
+	return view, nil
 }
 
 // latestSample reads one series for a canonical target IP.

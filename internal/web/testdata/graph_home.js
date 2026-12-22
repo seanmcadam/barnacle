@@ -1,0 +1,138 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// Drive graph.js with a stub document, fetch, and uPlot. The mode
+// argument chooses a successful load, empty samples, or a query failure.
+
+"use strict";
+
+const fs = require("fs");
+
+const spec = JSON.parse(fs.readFileSync(0, "utf8"));
+const graphPath = process.argv[2];
+const mode = process.argv[3] || "partial";
+if (!graphPath) {
+  console.error("usage: graph_home.js <graph.js> [mode] < spec.json");
+  process.exit(2);
+}
+
+let captured = null;
+global.uPlot = function (opts, data, el) {
+  captured = {
+    drawn: true,
+    labels: (opts.series || []).map(function (s) { return s.label || ""; }),
+    dashes: (opts.series || []).map(function (s) { return s.dash || []; }),
+    strokes: (opts.series || []).map(function (s) { return s.stroke || ""; }),
+  };
+  if (el) {
+    el._drawn = true;
+  }
+};
+
+function okBody() {
+  return {
+    ok: true,
+    status: 200,
+    json: function () {
+      return Promise.resolve({
+        status: "success",
+        data: { result: [{ values: [[1, "1"], [2, "2"]] }] },
+      });
+    },
+  };
+}
+
+function emptyBody() {
+  return {
+    ok: true,
+    status: 200,
+    json: function () {
+      return Promise.resolve({
+        status: "success",
+        data: { result: [] },
+      });
+    },
+  };
+}
+
+let calls = 0;
+global.fetch = function () {
+  calls += 1;
+  if (mode === "allfail" || mode === "partial" && calls === 2 || mode === "firstfail" && calls === 1) {
+    return Promise.reject(new Error("missing series"));
+  }
+  if (mode === "http") {
+    return Promise.resolve({
+      ok: false,
+      status: 500,
+      json: function () {
+        return Promise.resolve({ status: "error", error: "boom" });
+      },
+    });
+  }
+  if (mode === "prom") {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: function () {
+        return Promise.resolve({ status: "error", error: "bad query" });
+      },
+    });
+  }
+  if (mode === "empty") {
+    return Promise.resolve(emptyBody());
+  }
+  return Promise.resolve(okBody());
+};
+
+let note = null;
+const el = {
+  getAttribute: function (name) {
+    return name === "data-chart" ? JSON.stringify(spec) : null;
+  },
+  clientWidth: 350,
+  textContent: "",
+  innerHTML: "",
+  nextSibling: null,
+  parentNode: {
+    querySelector: function (sel) {
+      return sel === ".chart-note" ? note : null;
+    },
+    appendChild: function (child) {
+      note = child;
+    },
+    insertBefore: function (child) {
+      note = child;
+    },
+  },
+  ownerDocument: {
+    createElement: function () {
+      return { className: "", textContent: "", innerHTML: "" };
+    },
+  },
+};
+
+global.document = {
+  querySelectorAll: function () {
+    return [el];
+  },
+  createElement: function () {
+    return { className: "", textContent: "" };
+  },
+};
+
+eval(fs.readFileSync(graphPath, "utf8"));
+
+function wait(left) {
+  if (captured || el.textContent || (note && note.textContent) || left <= 0) {
+    const out = captured || { drawn: false };
+    out.text = el.textContent || "";
+    out.note = note && note.textContent ? note.textContent : "";
+    out.html = (el.innerHTML || "") + ((note && note.innerHTML) || "");
+    process.stdout.write(JSON.stringify(out));
+    return;
+  }
+  setTimeout(function () { wait(left - 1); }, 10);
+}
+
+wait(50);

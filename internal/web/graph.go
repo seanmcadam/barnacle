@@ -39,6 +39,9 @@ type seriesView struct {
 	Interface string
 	Query     string
 	Role      string
+	Style     string
+	Stroke    string
+	Dash      []int
 }
 
 type graphView struct {
@@ -77,6 +80,7 @@ type chartSpec struct {
 	Series   []chartSeries `json:"series"`
 	YLabel   string        `json:"yLabel,omitempty"`
 	SpanGaps *bool         `json:"spanGaps,omitempty"`
+	Dashes   bool          `json:"dashes,omitempty"`
 }
 
 type chartSeries struct {
@@ -84,6 +88,9 @@ type chartSeries struct {
 	Query  string `json:"query"`
 	Role   string `json:"role"`
 	Target string `json:"target,omitempty"`
+	Stroke string `json:"stroke,omitempty"`
+	Style  string `json:"style,omitempty"`
+	Dash   []int  `json:"dash,omitempty"`
 }
 
 type grafanaCache struct {
@@ -148,7 +155,10 @@ func chartJSON(kind, span string, series []seriesView) []byte {
 		Step:  int64(step / time.Second),
 	}
 	for _, item := range series {
-		spec.Series = append(spec.Series, chartSeries{Label: item.Legend, Query: item.Query, Role: item.Role, Target: item.Target})
+		spec.Series = append(spec.Series, chartSeries{
+			Label: item.Legend, Query: item.Query, Role: item.Role, Target: item.Target,
+			Stroke: item.Stroke, Style: item.Style, Dash: item.Dash,
+		})
 	}
 	raw, err := json.Marshal(spec)
 	if err != nil {

@@ -305,7 +305,7 @@
 
 <section>
 <h2>Homepage graphs</h2>
-<p>Groups, titles, order, and series are edited as JSON. Saving a target leaves this block unchanged. An empty field removes the block.</p>
+<p>Groups, titles, order, and series are edited as JSON. Saving a target leaves this block unchanged. An empty field removes the block. The homepage uses <code>selectedGroup</code> as the default. A visit can open <code>?group=</code> without saving that pick.</p>
 <form method="post" action="/config/homegraphs">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>homeGraphs <textarea name="homeGraphs" rows="12">{{.HomeGraphsJSON}}</textarea></label>

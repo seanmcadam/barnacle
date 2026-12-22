@@ -34,7 +34,21 @@ ol.status {
 ol.status li { display: inline; }
 ol.status a { text-decoration: none; }
 ol.status a:hover { text-decoration: underline; }
-section.graph, section.board, section.lights, main.page, main.login { padding: 0.75rem 1rem 0; }
+section.graph, section.board, section.lights, section.home-graphs, main.page, main.login { padding: 0.75rem 1rem 0; }
+section.home-graphs { max-width: 100%; }
+nav.groups { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; margin: 0.25rem 0 0.5rem; }
+nav.groups a, nav.ranges a.on, nav.groups a.on { overflow-wrap: anywhere; }
+nav.groups a.on, nav.ranges a.on { font-weight: 700; text-decoration: underline; }
+ul.series .stroke { font-size: 0.75rem; letter-spacing: 0.03em; text-transform: uppercase; color: #44403c; }
+ul.series .stroke-dashed { border-bottom: 2px dashed #44403c; }
+ul.series .stroke-dotted { border-bottom: 2px dotted #44403c; }
+ul.series .stroke-dash-dot { border-bottom: 2px dashed #44403c; }
+ul.series .stroke-solid { border-bottom: 2px solid #44403c; }
+ul.series .stroke-long-dash { border-bottom: 2px dashed #44403c; }
+ul.series .stroke-dash-dot-dot { border-bottom: 2px dotted #44403c; }
+ul.series .stroke-sparse-dot { border-bottom: 2px dotted #44403c; }
+ul.series .stroke-dense-dash { border-bottom: 2px dashed #44403c; }
+p.chart-note { margin: 0.35rem 0 0; color: #9f1239; }
 section.lights h2, section.board h2 { margin: 0 0 0.5rem; font-size: 1rem; }
 ul.lamps {
   display: flex;
@@ -191,8 +205,10 @@ p.range { margin: 0.15rem 0 0.75rem; color: #57534e; }
 main.page h1 { overflow-wrap: anywhere; }
 form.renderer { display: inline; margin-right: 0.5rem; }
 ul.series { margin: 0.5rem 0 0; padding-left: 1.1rem; }
-.chart { width: 100%; max-width: 100%; min-height: 180px; overflow: hidden; }
-.chart .uplot, .chart canvas { max-width: 100%; }
+.chart { width: 100%; max-width: 100%; min-width: 0; min-height: 180px; overflow: hidden; }
+.chart .uplot, .chart canvas, .chart .u-legend, .chart .u-wrap { max-width: 100%; }
+.chart .u-legend { overflow-wrap: anywhere; }
+div.drawing, section.graph, section.home-graphs, ul.series, ul.series li { max-width: 100%; overflow-wrap: anywhere; }
 iframe.grafana { width: 100%; height: 220px; border: 0; background: #fff; }
 textarea.key { width: 100%; min-height: 9rem; font-family: ui-monospace, monospace; font-size: 0.8rem; }
 table.keys { width: 100%; }
@@ -219,7 +235,7 @@ textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; f
   input, select, textarea, button { width: 100%; }
   input[type="checkbox"] { width: auto; }
   a.light { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
-  nav.ranges a { display: inline-block; margin: 0.15rem 0.5rem 0.15rem 0; }
+  nav.ranges a, nav.groups a { display: inline-block; margin: 0.15rem 0.5rem 0.15rem 0; }
   th, td { padding: 0.3rem 0.4rem; }
   main.page table, main.page thead, main.page tbody, main.page tr, main.page th, main.page td { display: block; width: 100%; }
   main.page thead { display: none; }

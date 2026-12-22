@@ -376,8 +376,9 @@ func (t Target) Pinged() bool {
 }
 
 // HomeGraphs is the homepage graph-group block.
-// SelectedGroup is the saved default. Empty means no default. A visit
-// can still choose another group later; this file only stores the default.
+// SelectedGroup is the saved default. Empty means the first group after
+// ordering by Order. A visit can choose another group in the URL; this
+// file only stores the default.
 type HomeGraphs struct {
 	SelectedGroup string           `json:"selectedGroup,omitempty"`
 	Groups        []HomeGraphGroup `json:"groups"`

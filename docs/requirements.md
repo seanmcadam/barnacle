@@ -295,12 +295,15 @@ are an open decision; this shape is the working assumption.
 
 **8.6** Every target has a traffic light on the home page (8.10). Host
 stats and Starlink dishes keep a tile. Separately,
-an item can feed the home graphs. Graph means that item's chosen
-metrics are drawn on the uplink graph or the interface graph. Status
-means the item is a tile only. New devices default to Status (8.9).
+an item can feed the home graphs. When `homeGraphs` has no groups,
+Graph means that item's chosen metrics are drawn on the uplink graph
+or the interface graph. Status means the item is a tile only. New
+devices default to Status (8.9). When `homeGraphs` has groups, those
+groups choose the homepage series.
 
 **8.7** The operator chooses which items and metrics feed the home
 graphs in the web UI. The choice is stored in the JSON config.
+Homepage graph groups live in `homeGraphs` in that same file.
 
 **8.8** Every home item links to a detail page with the metrics that
 item's config enables, plus history, outages, and alerts. The target
@@ -330,12 +333,32 @@ new device defaults to Status.
    line is an ordered list of status items, and it keeps room for
    later items on that same line.
 3. Host stats and Starlink dishes, when configured, as tiles.
-4. Uplink latency graph. A time-series of latency for the uplinks, with
-   a configurable time range. A min/avg/max band and a loss overlay fit
-   this graph. Which uplinks appear is 8.6 and 8.7.
-5. Interface bandwidth graph. A time-series of bandwidth for the
-   selected interfaces, in and out, with a configurable time range.
-   Which interfaces appear is 8.6 and 8.7.
+4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
+   latency graph and the interface bandwidth graph. The uplink graph
+   is a time-series of latency for the uplinks, with a configurable
+   time range. A min/avg/max band and a loss overlay fit this graph.
+   Which uplinks appear is 8.6 and 8.7. The interface graph is a
+   time-series of bandwidth for the selected interfaces, in and out,
+   with a configurable time range. Which interfaces appear is 8.6
+   and 8.7.
+5. When `homeGraphs` has groups, item 4 is the selected group
+   instead. Groups follow `order`, then file order. Each configured
+   graph is one panel. Its series overlay. The legend names the
+   target display name, or the address when the entry has no name,
+   plus the interface when the series has one, and the metric. The
+   saved default is `selectedGroup`. When that field is unset, the
+   first ordered group is used. A visit chooses another group with
+   `?group=<id>`. That pick is not written to config. An unknown
+   group falls back to the default and says so. The time range is
+   1d, 7d, 30d, or 1y, default 1d. Changing the range keeps the
+   group, and changing the group keeps the range. A graph with no
+   samples in the range says so. A series with no data does not hide
+   the others. Series with different units are drawn as separate
+   charts in the same panel. The legend stroke matches the drawn
+   line. If every query for a chart fails, the chart says it could
+   not load. If some queries fail, the others still draw and the
+   failed series are named. These graphs use the native renderer
+   and read `/api/v1/query_range`.
 
 Light rules for a pinged target:
 
@@ -364,8 +387,9 @@ every check fails.
 The detail page and alerts keep the warn and critical levels in 8.11.
 Those levels are not collapsed into the three light colors.
 
-How those graphs are drawn is 8.12. The page order is the same for
-both renderers. Selectable homepage graph groups are a later change.
+How those graphs are drawn is 8.12. With no graph groups, the page
+order is the same for both renderers. Configured homepage graph
+groups use the native renderer only.
 
 ```text
 +--------------------------------------------------------------------------------+
@@ -386,9 +410,12 @@ both renderers. Selectable homepage graph groups are a later change.
 ```
 
 The `..` on the status bar is reserved space for a later status item,
-including the fallback note in 8.12. Each graph header also carries
-the session renderer toggle (8.12). Each band (each light, the status
-bar, each graph, each remaining tile) is a link to a detail page.
+including the fallback note in 8.12. With no graph groups, each graph
+header also carries the session renderer toggle (8.12). Each band
+(each light, the status bar, each graph, each remaining tile) is a
+link to a detail page. The diagram above is the page with no graph
+groups. With groups configured, the selected group replaces the
+uplink and interface graphs.
 
 ### Target page
 
@@ -452,6 +479,9 @@ page does not depend on the target display setting or the homepage
 graph metrics. No samples in the chosen range says so. When SNMP is
 skipped, the page shows the same skip message, still draws stored
 history, and leaves the gap visible. The page works at phone width.
+If every chart query fails, the page says the chart could not load.
+If some queries fail, the others still draw and the failed series
+are named.
 
 **8.11** Every metric threshold is two levels, warn and critical, set
 per target in the config. Evaluation is a pure function of the sample
@@ -464,10 +494,14 @@ the sample is back inside the warn bound.
 
 **8.12** Home graphs and graph detail pages have two renderers behind
 one `Renderer` interface. Both draw the same series from the same
-store. The series are the ones chosen in 8.6 and 8.7.
+store. The series are the ones chosen in 8.6 and 8.7. Homepage graph
+groups (8.10) use the native renderer only.
 
 - `native` draws the charts in Barnacle's own page (for example
-  uPlot) by reading Barnacle's Prometheus API subset (3.5).
+  uPlot) by reading Barnacle's Prometheus API subset (3.5). A chart
+  whose queries all fail says it could not load. If some queries
+  fail, the others still draw and the failed series are named in
+  text. Successful empty results say there are no samples.
 - `grafana` embeds Grafana `d-solo` panels. That needs a Grafana
   instance with `allow_embedding`, and anonymous or proxied auth.
   Grafana's deep-dive dashboards (8.4) stay in addition to these
