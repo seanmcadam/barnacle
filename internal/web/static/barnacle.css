@@ -34,7 +34,61 @@ ol.status {
 ol.status li { display: inline; }
 ol.status a { text-decoration: none; }
 ol.status a:hover { text-decoration: underline; }
-section.graph, section.board, main.page, main.login { padding: 0.75rem 1rem 0; }
+section.graph, section.board, section.lights, main.page, main.login { padding: 0.75rem 1rem 0; }
+section.lights h2, section.board h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+ul.lamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+a.light {
+  display: grid;
+  grid-template-columns: 1.35rem minmax(0, 1fr);
+  column-gap: 0.5rem;
+  min-width: 10.5rem;
+  max-width: 16rem;
+  padding: 0.55rem 0.7rem 0.6rem;
+  border: 2px solid #44403c;
+  border-radius: 0.45rem;
+  text-decoration: none;
+  background: #fff;
+  color: var(--ink);
+}
+a.light .lamp {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  align-self: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid #1c1917;
+  background: #fff;
+}
+a.light .name, a.light .addr, a.light .state, a.light .detail {
+  display: block;
+  grid-column: 2;
+  overflow-wrap: break-word;
+}
+a.light .name { font-weight: 600; }
+a.light .addr, a.light .detail { font-size: 0.75rem; }
+a.light .state {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+a.light-green { background: #d9f5e3; }
+a.light-green .lamp { border-radius: 50%; background: #166534; }
+a.light-yellow { background: #fff3c4; }
+a.light-yellow .lamp { border-radius: 0.15rem; background: #a16207; transform: rotate(45deg); }
+a.light-red { background: #ffd8d2; }
+a.light-red .lamp { border-radius: 0.1rem; background: #9f1239; }
+a.light-gated { background: #e7e5e4; }
+a.light-gated .lamp { border-radius: 50%; background: #fff; border-style: dashed; }
+a.light-unknown { background: #f5f5f4; }
+a.light-unknown .lamp { border-radius: 50%; background: #fff; border-style: dotted; }
 main.login, main.page { padding-bottom: 2rem; }
 p.empty { margin: 1.25rem 0 0; color: #78716c; }
 h1 { font-size: 1.25rem; }
@@ -120,4 +174,5 @@ textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; f
   form label { margin: 0.4rem 0; }
   input, select, textarea, button { width: 100%; }
   input[type="checkbox"] { width: auto; }
+  a.light { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
 }

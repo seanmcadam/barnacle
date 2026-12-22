@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 )
@@ -61,6 +62,25 @@ func findMonitor(cfg config.Config, name string) (config.Monitor, bool) {
 	for _, monitor := range cfg.Monitors() {
 		if monitor.Name == name {
 			return monitor, true
+		}
+	}
+	if ip := collect.LiteralIdentity(name); ip != "" {
+		for _, target := range cfg.Targets {
+			if collect.LiteralIdentity(target.Address) != ip {
+				continue
+			}
+			display := target.Display
+			if display == "" {
+				display = config.DisplayStatus
+			}
+			kind := config.KindPing
+			if !target.Pinged() {
+				kind = config.KindHTTP
+				if len(target.Checks) > 0 {
+					kind = target.Checks[0].Kind
+				}
+			}
+			return config.Monitor{Name: target.ScheduleName(), Display: display, Kind: kind, Address: target.Address, DependsOn: target.DependsOn}, true
 		}
 	}
 	return config.Monitor{}, false

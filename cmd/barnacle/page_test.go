@@ -123,10 +123,10 @@ func TestSchedulerFeedsHome(t *testing.T) {
 	home := getPage(t, srv.Handler(), "/")
 	for _, part := range []string{
 		`data-reason="up"`,
-		"tile-green",
+		"light-green",
 		`>up<`,
 		`data-reason="down"`,
-		"tile-red",
+		"light-red",
 		"blackhole",
 		"alerts 1",
 		"No series yet.",

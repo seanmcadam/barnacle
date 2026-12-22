@@ -187,7 +187,7 @@ fetch() {
   fi
 }
 fetch
-for part in 'id="devices"' 'class="name">answer</span>' 'class="name">resolver</span>' 'class="name">docpage</span>' 'class="name">switch</span>'; do
+for part in 'id="lights"' 'class="name">answer</span>' 'class="name">resolver</span>' 'class="name">docpage</span>' 'class="name">switch</span>'; do
   if ! grep -F -q "$part" "$page"; then
     echo "dev-smoke: home page missing ${part}" >&2
     cat "$page" >&2

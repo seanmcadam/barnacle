@@ -23,7 +23,7 @@ import (
 )
 
 func TestHome(t *testing.T) {
-	t.Run("home: the first region is one status line with the 8.5 clock, alert count, storage mode, and collector health", func(t *testing.T) {
+	t.Run("home: the first content region is the per-target traffic lights", func(t *testing.T) {
 		_, h := wireframe(t)
 		body := mustOK(t, h, "/")
 		main := strings.Index(body, "<main>")
@@ -31,8 +31,13 @@ func TestHome(t *testing.T) {
 			t.Fatal("no main")
 		}
 		rest := strings.TrimSpace(body[main+len("<main>"):])
-		if !strings.HasPrefix(rest, `<ol class="status" id="status"`) {
+		if !strings.HasPrefix(rest, `<section class="lights" id="lights"`) {
 			t.Fatalf("first region %q", rest[:min(120, len(rest))])
+		}
+		statusAt := strings.Index(body, `<ol class="status" id="status"`)
+		lightsAt := strings.Index(body, `id="lights"`)
+		if lightsAt < 0 || statusAt < 0 || lightsAt > statusAt {
+			t.Fatal("status bar is not below the lights")
 		}
 		if strings.Count(body, `<ol class="status"`) != 1 {
 			t.Fatalf("status lists %d", strings.Count(body, `<ol class="status"`))
@@ -91,11 +96,11 @@ func TestHome(t *testing.T) {
 		}
 	})
 
-	t.Run("home: regions follow status bar, uplink graph, bandwidth graph, bingo board", func(t *testing.T) {
+	t.Run("home: regions follow lights, status bar, uplink graph, bandwidth graph", func(t *testing.T) {
 		_, h := wireframe(t)
 		body := mustOK(t, h, "/")
 		prev := -1
-		for _, id := range []string{"status", "uplink", "bandwidth", "devices"} {
+		for _, id := range []string{"lights", "status", "uplink", "bandwidth"} {
 			i := strings.Index(body, `id="`+id+`"`)
 			if i < 0 || i <= prev {
 				t.Fatalf("region %s at %d after %d", id, i, prev)
@@ -114,29 +119,23 @@ func TestHome(t *testing.T) {
 		}
 	})
 
-	t.Run("home: an up device inside both thresholds is a green tile with name and time in state", func(t *testing.T) {
+	t.Run("home: a reachable target inside the latency bound is green", func(t *testing.T) {
 		now := wireNow()
 		f := newFixture(t, now)
 		f.target("router", "192.0.2.10")
+		f.cfg.Targets[0].Latency = &config.Threshold{Warn: 50, Critical: 200}
 		f.sample(t, "router", now, 0)
-		f.outage(t, model.Outage{
-			Target: "router",
-			Start:  now.Add(-2*time.Hour - time.Minute),
-			End:    now.Add(-2 * time.Hour),
-		})
+		f.metric(t, "router", model.MetricPingRTTAvg, now, 12)
 		body := mustOK(t, f.handler(t), "/")
-		tile := between(body, `data-reason="up"`, `</a>`)
-		for _, part := range []string{`class="tile tile-green"`, "router", "up for 2h", `data-mode="status"`} {
-			if !strings.Contains(body, part) {
-				t.Fatalf("missing %q\n%s", part, body)
+		light := lightByName(body, "router")
+		for _, part := range []string{`class="light light-green"`, `data-reason="up"`, ">green<", ">up<", `href="/device/192.0.2.10"`} {
+			if !strings.Contains(light, part) {
+				t.Fatalf("missing %q in %s", part, light)
 			}
-		}
-		if !strings.Contains(tile, "router") || !strings.Contains(tile, "up for 2h") {
-			t.Fatalf("tile %s", tile)
 		}
 	})
 
-	t.Run("home: warn, degraded, or flapping is a yellow tile; down or critical is a red tile", func(t *testing.T) {
+	t.Run("home: latency above warn is yellow; down is red; a missed ping below downAfter is yellow", func(t *testing.T) {
 		now := wireNow()
 		f := newFixture(t, now)
 		for _, item := range []struct{ name, address string }{
@@ -149,10 +148,14 @@ func TestHome(t *testing.T) {
 		} {
 			f.target(item.name, item.address)
 		}
+		f.cfg.Targets[1].Latency = &config.Threshold{Warn: 50, Critical: 200}
+		f.cfg.Targets[5].Latency = &config.Threshold{Warn: 50, Critical: 200}
 		for _, name := range []string{"router", "pi", "ap", "cam", "dns"} {
 			f.sample(t, name, now, 0)
 		}
-		f.sample(t, "disk", now.Add(-time.Minute), 1)
+		f.metric(t, "pi", model.MetricPingRTTAvg, now, 80)
+		f.metric(t, "dns", model.MetricPingRTTAvg, now, 250)
+		f.sample(t, "disk", now, 1)
 		f.outage(t, model.Outage{Target: "router", Start: now.Add(-3 * time.Hour), End: now.Add(-2 * time.Hour)})
 		f.alert(t, model.Alert{Time: now.Add(-14 * time.Minute), Target: "pi", Name: "latency", State: model.StateWarn, Message: "latency 80.00 ms"})
 		f.outage(t, model.Outage{Target: "ap", Start: now.Add(-15 * time.Minute), End: now.Add(-14 * time.Minute)})
@@ -161,23 +164,22 @@ func TestHome(t *testing.T) {
 		f.alert(t, model.Alert{Time: now.Add(-5 * time.Minute), Target: "dns", Name: "latency", State: model.StateCritical, Message: "latency 250.00 ms"})
 
 		body := mustOK(t, f.handler(t), "/")
-		checks := []struct {
-			reason string
-			tone   string
-			since  string
-		}{
-			{reason: "up", tone: "green", since: "up for 2h"},
-			{reason: "warn", tone: "yellow", since: "warn for 14m"},
-			{reason: "degraded", tone: "yellow", since: "degraded for 1m"},
-			{reason: "flapping", tone: "yellow", since: "flapping for 15m"},
-			{reason: "down", tone: "red", since: "down for 3m"},
-			{reason: "critical", tone: "red", since: "critical for 5m"},
+		want := map[string][2]string{
+			"router": {"green", "up"},
+			"pi":     {"yellow", "latency 80 ms, warn 50 ms"},
+			"disk":   {"yellow", "missed ping"},
+			"ap":     {"yellow", "flapping"},
+			"cam":    {"red", "down"},
+			"dns":    {"yellow", "latency 250 ms, critical 200 ms"},
 		}
-		for _, check := range checks {
-			tile := tileByReason(body, check.reason)
-			if tile == "" || !strings.Contains(tile, "tile-"+check.tone) || !strings.Contains(tile, check.since) {
-				t.Fatalf("%s tile %q", check.reason, tile)
+		for name, pair := range want {
+			light := lightByName(body, name)
+			if !strings.Contains(light, "light-"+pair[0]) || !strings.Contains(light, pair[1]) {
+				t.Fatalf("%s light %q", name, light)
 			}
+		}
+		if strings.Contains(lightByName(body, "dns"), "light-red") {
+			t.Fatal("latency critical painted red")
 		}
 		if !strings.Contains(statusList(body), "alerts 2") {
 			t.Fatalf("open alerts %s", statusList(body))
@@ -188,11 +190,11 @@ func TestHome(t *testing.T) {
 		only.sample(t, "cam", now, 1)
 		only.outage(t, model.Outage{Target: "cam", Start: now.Add(-3 * time.Minute)})
 		body = mustOK(t, only.handler(t), "/")
-		if !strings.Contains(body, `data-reason="down"`) || !strings.Contains(body, "tile-red") {
-			t.Fatalf("down tile\n%s", body)
+		if !strings.Contains(body, `data-reason="down"`) || !strings.Contains(body, "light-red") {
+			t.Fatalf("down light\n%s", body)
 		}
 		if !strings.Contains(statusList(body), "alerts 0") {
-			t.Fatalf("down tile without an alert changed the alert count\n%s", statusList(body))
+			t.Fatalf("down light without an alert changed the alert count\n%s", statusList(body))
 		}
 	})
 
@@ -203,12 +205,12 @@ func TestHome(t *testing.T) {
 		if !strings.Contains(ol, `href="/status"`) {
 			t.Fatalf("status %s", ol)
 		}
-		for _, href := range []string{"/graph/uplink", "/graph/bandwidth", "/device/router", "/device/pi", "/device/nas"} {
+		for _, href := range []string{"/graph/uplink", "/graph/bandwidth", "/device/192.0.2.10", "/device/192.0.2.11", "/device/192.0.2.12"} {
 			if !strings.Contains(body, `href="`+href+`"`) {
 				t.Fatalf("missing %s", href)
 			}
 		}
-		for _, path := range []string{"/status", "/graph/uplink", "/graph/bandwidth", "/device/nas"} {
+		for _, path := range []string{"/status", "/graph/uplink", "/graph/bandwidth", "/device/nas", "/device/192.0.2.12"} {
 			code, page := get(t, h, path)
 			if code != 200 {
 				t.Fatalf("%s: %d\n%s", path, code, page)
@@ -233,12 +235,12 @@ func TestHome(t *testing.T) {
 		}
 	})
 
-	t.Run("home: a device with no display mode is a tile only (Status)", func(t *testing.T) {
+	t.Run("home: a target with no display mode is a light only", func(t *testing.T) {
 		_, h := wireframe(t)
 		body := mustOK(t, h, "/")
-		tile := between(body, `href="/device/router"`, `</a>`)
-		if !strings.Contains(tile, `data-mode="status"`) || !strings.Contains(tile, ">Status<") || !strings.Contains(tile, "router") {
-			t.Fatalf("tile %s", tile)
+		light := lightByName(body, "router")
+		if !strings.Contains(light, "router") || strings.Contains(body, `id="devices"`) {
+			t.Fatalf("light %s", light)
 		}
 		uplink := between(body, `id="uplink"`, `</section>`)
 		bandwidth := between(body, `id="bandwidth"`, `</section>`)
@@ -262,9 +264,9 @@ func TestTileAddress(t *testing.T) {
 	f.sample(t, "router", now, 0)
 	f.sample(t, "gw", now, 0)
 	body := mustOK(t, f.handler(t), "/")
-	named := tileByReason(body, "up")
+	named := lightByName(body, "router")
 	if !strings.Contains(named, ">router<") || !strings.Contains(named, ">192.0.2.10<") || !strings.Contains(named, `title="router 192.0.2.10"`) {
-		t.Fatalf("named tile\n%s", named)
+		t.Fatalf("named light\n%s", named)
 	}
 	if strings.Count(body, ">192.0.2.20<") != 1 || strings.Contains(body, `title="192.0.2.20 192.0.2.20"`) {
 		t.Fatalf("unnamed tile repeated the address\n%s", body)
@@ -305,8 +307,13 @@ func TestHomeReadsCanonicalIP(t *testing.T) {
 			}
 			got = append(got, labelValue(series, model.LabelTarget))
 		}
-		if len(got) != 1 || got[0] != "192.0.2.1" {
-			t.Fatalf("LatestSample targets %q, want [192.0.2.1]", got)
+		if len(got) == 0 {
+			t.Fatal("no ping LatestSample")
+		}
+		for _, target := range got {
+			if target != "192.0.2.1" {
+				t.Fatalf("LatestSample targets %q, want 192.0.2.1", got)
+			}
 		}
 	})
 
@@ -333,8 +340,13 @@ func TestHomeReadsCanonicalIP(t *testing.T) {
 				t.Fatal("home read target_ip")
 			}
 		}
-		if len(got) != 1 || got[0] != "198.51.100.8" {
-			t.Fatalf("LatestSample targets %q", got)
+		if len(got) == 0 {
+			t.Fatal("no ping LatestSample")
+		}
+		for _, target := range got {
+			if target != "198.51.100.8" {
+				t.Fatalf("LatestSample targets %q", got)
+			}
 		}
 	})
 }
@@ -387,7 +399,7 @@ func TestRecoveredAlertIsGreen(t *testing.T) {
 	f.alert(t, model.Alert{Time: now.Add(-time.Minute), Target: "pi", Name: "latency", State: model.StateRecovered, Message: "latency recovered"})
 	body := mustOK(t, f.handler(t), "/")
 	if !strings.Contains(body, `data-reason="up"`) || strings.Contains(body, `data-reason="warn"`) {
-		t.Fatalf("recovery did not clear the tile\n%s", body)
+		t.Fatalf("recovery did not clear the light\n%s", body)
 	}
 	status := mustOK(t, f.handler(t), "/status")
 	if !strings.Contains(status, "latency recovered") {
@@ -412,8 +424,8 @@ func TestOpenAlertCount(t *testing.T) {
 		f.alert(t, model.Alert{Time: now.Add(-6 * time.Minute), Target: "pi", Name: "disk", State: model.StateWarn, Message: "disk"})
 		f.alert(t, model.Alert{Time: now.Add(-time.Minute), Target: "pi", Name: "disk", State: model.StateRecovered, Message: "disk recovered"})
 		body := mustOK(t, f.handler(t), "/")
-		if strings.Count(body, "tile-yellow") != 1 || strings.Contains(body, "tile-red") {
-			t.Fatalf("tiles\n%s", body)
+		if strings.Contains(body, "light-red") {
+			t.Fatalf("lights\n%s", body)
 		}
 		if !strings.Contains(statusList(body), "alerts 2") {
 			t.Fatalf("status %s", statusList(body))
@@ -425,8 +437,8 @@ func TestOpenAlertCount(t *testing.T) {
 		f.target("disk", "192.0.2.15")
 		f.sample(t, "disk", now, 1)
 		body := mustOK(t, f.handler(t), "/")
-		if !strings.Contains(body, `data-reason="degraded"`) || !strings.Contains(body, "tile-yellow") {
-			t.Fatalf("degraded tile\n%s", body)
+		if !strings.Contains(body, `data-reason="degraded"`) || !strings.Contains(body, "light-yellow") {
+			t.Fatalf("degraded light\n%s", body)
 		}
 		if !strings.Contains(statusList(body), "alerts 0") {
 			t.Fatalf("status %s", statusList(body))
@@ -449,25 +461,25 @@ func TestHomeUpstream(t *testing.T) {
 		f.outage(t, model.Outage{Target: "camera", Start: now.Add(-time.Hour)})
 
 		body := mustOK(t, f.handler(t), "/")
-		if strings.Count(body, "tile-red") != 1 || strings.Count(body, `data-reason="upstream"`) != 2 {
-			t.Fatalf("tiles\n%s", body)
+		if strings.Count(body, "light-red") != 1 || strings.Count(body, `data-reason="upstream"`) != 2 {
+			t.Fatalf("lights\n%s", body)
 		}
 		for _, name := range []string{"switch", "camera"} {
-			tile := tileByName(body, name)
-			if !strings.Contains(tile, "tile-gated") || !strings.Contains(tile, `data-reason="upstream"`) || !strings.Contains(tile, "upstream down for 3m") {
-				t.Fatalf("%s tile %s", name, tile)
+			light := lightByName(body, name)
+			if !strings.Contains(light, "light-gated") || !strings.Contains(light, `data-reason="upstream"`) || !strings.Contains(light, "upstream down for 3m") {
+				t.Fatalf("%s light %s", name, light)
 			}
 		}
-		gw := tileByName(body, "gateway")
-		if !strings.Contains(gw, "tile-red") || !strings.Contains(gw, `data-reason="down"`) {
+		gw := lightByName(body, "gateway")
+		if !strings.Contains(gw, "light-red") || !strings.Contains(gw, `data-reason="down"`) {
 			t.Fatalf("gateway %s", gw)
 		}
 		if !strings.Contains(statusList(body), "collectors ok") {
 			t.Fatalf("status %s", statusList(body))
 		}
 		_, css := get(t, f.handler(t), "/static/barnacle.css")
-		if !strings.Contains(css, "a.tile-gated") {
-			t.Fatal("gated tile has no color")
+		if !strings.Contains(css, "a.light-gated") {
+			t.Fatal("gated light has no color")
 		}
 		page := mustOK(t, f.handler(t), "/device/camera")
 		if !strings.Contains(page, "upstream down for 3m") {
@@ -482,8 +494,8 @@ func TestHomeUpstream(t *testing.T) {
 		own.sample(t, "camera", now, 0)
 		own.outage(t, model.Outage{Target: "camera", Start: now.Add(-2 * time.Minute)})
 		body = mustOK(t, own.handler(t), "/")
-		cam := tileByName(body, "camera")
-		if !strings.Contains(cam, "tile-red") || !strings.Contains(cam, `data-reason="down"`) || strings.Contains(body, `data-reason="upstream"`) {
+		cam := lightByName(body, "camera")
+		if !strings.Contains(cam, "light-red") || !strings.Contains(cam, `data-reason="down"`) || strings.Contains(body, `data-reason="upstream"`) {
 			t.Fatalf("own outage\n%s", body)
 		}
 
@@ -495,9 +507,271 @@ func TestHomeUpstream(t *testing.T) {
 		back.sample(t, "camera", now, 0)
 		back.outage(t, model.Outage{Target: "gateway", Start: now.Add(-5 * time.Minute), End: now.Add(-time.Minute)})
 		body = mustOK(t, back.handler(t), "/")
-		cam = tileByName(body, "camera")
-		if !strings.Contains(cam, "tile-green") || !strings.Contains(cam, `data-reason="up"`) || strings.Contains(body, "tile-gated") {
+		cam = lightByName(body, "camera")
+		if !strings.Contains(cam, "light-green") || !strings.Contains(cam, `data-reason="up"`) || strings.Contains(body, "light-gated") {
 			t.Fatalf("recovered parent\n%s", body)
 		}
 	})
+}
+
+func TestHomeLights(t *testing.T) {
+	now := wireNow()
+
+	t.Run("home: latency above the warn threshold is yellow", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("pi", "192.0.2.11")
+		f.cfg.Targets[0].Latency = &config.Threshold{Warn: 50, Critical: 200}
+		f.sample(t, "pi", now, 0)
+		f.metric(t, "pi", model.MetricPingRTTAvg, now, 84)
+		light := lightByName(mustOK(t, f.handler(t), "/"), "pi")
+		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "latency 84 ms, warn 50 ms") {
+			t.Fatalf("light %s", light)
+		}
+	})
+
+	t.Run("home: no threshold set, latency never turns the light yellow", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("pi", "192.0.2.11")
+		f.sample(t, "pi", now, 0)
+		f.metric(t, "pi", model.MetricPingRTTAvg, now, 250)
+		light := lightByName(mustOK(t, f.handler(t), "/"), "pi")
+		if !strings.Contains(light, "light-green") || strings.Contains(light, "latency") {
+			t.Fatalf("light %s", light)
+		}
+	})
+
+	t.Run("home: an unreachable target is red", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("nas", "192.0.2.12")
+		f.sample(t, "nas", now, 1)
+		f.outage(t, model.Outage{Target: "nas", Start: now.Add(-3 * time.Minute)})
+		light := lightByName(mustOK(t, f.handler(t), "/"), "nas")
+		if !strings.Contains(light, "light-red") || !strings.Contains(light, ">down<") {
+			t.Fatalf("light %s", light)
+		}
+	})
+
+	t.Run("home: the tile label is the display name, and the link uses the IP", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gateway", "192.0.2.1")
+		f.sample(t, "gateway", now, 0)
+		body := mustOK(t, f.handler(t), "/")
+		light := lightByName(body, "gateway")
+		if !strings.Contains(light, `href="/device/192.0.2.1"`) || !strings.Contains(light, ">gateway<") {
+			t.Fatalf("light %s", light)
+		}
+		if code, page := get(t, f.handler(t), "/device/gateway"); code != 200 {
+			t.Fatalf("named url %d %s", code, page)
+		}
+		if code, page := get(t, f.handler(t), "/device/192.0.2.1"); code != 200 {
+			t.Fatalf("ip url %d %s", code, page)
+		}
+	})
+
+	t.Run("home: a failing web check on a reachable target is yellow", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gw", "192.0.2.1")
+		f.cfg.Targets[0].Checks = []config.Check{{Name: "admin", Kind: config.KindHTTP, URL: "http://192.0.2.1/admin"}}
+		f.sample(t, "gw", now, 0)
+		f.metric(t, "gw", model.MetricHTTPOK, now, 0)
+		light := lightByName(mustOK(t, f.handler(t), "/"), "gw")
+		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "admin http failing") {
+			t.Fatalf("light %s", light)
+		}
+		if strings.Count(mustOK(t, f.handler(t), "/"), `class="light `) != 1 {
+			t.Fatal("nested check rendered a second light")
+		}
+	})
+
+	t.Run("home: a failing DNS check on a reachable target is yellow", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gw", "192.0.2.1")
+		f.cfg.Targets[0].Checks = []config.Check{{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.1", Query: "example.com"}}
+		f.sample(t, "gw", now, 0)
+		f.metric(t, "gw", model.MetricDNSOK, now, 0)
+		light := lightByName(mustOK(t, f.handler(t), "/"), "gw")
+		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "resolver dns failing") {
+			t.Fatalf("light %s", light)
+		}
+	})
+
+	t.Run("home: a failing SNMP check on a reachable target is yellow", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("switch", "192.0.2.2")
+		f.cfg.Targets[0].SNMP = &config.SNMP{Interfaces: []config.Interface{{Name: "eth0"}}}
+		f.sample(t, "switch", now, 0)
+		err := f.store.AppendSamples(t.Context(), []model.Sample{{
+			Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.2"},
+				{Name: model.LabelInterface, Value: "eth0"},
+			}},
+			Time:  now.Add(-10 * time.Minute),
+			Value: 10,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		light := lightByName(mustOK(t, f.handler(t), "/"), "switch")
+		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "snmp failing") {
+			t.Fatalf("light %s", light)
+		}
+	})
+
+	t.Run("home: gated stays neutral with the upstream reason", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gateway", "192.0.2.1")
+		f.target("camera", "192.0.2.3")
+		f.cfg.Targets[1].DependsOn = "192.0.2.1"
+		f.sample(t, "gateway", now, 1)
+		f.outage(t, model.Outage{Target: "gateway", Start: now.Add(-3 * time.Minute)})
+		light := lightByName(mustOK(t, f.handler(t), "/"), "camera")
+		if !strings.Contains(light, "light-gated") || !strings.Contains(light, "upstream down for 3m") || strings.Contains(light, "light-red") {
+			t.Fatalf("light %s", light)
+		}
+	})
+
+	t.Run("home: no data or stale is never green", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("nas", "192.0.2.12")
+		body := mustOK(t, f.handler(t), "/")
+		light := lightByName(body, "nas")
+		if !strings.Contains(light, "light-unknown") || !strings.Contains(light, "no data") || strings.Contains(light, "light-green") {
+			t.Fatalf("no data %s", light)
+		}
+		f.sample(t, "nas", now.Add(-10*time.Minute), 0)
+		light = lightByName(mustOK(t, f.handler(t), "/"), "nas")
+		if !strings.Contains(light, "light-unknown") || !strings.Contains(light, "stale") || strings.Contains(light, "light-green") {
+			t.Fatalf("stale %s", light)
+		}
+	})
+
+	t.Run("home: a check-only entry uses its checks", func(t *testing.T) {
+		off := false
+		f := newFixture(t, now)
+		f.cfg.Targets = append(f.cfg.Targets, config.Target{
+			Name: "wiki", Address: "192.0.2.80", Ping: &off, DownAfter: 1, UpAfter: 1,
+			Checks: []config.Check{
+				{Name: "admin", Kind: config.KindHTTP, URL: "http://192.0.2.80/admin"},
+				{Name: "docs", Kind: config.KindHTTP, URL: "http://192.0.2.80/docs"},
+			},
+		})
+		f.metric(t, "wiki", model.MetricHTTPOK, now, 1)
+		f.metric(t, "wiki", model.MetricDNSOK, now, 1)
+		light := lightByName(mustOK(t, f.handler(t), "/"), "wiki")
+		if !strings.Contains(light, "light-green") {
+			t.Fatalf("all pass %s", light)
+		}
+		f.cfg.Targets[0].Checks = append(f.cfg.Targets[0].Checks, config.Check{Name: "lookup", Kind: config.KindDNS, Server: "192.0.2.80", Query: "example.com"})
+		f.metric(t, "wiki", model.MetricDNSOK, now, 0)
+		light = lightByName(mustOK(t, f.handler(t), "/"), "wiki")
+		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "lookup dns failing") {
+			t.Fatalf("some fail %s", light)
+		}
+		f.metric(t, "wiki", model.MetricHTTPOK, now, 0)
+		light = lightByName(mustOK(t, f.handler(t), "/"), "wiki")
+		if !strings.Contains(light, "light-red") {
+			t.Fatalf("all fail %s", light)
+		}
+	})
+
+	t.Run("home: unnamed entries use the address", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.cfg.Targets = append(f.cfg.Targets, config.Target{Address: "192.0.2.20", DownAfter: 1, UpAfter: 1})
+		f.sample(t, "192.0.2.20", now, 0)
+		body := mustOK(t, f.handler(t), "/")
+		if strings.Count(body, ">192.0.2.20<") != 1 || !strings.Contains(body, `title="192.0.2.20"`) {
+			t.Fatalf("unnamed\n%s", body)
+		}
+	})
+
+	t.Run("home: a target below its downAfter count is not red", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("cam", "192.0.2.12")
+		f.cfg.Targets[0].DownAfter = 3
+		f.sample(t, "cam", now, 1)
+		light := lightByName(mustOK(t, f.handler(t), "/"), "cam")
+		if strings.Contains(light, "light-red") || !strings.Contains(light, "light-yellow") || !strings.Contains(light, "missed ping") {
+			t.Fatalf("light %s", light)
+		}
+	})
+
+	t.Run("home: host stats stay tiles below the lights", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.cfg.Host.Enabled = true
+		f.target("router", "192.0.2.10")
+		f.sample(t, "router", now, 0)
+		f.metric(t, "host", model.MetricProbeFail, now, 0)
+		body := mustOK(t, f.handler(t), "/")
+		if strings.Index(body, `id="devices"`) < strings.Index(body, `id="lights"`) {
+			t.Fatal("host tiles are not below the lights")
+		}
+		if !strings.Contains(body, `href="/device/host"`) || strings.Count(body, `class="light `) != 1 {
+			t.Fatalf("host tile\n%s", body)
+		}
+	})
+
+	t.Run("home: about 40 lights stay in config order", func(t *testing.T) {
+		f := newFixture(t, now)
+		for i := 1; i <= 40; i++ {
+			name := "n" + itoa(i)
+			addr := "192.0.2." + itoa(i)
+			if i > 254 {
+				break
+			}
+			f.target(name, addr)
+			f.sample(t, name, now, 0)
+		}
+		body := mustOK(t, f.handler(t), "/")
+		if strings.Count(body, `class="light `) != 40 {
+			t.Fatalf("lights %d", strings.Count(body, `class="light `))
+		}
+		if strings.Index(body, ">n1<") > strings.Index(body, ">n2<") || strings.Index(body, ">n39<") > strings.Index(body, ">n40<") {
+			t.Fatal("lights left config order")
+		}
+	})
+
+	t.Run("home: rendering a hostname target does not block on DNS", func(t *testing.T) {
+		f := newFixture(t, now)
+		started := make(chan struct{})
+		f.resolve = func(ctx context.Context, address string) (string, error) {
+			close(started)
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(3 * time.Second):
+				return "192.0.2.50", nil
+			}
+		}
+		f.cfg.Targets = append(f.cfg.Targets, config.Target{Name: "gw", Address: "gateway.example", DownAfter: 1, UpAfter: 1})
+		loc, err := timefmt.LoadZone(f.cfg.Timezone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, err := New(Options{Store: f.store, Config: f.cfg, Clock: f.clk, Location: loc, Auth: f.authn, Resolve: f.resolve})
+		if err != nil {
+			t.Fatal(err)
+		}
+		begin := time.Now()
+		body := mustOK(t, srv.Handler(), "/")
+		if time.Since(begin) > time.Second {
+			t.Fatalf("homepage waited on DNS for %s", time.Since(begin))
+		}
+		if !strings.Contains(body, ">gw<") || !strings.Contains(body, "gateway.example") {
+			t.Fatalf("hostname light\n%s", body)
+		}
+	})
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [12]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
 }

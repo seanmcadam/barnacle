@@ -62,9 +62,24 @@ type homeView struct {
 	Status    []StatusItem
 	Uplink    graphView
 	Bandwidth graphView
+	Lights    []lightView
 	Tiles     []tileView
 	User      string
 	Charts    bool
+}
+
+// lightView is one homepage traffic light. Label is the display name,
+// or the address when the entry has no name. Detail is visible text, so
+// the reason does not depend on hover or color.
+type lightView struct {
+	Label  string
+	Addr   string
+	Title  string
+	Href   string
+	Tone   string
+	State  string
+	Reason string
+	Detail string
 }
 
 type tileView struct {
@@ -97,57 +112,9 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 	sampleEnd := now.Add(time.Second)
 
 	cfg := s.config()
-	monitors := cfg.Monitors()
-	loaded := make([]loadedMonitor, 0, len(monitors))
-	down := make(map[string]time.Time, len(monitors))
-	depends := make(map[string]string)
-	for _, monitor := range monitors {
-		key := s.monitorKey(monitor)
-		outages, err := s.store.ListOutages(ctx, key)
-		if err != nil {
-			return homeView{}, err
-		}
-		sample, fresh, err := s.latestSample(ctx, key, failSeries(monitor.Kind), sampleStart, sampleEnd)
-		if err != nil {
-			return homeView{}, err
-		}
-		loaded = append(loaded, loadedMonitor{monitor: monitor, key: key, outages: outages, sample: sample, fresh: fresh})
-		if key == "" {
-			continue
-		}
-		if start, ok := openOutageStart(outages); ok {
-			down[key] = start
-		}
-		if monitor.DependsOn != "" {
-			depends[key] = monitor.DependsOn
-		}
-	}
-	gated, heldSince := gateFrom(depends, down)
-	tiles := make([]tileView, 0, len(loaded))
-	collectorsOK := true
-	for _, row := range loaded {
-		monitor := row.monitor
-		key := row.key
-		// A device behind a down upstream was not polled. A missing sample
-		// is the skip, not a stale collector.
-		if !row.fresh && !gated[key] {
-			collectorsOK = false
-		}
-		tile := classify(monitor.Name, key, now, row.outages, latest, row.sample, row.fresh)
-		if gated[key] {
-			tile = upstreamTile(monitor.Name, now, heldSince[key])
-		}
-		shown := monitor.Address
-		if key != "" {
-			shown = key
-		}
-		tile.Name, tile.Addr, tile.Title = tileText(monitor.Name, shown, "")
-		tile.Mode = monitor.Display
-		if tile.Mode == "" {
-			tile.Mode = "status"
-		}
-		tile.ModeLabel = modeLabel(tile.Mode)
-		tiles = append(tiles, tile)
+	lights, tiles, collectorsOK, err := s.homeLights(ctx, cfg, now, sampleStart, sampleEnd, latest)
+	if err != nil {
+		return homeView{}, err
 	}
 
 	uplink, bandwidth, note, charts := s.bands(r, cfg)
@@ -161,6 +128,7 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		Status:    items,
 		Uplink:    uplink,
 		Bandwidth: bandwidth,
+		Lights:    lights,
 		Tiles:     tiles,
 		User:      s.user(r),
 		Charts:    charts,
@@ -204,26 +172,369 @@ func (s *Server) collectorsFresh(ctx context.Context, now time.Time) (bool, erro
 	window := s.interval() * freshIntervals
 	start := now.Add(-window)
 	end := now.Add(time.Second)
-	monitors := s.config().Monitors()
-	info, err := s.gateInfo(ctx, monitors)
-	if err != nil {
-		return false, err
+	_, _, ok, err := s.homeLights(ctx, s.config(), now, start, end, nil)
+	return ok, err
+}
+
+// homeLights builds one traffic light per target entry, then the host
+// and Starlink tiles. Nested checks are not separate lights.
+func (s *Server) homeLights(ctx context.Context, cfg config.Config, now, sampleStart, sampleEnd time.Time, latest map[alertKey]model.Alert) ([]lightView, []tileView, bool, error) {
+	type loadedTarget struct {
+		target  config.Target
+		key     string
+		outages []model.Outage
 	}
-	ok := true
-	for _, monitor := range monitors {
-		key := s.monitorKey(monitor)
-		if info.gated[key] {
+	loaded := make([]loadedTarget, 0, len(cfg.Targets))
+	down := make(map[string]time.Time, len(cfg.Targets))
+	depends := make(map[string]string)
+	for _, target := range cfg.Targets {
+		key := s.pageKey(target.Address)
+		var outages []model.Outage
+		if key != "" {
+			var err error
+			outages, err = s.store.ListOutages(ctx, key)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			if start, ok := openOutageStart(outages); ok {
+				down[key] = start
+			}
+			if target.DependsOn != "" {
+				depends[key] = target.DependsOn
+			}
+		}
+		loaded = append(loaded, loadedTarget{target: target, key: key, outages: outages})
+	}
+	gated, heldSince := gateFrom(depends, down)
+
+	lights := make([]lightView, 0, len(loaded))
+	collectorsOK := true
+	for _, row := range loaded {
+		in, fresh, err := s.lightInput(ctx, row.target, row.key, row.outages, now, sampleStart, sampleEnd, latest)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if gated[row.key] {
+			in.Gated = true
+			in.Upstream = upstreamText(now, heldSince[row.key])
+		}
+		if !fresh && !in.Gated {
+			collectorsOK = false
+		}
+		result := decideLight(in)
+		lights = append(lights, s.lightView(row.target, row.key, result))
+	}
+
+	tiles, hostOK, err := s.sideTiles(ctx, cfg, now, sampleStart, sampleEnd, latest)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if !hostOK {
+		collectorsOK = false
+	}
+	return lights, tiles, collectorsOK, nil
+}
+
+func (s *Server) lightView(target config.Target, key string, result lightResult) lightView {
+	name := strings.TrimSpace(target.Name)
+	shown := target.Address
+	if key != "" {
+		shown = key
+	}
+	label, addr, title := tileText(name, shown, "")
+	href := "/device/" + target.ScheduleName()
+	if key != "" {
+		href = "/device/" + key
+	}
+	state := result.Tone
+	if result.Tone == toneUnknown {
+		state = "no data"
+		if result.Reason == reasonStale {
+			state = "stale"
+		}
+	}
+	return lightView{
+		Label:  label,
+		Addr:   addr,
+		Title:  title,
+		Href:   href,
+		Tone:   result.Tone,
+		State:  state,
+		Reason: result.Reason,
+		Detail: result.Detail,
+	}
+}
+
+func (s *Server) lightInput(ctx context.Context, target config.Target, key string, outages []model.Outage, now, sampleStart, sampleEnd time.Time, latest map[alertKey]model.Alert) (lightInput, bool, error) {
+	in := lightInput{Pinged: target.Pinged()}
+	if key == "" {
+		in.Checks = unknownChecks(target)
+		return in, false, nil
+	}
+	fresh := true
+	open, _ := openOutageStart(outages)
+	pingOK := false
+	if target.Pinged() {
+		sample, pingFresh, err := s.latestSample(ctx, key, seriesUnreachable, sampleStart, sampleEnd)
+		if err != nil {
+			return lightInput{}, false, err
+		}
+		any, _, err := s.latestSample(ctx, key, seriesUnreachable, time.Time{}, sampleEnd)
+		if err != nil {
+			return lightInput{}, false, err
+		}
+		in.HasPing = pingFresh || !any.Time.IsZero()
+		in.PingFresh = pingFresh
+		if pingFresh {
+			in.Unreachable = sample.Value >= 1
+			pingOK = sample.Value < 1
+		} else {
+			fresh = false
+		}
+		// Down is the ping up/down state. A check outage can share this
+		// IP, so an open outage is ping-down only when ping is not a
+		// fresh success.
+		in.Down = !open.IsZero()
+		if pingFresh && pingOK {
+			rtt, rttFresh, err := s.latestSample(ctx, key, model.MetricPingRTTAvg, sampleStart, sampleEnd)
+			if err != nil {
+				return lightInput{}, false, err
+			}
+			if rttFresh {
+				value := rtt.Value
+				in.LatencyMS = &value
+			}
+			if target.Latency != nil {
+				warn := target.Latency.Warn
+				crit := target.Latency.Critical
+				in.LatencyWarn = &warn
+				in.LatencyCritical = &crit
+			}
+			loss, lossFresh, err := s.latestSample(ctx, key, model.MetricPingLoss, sampleStart, sampleEnd)
+			if err != nil {
+				return lightInput{}, false, err
+			}
+			if lossFresh && target.Loss != nil && loss.Value >= target.Loss.Warn {
+				in.Other = append(in.Other, fmt.Sprintf("packet loss %s%%, warn %s%%", formatMS(loss.Value), formatMS(target.Loss.Warn)))
+			}
+			in.Degraded = in.Unreachable
+			in.Flapping = flapping(outages, now)
+			in.Other = append(in.Other, otherAlertDetails(latest, key)...)
+		}
+	}
+
+	checks, checkFresh, err := s.targetChecks(ctx, target, key, sampleStart, sampleEnd)
+	if err != nil {
+		return lightInput{}, false, err
+	}
+	in.Checks = checks
+	if target.Pinged() && target.SNMP != nil && pingOK {
+		snmp, _, err := s.snmpCheck(ctx, target, key, sampleStart, sampleEnd)
+		if err != nil {
+			return lightInput{}, false, err
+		}
+		in.Checks = append(in.Checks, snmp)
+	}
+	if target.Pinged() && in.Down && pingOK && anyCheckFailed(in.Checks) {
+		// Ping is answering, so an open outage on this IP is a check
+		// liveness failure. The light stays yellow, not red.
+		in.Down = false
+	}
+	if !target.Pinged() {
+		fresh = checkFresh
+	}
+	return in, fresh, nil
+}
+
+func unknownChecks(target config.Target) []lightCheck {
+	out := make([]lightCheck, 0, len(target.Checks)+1)
+	for _, check := range target.Checks {
+		out = append(out, lightCheck{Name: check.Name, Kind: check.Kind})
+	}
+	if target.SNMP != nil {
+		out = append(out, lightCheck{Name: target.ScheduleName(), Kind: "snmp"})
+	}
+	return out
+}
+
+func (s *Server) targetChecks(ctx context.Context, target config.Target, key string, start, end time.Time) ([]lightCheck, bool, error) {
+	out := make([]lightCheck, 0, len(target.Checks))
+	fresh := len(target.Checks) > 0
+	for _, check := range target.Checks {
+		series := model.MetricProbeFail
+		failAt := 1.0
+		switch check.Kind {
+		case config.KindHTTP:
+			series = model.MetricHTTPOK
+			failAt = 0
+		case config.KindDNS:
+			series = model.MetricDNSOK
+			failAt = 0
+		}
+		sample, ok, err := s.latestSample(ctx, key, series, start, end)
+		if err != nil {
+			return nil, false, err
+		}
+		row := lightCheck{Name: check.Name, Kind: check.Kind}
+		if ok {
+			row.Known = true
+			if series == model.MetricProbeFail {
+				row.Fail = sample.Value >= failAt
+			} else {
+				row.Fail = sample.Value <= failAt
+			}
+		} else {
+			fresh = false
+			any, _, err := s.latestSample(ctx, key, series, time.Time{}, end)
+			if err != nil {
+				return nil, false, err
+			}
+			row.Stale = !any.Time.IsZero()
+		}
+		out = append(out, row)
+	}
+	if len(target.Checks) == 0 {
+		fresh = false
+	}
+	return out, fresh, nil
+}
+
+func (s *Server) snmpCheck(ctx context.Context, target config.Target, key string, start, end time.Time) (lightCheck, bool, error) {
+	row := lightCheck{Name: target.ScheduleName(), Kind: "snmp"}
+	series, err := s.store.ListSeries(ctx)
+	if err != nil {
+		return lightCheck{}, false, err
+	}
+	sawFresh := false
+	sawAny := false
+	for _, item := range series {
+		if labelValue(item, model.LabelTarget) != key {
 			continue
 		}
-		_, fresh, err := s.latestSample(ctx, key, failSeries(monitor.Kind), start, end)
+		if !strings.HasPrefix(item.Name, "if_") {
+			continue
+		}
+		sample, ok, err := s.store.LatestSample(ctx, item, end)
 		if err != nil {
-			return false, err
+			return lightCheck{}, false, err
+		}
+		if !ok {
+			continue
+		}
+		sawAny = true
+		if start.IsZero() || !sample.Time.Before(start) {
+			sawFresh = true
+			break
+		}
+	}
+	if sawFresh {
+		row.Known = true
+		return row, true, nil
+	}
+	if sawAny {
+		row.Stale = true
+		row.Known = true
+		row.Fail = true
+		return row, false, nil
+	}
+	// No SNMP sample yet. The first successful poll stores counters and
+	// emits no rate, so a missing series is not treated as a failure.
+	return row, true, nil
+}
+
+func anyCheckFailed(checks []lightCheck) bool {
+	for _, check := range checks {
+		if check.Known && check.Fail {
+			return true
+		}
+	}
+	return false
+}
+
+func otherAlertDetails(latest map[alertKey]model.Alert, key string) []string {
+	if latest == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]struct{}{}
+	for alertKey, al := range latest {
+		if alertKey.target != key {
+			continue
+		}
+		if al.State != model.StateWarn && al.State != model.StateCritical {
+			continue
+		}
+		switch al.Name {
+		case "latency", "loss", "unreachable", "updown":
+			continue
+		}
+		if _, ok := seen[al.Name]; ok {
+			continue
+		}
+		seen[al.Name] = struct{}{}
+		msg := strings.TrimSpace(al.Message)
+		if msg == "" {
+			msg = al.Name
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
+func flapping(outages []model.Outage, now time.Time) bool {
+	cutoff := now.Add(-flapWindow)
+	n := 0
+	for _, outage := range outages {
+		if outage.End.IsZero() {
+			continue
+		}
+		if !outage.End.Before(cutoff) {
+			n++
+		}
+	}
+	return n >= flapMinOutages
+}
+
+func (s *Server) sideTiles(ctx context.Context, cfg config.Config, now, sampleStart, sampleEnd time.Time, latest map[alertKey]model.Alert) ([]tileView, bool, error) {
+	var tiles []tileView
+	ok := true
+	for _, monitor := range cfg.Monitors() {
+		if monitor.Kind != config.KindHost && monitor.Kind != config.KindStarlink {
+			continue
+		}
+		key := s.monitorKey(monitor)
+		outages, err := s.store.ListOutages(ctx, key)
+		if err != nil {
+			return nil, false, err
+		}
+		sample, fresh, err := s.latestSample(ctx, key, failSeries(monitor.Kind), sampleStart, sampleEnd)
+		if err != nil {
+			return nil, false, err
 		}
 		if !fresh {
 			ok = false
 		}
+		tile := classify(monitor.Name, key, now, outages, latest, sample, fresh)
+		shown := monitor.Address
+		if key != "" {
+			shown = key
+		}
+		tile.Name, tile.Addr, tile.Title = tileText(monitor.Name, shown, "")
+		tile.Mode = monitor.Display
+		if tile.Mode == "" {
+			tile.Mode = "status"
+		}
+		tile.ModeLabel = modeLabel(tile.Mode)
+		tiles = append(tiles, tile)
 	}
-	return ok, nil
+	return tiles, ok, nil
+}
+
+func upstreamText(now, since time.Time) string {
+	if since.IsZero() {
+		return "upstream down"
+	}
+	return "upstream down for " + formatFor(age(now, since))
 }
 
 type loadedMonitor struct {

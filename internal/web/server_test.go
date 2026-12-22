@@ -81,6 +81,13 @@ func (f *fixture) handler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if f.resolve != nil {
+		for _, target := range f.cfg.Targets {
+			if collect.LiteralIdentity(target.Address) == "" {
+				srv.targetKey(target.Address)
+			}
+		}
+	}
 	return srv.Handler()
 }
 
@@ -97,6 +104,23 @@ func (f *fixture) target(name, address string) {
 // A hostname uses the fixture resolver when one is set. Otherwise the
 // config name is kept so a test that has not resolved it stays explicit.
 func (f *fixture) identity(name string) string {
+	for _, target := range f.cfg.Targets {
+		if target.ScheduleName() != name && target.Name != name && target.Address != name {
+			continue
+		}
+		if ip := collect.LiteralIdentity(target.Address); ip != "" {
+			return ip
+		}
+		if f.resolve != nil {
+			ip, err := f.resolve(context.Background(), target.Address)
+			if err == nil {
+				if canon, err := model.CanonicalIP(ip); err == nil {
+					return canon
+				}
+			}
+		}
+		return name
+	}
 	for _, monitor := range f.cfg.Monitors() {
 		if monitor.Name != name {
 			continue
@@ -133,13 +157,18 @@ func (f *fixture) storeTarget(target string) string {
 
 func (f *fixture) sample(t *testing.T, name string, at time.Time, unreachable float64) {
 	t.Helper()
+	f.metric(t, name, seriesUnreachable, at, unreachable)
+}
+
+func (f *fixture) metric(t *testing.T, name, series string, at time.Time, value float64) {
+	t.Helper()
 	err := f.store.AppendSamples(context.Background(), []model.Sample{{
 		Series: model.Series{
-			Name:   seriesUnreachable,
+			Name:   series,
 			Labels: []model.Label{{Name: labelTarget, Value: f.identity(name)}},
 		},
 		Time:  at,
-		Value: unreachable,
+		Value: value,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -237,6 +266,10 @@ func (c *sampleCounter) LatestSample(ctx context.Context, series model.Series, e
 	return c.Store.LatestSample(ctx, series, end)
 }
 
+func lightByName(body, name string) string {
+	return tileByName(body, name)
+}
+
 func tileByName(body, name string) string {
 	mark := `<span class="name">` + name + `</span>`
 	i := strings.Index(body, mark)
@@ -289,7 +322,9 @@ func wireframe(t *testing.T) (*fixture, http.Handler) {
 	f.target("pi", "192.0.2.11")
 	f.target("nas", "192.0.2.12")
 	f.sample(t, "router", now, 0)
+	f.cfg.Targets[1].Latency = &config.Threshold{Warn: 50, Critical: 200}
 	f.sample(t, "pi", now, 0)
+	f.metric(t, "pi", model.MetricPingRTTAvg, now, 80)
 	f.sample(t, "nas", now, 1)
 	f.outage(t, model.Outage{
 		Target: "router",

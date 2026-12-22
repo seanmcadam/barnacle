@@ -40,8 +40,8 @@ services:
   web:
     image: alpine:3.25
     volumes:
-      - ./web.sh:/web.sh:ro
-    command: ["/bin/sh", "/web.sh"]
+      - ./webd.sh:/webd.sh:ro
+    command: ["/bin/sh", "/webd.sh"]
   snmp:
     profiles: ["snmp", "syslog"]
     image: alpine:3.25

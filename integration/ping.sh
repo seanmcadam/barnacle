@@ -59,7 +59,7 @@ if [ "$code" != "200" ]; then
   cat "$home" >&2
   exit 1
 fi
-for part in 'id="status"' 'id="uplink"' 'id="bandwidth"' 'id="devices"' 'tile-red' 'data-reason="down"' 'blackhole' 'No series yet.'; do
+for part in 'id="lights"' 'id="status"' 'id="uplink"' 'id="bandwidth"' 'light-red' 'data-reason="down"' 'blackhole' 'No series yet.'; do
   if ! grep -q -F "$part" "$home"; then
     echo "home page missing $part" >&2
     cat "$home" >&2
