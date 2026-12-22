@@ -38,6 +38,20 @@ func TestConfigDocMentionsJSONFields(t *testing.T) {
 	fields := map[string]struct{}{}
 	collectJSONFields(reflect.TypeOf(Config{}), fields)
 	collectJSONFields(reflect.TypeOf(legacyConfig{}), fields)
+	for _, name := range []string{
+		"address", "dependsOn", "downAfter", "uplinkMetrics",
+		"kind", "liveness", "followRedirects", "certDays",
+		"community", "retries", "interfaces", "bandwidth",
+		"keyId", "hostKey", "warnAck", "smart",
+		"sourceIp", "statusInterval", "historyInterval", "mapInterval",
+		"selectedGroup", "groups", "order", "series", "interface", "check",
+		"severity", "facility", "oid", "message",
+		"passwordHash", "privateKey", "inlineAck",
+	} {
+		if _, ok := fields[name]; !ok {
+			t.Fatalf("collectJSONFields missed nested field %q", name)
+		}
+	}
 	var missing []string
 	for name := range fields {
 		if !strings.Contains(doc, "`"+name+"`") {
@@ -80,7 +94,7 @@ func completeConfigExamples(doc string) []string {
 }
 
 func collectJSONFields(typ reflect.Type, out map[string]struct{}) {
-	for typ.Kind() == reflect.Pointer {
+	for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array || typ.Kind() == reflect.Map {
 		typ = typ.Elem()
 	}
 	if typ.Kind() != reflect.Struct {
