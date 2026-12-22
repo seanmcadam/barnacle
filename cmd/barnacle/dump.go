@@ -260,10 +260,6 @@ func dumpOutageTarget(target string) string {
 	return "target=" + target
 }
 
-func dumpAlertTarget(target string) string {
-	return dumpOutageTarget(target)
-}
-
 func labelText(series model.Series) string {
 	var b strings.Builder
 	var rest []model.Label

@@ -1395,7 +1395,6 @@ func (c Config) validate() error {
 				return err
 			}
 		}
-		seenCheck := make(map[string]string, len(target.Checks))
 		for _, check := range target.Checks {
 			if err := validTargetName(check.Name); err != nil {
 				return err
@@ -1407,11 +1406,6 @@ func (c Config) validate() error {
 			if err := check.validate(); err != nil {
 				return err
 			}
-			key := check.Kind + "\x00" + check.Name
-			if prev, ok := seenCheck[key]; ok {
-				return fmt.Errorf("config: %s checks %q and %q on %s share identity %q", check.Kind, prev, check.Name, label, check.Name)
-			}
-			seenCheck[key] = check.Name
 		}
 	}
 	if err := c.validateDependsOn(); err != nil {
@@ -1876,7 +1870,7 @@ func validTargetName(name string) error {
 // validation and is not given a scheduler edge here when the parent IP
 // matches nothing.
 func (c Config) Parents() map[string]string {
-	byIP, dup := c.parentIPs()
+	byIP, dup := c.targetIPs()
 	out := make(map[string]string)
 	for _, target := range c.Targets {
 		ip, ok := canonicalParent(target.DependsOn)
@@ -1917,28 +1911,6 @@ func (c Config) targetIPs() (map[string]string, map[string]struct{}) {
 	dup := map[string]struct{}{}
 	for _, target := range c.Targets {
 		if !target.Pinged() {
-			continue
-		}
-		ip, err := model.CanonicalIP(target.Address)
-		if err != nil {
-			continue
-		}
-		if prev, ok := byIP[ip]; ok && prev != target.ScheduleName() {
-			dup[ip] = struct{}{}
-			continue
-		}
-		byIP[ip] = target.ScheduleName()
-	}
-	return byIP, dup
-}
-
-// parentIPs is targetIPs plus check-only entries, so a dependsOn value
-// that names a check-only address can be resolved at runtime. Validation
-// still uses targetIPs, matching main, which rejected that parent.
-func (c Config) parentIPs() (map[string]string, map[string]struct{}) {
-	byIP, dup := c.targetIPs()
-	for _, target := range c.Targets {
-		if target.Pinged() {
 			continue
 		}
 		ip, err := model.CanonicalIP(target.Address)

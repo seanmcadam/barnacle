@@ -210,11 +210,11 @@ func (s *Server) targetGate(ctx context.Context, cfg config.Config, key string) 
 		if id == "" {
 			continue
 		}
-		start, err := s.targetOpenOutage(ctx, target, id)
+		outages, err := s.store.ListOutages(ctx, id)
 		if err != nil {
 			return false, time.Time{}, err
 		}
-		if !start.IsZero() {
+		if start, ok := openOutageStart(outages); ok {
 			down[id] = start
 		}
 		if target.DependsOn != "" {
@@ -439,7 +439,9 @@ func (s *Server) newestOutages(outages []model.Outage, now time.Time) ([]outageR
 			return nil, err
 		}
 		if _, check, ok := model.SplitCheckTarget(outages[i].Target); ok {
-			row.Start = check + " " + row.Start
+			row.Check = check
+		} else {
+			row.Check = "ping"
 		}
 		rows = append(rows, row)
 	}

@@ -38,6 +38,7 @@ type seriesView struct {
 	Metric    string
 	Interface string
 	Check     string
+	Note      string
 	Query     string
 	Role      string
 	Style     string

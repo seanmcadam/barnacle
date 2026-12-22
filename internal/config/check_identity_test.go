@@ -52,7 +52,18 @@ func TestCheckIdentity(t *testing.T) {
       {"address":"192.0.2.53","ping":false,"checks":[{"name":"resolver","kind":"dns","server":"192.0.2.53","query":"example.com","liveness":true}]},
       {"name":"camera","address":"192.0.2.10","dependsOn":"192.0.2.53"}
     ]}`)
-		if _, err := Unmarshal(raw); err == nil || !strings.Contains(err.Error(), "not a configured target") {
+		_, err := Unmarshal(raw)
+		if err == nil || !strings.Contains(err.Error(), `dependsOn "192.0.2.53" is not a configured target`) {
+			t.Fatalf("error %v", err)
+		}
+	})
+	t.Run("config: dependsOn a check-only IP with no liveness check stays rejected", func(t *testing.T) {
+		raw := []byte(`{"targets":[
+      {"address":"192.0.2.53","ping":false,"checks":[{"name":"admin","kind":"http","url":"https://192.0.2.53/admin","liveness":false}]},
+      {"name":"camera","address":"192.0.2.10","dependsOn":"192.0.2.53"}
+    ]}`)
+		_, err := Unmarshal(raw)
+		if err == nil || !strings.Contains(err.Error(), `dependsOn "192.0.2.53" is not a configured target`) {
 			t.Fatalf("error %v", err)
 		}
 	})

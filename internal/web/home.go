@@ -210,37 +210,6 @@ func (s *Server) latestMonitorSample(ctx context.Context, monitor config.Monitor
 	return s.latestCheckSample(ctx, device, check, model.MetricProbeFail, start, end)
 }
 
-func findTargetByKey(s *Server, monitor config.Monitor) (config.Target, bool) {
-	ip := s.pageKey(monitor.Address)
-	for _, target := range s.config().Targets {
-		if s.pageKey(target.Address) == ip && ip != "" {
-			return target, true
-		}
-	}
-	return config.Target{}, false
-}
-
-func (s *Server) targetOpenOutage(ctx context.Context, target config.Target, key string) (time.Time, error) {
-	if key == "" {
-		return time.Time{}, nil
-	}
-	outages, err := s.store.ListOutages(ctx, key)
-	if err != nil {
-		return time.Time{}, err
-	}
-	start, _ := openOutageStart(outages)
-	for _, check := range target.Checks {
-		rows, err := s.store.ListOutages(ctx, model.CheckTarget(key, check.Name))
-		if err != nil {
-			return time.Time{}, err
-		}
-		if open, ok := openOutageStart(rows); ok && (start.IsZero() || open.Before(start)) {
-			start = open
-		}
-	}
-	return start, nil
-}
-
 // loadStatus is the status line without the bingo board. It still
 // checks that each monitor's canonical IP has a fresh sample.
 func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
@@ -286,11 +255,7 @@ func (s *Server) homeLights(ctx context.Context, cfg config.Config, now, sampleS
 			if err != nil {
 				return nil, nil, false, err
 			}
-			start, err := s.targetOpenOutage(ctx, target, key)
-			if err != nil {
-				return nil, nil, false, err
-			}
-			if !start.IsZero() {
+			if start, ok := openOutageStart(outages); ok {
 				down[key] = start
 			}
 			if target.DependsOn != "" {
@@ -665,22 +630,12 @@ func (s *Server) gateInfo(ctx context.Context, monitors []config.Monitor) (gateI
 		if key == "" {
 			continue
 		}
-		if target, ok := findTargetByKey(s, monitor); ok {
-			start, err := s.targetOpenOutage(ctx, target, key)
-			if err != nil {
-				return gateInfo{}, err
-			}
-			if !start.IsZero() {
-				down[key] = start
-			}
-		} else {
-			outages, err := s.store.ListOutages(ctx, key)
-			if err != nil {
-				return gateInfo{}, err
-			}
-			if start, ok := openOutageStart(outages); ok {
-				down[key] = start
-			}
+		outages, err := s.store.ListOutages(ctx, key)
+		if err != nil {
+			return gateInfo{}, err
+		}
+		if start, ok := openOutageStart(outages); ok {
+			down[key] = start
 		}
 		if monitor.DependsOn != "" {
 			depends[key] = monitor.DependsOn

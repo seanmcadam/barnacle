@@ -118,10 +118,6 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 			}
 		}
 		if len(parts) == 0 {
-			if ip := collect.LiteralIdentity(target.Address); ip != "" {
-				cols = append(cols, checkParentFor(target, ip))
-				policies[target.ScheduleName()] = collect.Policy{DownAfter: 1, UpAfter: 1}
-			}
 			continue
 		}
 		col := joinCollectors(name, parts...)

@@ -217,8 +217,8 @@ func (s *Server) homeGraphPanel(ctx context.Context, cfg config.Config, graph co
 			Iface:  series.Interface,
 			Check:  series.Check,
 		})
-		if series.Check == "" && (strings.Contains(series.Legend, "needs check") || strings.Contains(series.Legend, "is not a matching check") || strings.Contains(series.Legend, "no matching check")) {
-			notes = append(notes, series.Legend)
+		if series.Note != "" {
+			notes = append(notes, series.Note)
 			continue
 		}
 		has, err := s.seriesHasSamples(ctx, series, start, end)
@@ -282,6 +282,7 @@ func (s *Server) homeSeriesView(cfg config.Config, item config.HomeSeries) serie
 		Metric:    item.Metric,
 		Interface: item.Interface,
 		Check:     check,
+		Note:      checkNote,
 		Role:      homeSeriesRole(item.Metric),
 		Query:     query,
 	}

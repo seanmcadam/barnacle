@@ -764,32 +764,68 @@ func TestDeviceReachability(t *testing.T) {
 	})
 }
 
-func TestSchedulerCheckOnlyParent(t *testing.T) {
+func TestSchedulerDependsOnPingOnly(t *testing.T) {
 	ctx := context.Background()
 	when := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
-	off := false
 
-	run := func(t *testing.T, checks []config.Check) {
-		t.Helper()
+	cfg := func() config.Config {
+		out := config.Default()
+		out.Interval = "30s"
+		out.Ping.Count = 1
+		out.Ping.Period = "50ms"
+		out.Ping.Timeout = "200ms"
+		out.Targets = []config.Target{
+			{
+				Name: "gateway", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+				Checks: []config.Check{{
+					Name: "admin", Kind: config.KindHTTP, URL: "http://192.0.2.1/admin",
+					Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "200ms",
+				}},
+			},
+			{Name: "camera", Address: "192.0.2.10", DependsOn: "192.0.2.1", DownAfter: 1, UpAfter: 1},
+		}
+		return out
+	}
+
+	t.Run("scheduler: a dependent is polled when the pinged gateway answers and a liveness check is down", func(t *testing.T) {
 		store := openGateStore(t)
-		if err := store.PutOutage(ctx, model.Outage{Target: model.CheckTarget("192.0.2.53", "resolver"), Start: when.Add(-time.Minute)}); err != nil {
+		if err := store.PutOutage(ctx, model.Outage{Target: model.CheckTarget("192.0.2.1", "admin"), Start: when.Add(-time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
-		cfg := config.Default()
-		cfg.Interval = "30s"
-		cfg.Ping.Count = 1
-		cfg.Ping.Period = "50ms"
-		cfg.Ping.Timeout = "200ms"
-		cfg.Targets = []config.Target{
-			{Name: "edge", Address: "192.0.2.53", Ping: &off, DownAfter: 1, UpAfter: 1, Checks: checks},
-			{Name: "camera", Address: "192.0.2.10", DownAfter: 1, UpAfter: 1},
-		}
-		if err := cfg.Validate(); err != nil {
+		loaded := cfg()
+		if err := loaded.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		cfg.Targets[1].DependsOn = "192.0.2.53"
-		pinger := &addressPing{out: map[string][]byte{"192.0.2.10": pingLine("192.0.2.10", true)}}
-		sched, err := buildSchedulerWith(cfg, store, clock.NewFake(when), nil, pinger, nil, nil, nil)
+		pinger := &addressPing{out: map[string][]byte{
+			"192.0.2.1":  pingLine("192.0.2.1", true),
+			"192.0.2.10": pingLine("192.0.2.10", true),
+		}}
+		sched, err := buildSchedulerWith(loaded, store, clock.NewFake(when), nil, pinger, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.10") != 1 {
+			t.Fatalf("dependent skipped while gateway ping was up: %v", pinger.got)
+		}
+	})
+
+	t.Run("scheduler: a ping-down gateway still skips the dependent", func(t *testing.T) {
+		store := openGateStore(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		loaded := cfg()
+		if err := loaded.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		pinger := &addressPing{out: map[string][]byte{
+			"192.0.2.1":  pingLine("192.0.2.1", false),
+			"192.0.2.10": pingLine("192.0.2.10", true),
+		}}
+		sched, err := buildSchedulerWith(loaded, store, clock.NewFake(when), nil, pinger, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -797,21 +833,8 @@ func TestSchedulerCheckOnlyParent(t *testing.T) {
 			t.Fatal(err)
 		}
 		if pinger.count("192.0.2.10") != 0 {
-			t.Fatalf("downstream pinged while check-only liveness was down: %v", pinger.got)
+			t.Fatalf("dependent pinged while gateway was ping-down: %v", pinger.got)
 		}
-	}
-
-	t.Run("scheduler: one check-only liveness check down skips the dependent", func(t *testing.T) {
-		run(t, []config.Check{{
-			Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com",
-			Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "200ms",
-		}})
-	})
-	t.Run("scheduler: several checks still skip the dependent when a liveness check is down", func(t *testing.T) {
-		run(t, []config.Check{
-			{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com", Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "200ms"},
-			{Name: "admin", Kind: config.KindDNS, Server: "192.0.2.53", Query: "admin.example", Liveness: false, DownAfter: 1, UpAfter: 1, Timeout: "200ms"},
-		})
 	})
 }
 

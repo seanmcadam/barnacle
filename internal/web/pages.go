@@ -66,6 +66,7 @@ type metricRow struct {
 }
 
 type outageRow struct {
+	Check    string
 	Start    string
 	End      string
 	Duration string

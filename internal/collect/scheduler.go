@@ -290,9 +290,6 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 	wave := make([]Collector, 0, len(cols))
 	pending := make(map[string]Collector)
 	for _, c := range cols {
-		if groupMembers(c) != nil {
-			continue
-		}
 		if _, held := gated[c.Name()]; held {
 			pending[c.Name()] = c
 			continue
@@ -360,9 +357,6 @@ func (s *Scheduler) ensureStates(ctx context.Context) error {
 		if _, ok := s.stateLoaded[c.Name()]; ok {
 			continue
 		}
-		if members := groupMembers(c); members != nil {
-			continue
-		}
 		state, err := s.readState(ctx, StoreKey(c))
 		if err != nil {
 			return err
@@ -370,34 +364,7 @@ func (s *Scheduler) ensureStates(ctx context.Context) error {
 		s.states[c.Name()] = state
 		s.stateLoaded[c.Name()] = struct{}{}
 	}
-	s.refreshGroups()
 	return nil
-}
-
-func groupMembers(c Collector) []string {
-	group, ok := c.(interface{ Members() []string })
-	if !ok {
-		return nil
-	}
-	return group.Members()
-}
-
-func (s *Scheduler) refreshGroups() {
-	for _, c := range s.collectors {
-		members := groupMembers(c)
-		if members == nil {
-			continue
-		}
-		state := updown.State{Status: updown.StatusUp}
-		for _, name := range members {
-			if s.states[name].Status == updown.StatusDown {
-				state = s.states[name]
-				break
-			}
-		}
-		s.states[c.Name()] = state
-		s.stateLoaded[c.Name()] = struct{}{}
-	}
 }
 
 // gated is the set of collectors that must not start until an ancestor
@@ -625,7 +592,6 @@ func (s *Scheduler) record(ctx context.Context, name, identity string, res Resul
 		}
 	}
 	s.states[name] = step.State
-	s.refreshGroups()
 	if step.Alert != nil {
 		if err := s.emit(ctx, *step.Alert); err != nil {
 			return alerts, n, err

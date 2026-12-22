@@ -175,6 +175,26 @@ func TestCheckIdentityPages(t *testing.T) {
 		}
 	})
 
+	t.Run("homeGraphs: a ping series still draws when the legend contains needs check", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("needs-check", "192.0.2.1")
+		f.sample(t, "needs-check", now, 0)
+		if err := f.store.AppendSamples(context.Background(), []model.Sample{{
+			Series: model.Series{Name: model.MetricPingRTTAvg, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.1"}}},
+			Time:   now, Value: 1.5,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		f.cfg.HomeGraphs = &config.HomeGraphs{Groups: []config.HomeGraphGroup{{
+			ID: "uplink", Title: "Uplink", Order: 1,
+			Graphs: []config.HomeGraph{{Title: "Latency", Series: []config.HomeSeries{{Target: "needs-check", Metric: model.MetricPingRTTAvg}}}},
+		}}}
+		body := mustOK(t, f.handler(t), "/")
+		if strings.Contains(body, "No samples in this range.") {
+			t.Fatalf("legend text hid a ping series\n%s", body)
+		}
+	})
+
 	t.Run("homeGraphs: an ambiguous saved series is visible and does not hide the page", func(t *testing.T) {
 		f := twoHTTPFixture(t, now, true)
 		f.cfg.HomeGraphs = &config.HomeGraphs{Groups: []config.HomeGraphGroup{{

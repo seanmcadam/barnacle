@@ -72,8 +72,11 @@ func TestReviewOutageReaders(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := mustOK(t, f.handler(t), "/device/admin")
-		if !strings.Contains(body, "admin 2026") || !strings.Contains(body, "open") {
+		if !strings.Contains(body, ">admin<") || !strings.Contains(body, "open") {
 			t.Fatalf("check device page missed its outage\n%s", body)
+		}
+		if strings.Contains(body, "admin 2026") {
+			t.Fatalf("check name was prefixed onto the start time\n%s", body)
 		}
 	})
 }
@@ -167,58 +170,96 @@ func TestReviewLightAndRows(t *testing.T) {
 	})
 }
 
-func TestReviewDependsOnCheckOnly(t *testing.T) {
+func TestReviewDependsOnPingOnly(t *testing.T) {
 	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
-	t.Run("home: a target behind a check-only upstream is gated when that liveness check is down", func(t *testing.T) {
-		off := false
+
+	t.Run("home: a dependent keeps its own light when the pinged gateway answers and a liveness check is down", func(t *testing.T) {
 		f := newFixture(t, now)
 		f.cfg.Targets = []config.Target{
 			{
-				Name: "edge", Address: "192.0.2.53", Ping: &off, DownAfter: 1, UpAfter: 1,
+				Name: "gw", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
 				Checks: []config.Check{{
-					Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com",
+					Name: "admin", Kind: config.KindHTTP, URL: "https://192.0.2.1/admin",
 					Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "5s",
 				}},
 			},
-			{Name: "camera", Address: "192.0.2.10", DependsOn: "192.0.2.53", DownAfter: 1, UpAfter: 1},
+			{Name: "camera", Address: "192.0.2.10", DependsOn: "192.0.2.1", DownAfter: 1, UpAfter: 1},
 		}
+		f.sample(t, "gw", now, 0)
 		f.sample(t, "camera", now, 0)
-		f.checkMetric(t, "edge", "resolver", model.MetricDNSOK, now, 0)
+		f.checkMetric(t, "gw", "admin", model.MetricHTTPOK, now, 0)
 		if err := f.store.PutOutage(context.Background(), model.Outage{
-			Target: model.CheckTarget("192.0.2.53", "resolver"), Start: now.Add(-3 * time.Minute),
+			Target: model.CheckTarget("192.0.2.1", "admin"), Start: now.Add(-time.Minute),
 		}); err != nil {
 			t.Fatal(err)
 		}
-		light := lightByName(mustOK(t, f.handler(t), "/"), "camera")
-		if !strings.Contains(light, "light-gated") {
-			t.Fatalf("downstream not gated\n%s", light)
+		home := mustOK(t, f.handler(t), "/")
+		camera := lightByName(home, "camera")
+		if strings.Contains(camera, "light-gated") || !strings.Contains(camera, "light-green") {
+			t.Fatalf("dependent gated by a check outage\n%s", camera)
+		}
+		page := mustOK(t, f.handler(t), "/device/192.0.2.10")
+		if strings.Contains(page, "upstream down") || !strings.Contains(page, "light-green") {
+			t.Fatalf("target page gated by a check outage\n%s", page)
 		}
 	})
 
-	t.Run("home: several checks on a check-only upstream gate when a liveness check is down", func(t *testing.T) {
-		off := false
+	t.Run("home: a ping-down gateway still gates the dependent on the homepage and target page", func(t *testing.T) {
 		f := newFixture(t, now)
 		f.cfg.Targets = []config.Target{
-			{
-				Name: "edge", Address: "192.0.2.53", Ping: &off, DownAfter: 1, UpAfter: 1,
-				Checks: []config.Check{
-					{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com", Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "5s"},
-					{Name: "admin", Kind: config.KindHTTP, URL: "https://192.0.2.53/admin", Liveness: false, DownAfter: 1, UpAfter: 1, Timeout: "5s"},
-				},
-			},
-			{Name: "camera", Address: "192.0.2.10", DependsOn: "192.0.2.53", DownAfter: 1, UpAfter: 1},
+			{Name: "gw", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1},
+			{Name: "camera", Address: "192.0.2.10", DependsOn: "192.0.2.1", DownAfter: 1, UpAfter: 1},
 		}
+		f.sample(t, "gw", now, 1)
 		f.sample(t, "camera", now, 0)
-		f.checkMetric(t, "edge", "resolver", model.MetricDNSOK, now, 0)
-		f.checkMetric(t, "edge", "admin", model.MetricHTTPOK, now, 1)
 		if err := f.store.PutOutage(context.Background(), model.Outage{
-			Target: model.CheckTarget("192.0.2.53", "resolver"), Start: now.Add(-3 * time.Minute),
+			Target: "192.0.2.1", Start: now.Add(-time.Minute),
 		}); err != nil {
 			t.Fatal(err)
 		}
-		light := lightByName(mustOK(t, f.handler(t), "/"), "camera")
-		if !strings.Contains(light, "light-gated") {
-			t.Fatalf("downstream not gated\n%s", light)
+		home := mustOK(t, f.handler(t), "/")
+		camera := lightByName(home, "camera")
+		if !strings.Contains(camera, "light-gated") {
+			t.Fatalf("dependent not gated by ping-down gateway\n%s", camera)
+		}
+		page := mustOK(t, f.handler(t), "/device/192.0.2.10")
+		if !strings.Contains(page, "upstream down") {
+			t.Fatalf("target page not gated by ping-down gateway\n%s", page)
+		}
+	})
+}
+
+func TestReviewOutageCheckColumn(t *testing.T) {
+	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
+	t.Run("target: outage table has a check column and ping rows say ping", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.cfg.Targets = []config.Target{{
+			Name: "gw", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+			Checks: []config.Check{{
+				Name: "admin", Kind: config.KindHTTP, URL: "https://192.0.2.1/admin",
+				Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "5s",
+			}},
+		}}
+		f.sample(t, "gw", now, 0)
+		if err := f.store.PutOutage(context.Background(), model.Outage{
+			Target: "192.0.2.1", Start: now.Add(-2 * time.Hour), End: now.Add(-time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.PutOutage(context.Background(), model.Outage{
+			Target: model.CheckTarget("192.0.2.1", "admin"), Start: now.Add(-time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		page := mustOK(t, f.handler(t), "/device/192.0.2.1")
+		if !strings.Contains(page, "<th>check</th>") {
+			t.Fatalf("missing check column\n%s", page)
+		}
+		if !strings.Contains(page, ">ping<") || !strings.Contains(page, ">admin<") {
+			t.Fatalf("outage rows missing ping or check name\n%s", page)
+		}
+		if strings.Contains(page, "admin 2026") {
+			t.Fatalf("check name prefixed onto start\n%s", page)
 		}
 	})
 }
