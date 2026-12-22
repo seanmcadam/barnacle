@@ -539,6 +539,9 @@ func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
 	if prev == nil {
 		return
 	}
+	// The target form has no parent field. Keep the configured upstream
+	// so a display edit does not drop the device hierarchy.
+	dst.DependsOn = prev.DependsOn
 	if dst.Unreachable == nil {
 		dst.Unreachable = prev.Unreachable
 	}

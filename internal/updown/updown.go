@@ -59,7 +59,10 @@ type Result struct {
 // read the host clock. target is the canonical IP written on the outage
 // and the alert. A skipped service on the same target is not a Step.
 // The caller passes the ping result, so the outage records that gate
-// and the skipped check does not move this machine.
+// and the skipped check does not move this machine. A downstream device
+// skipped because an upstream device is down is not a Step either: its
+// streak and any open outage stay until that upstream is up and a poll
+// runs again.
 func Step(state State, success bool, now time.Time, downAfter, upAfter int, target string) Result {
 	if downAfter < 1 {
 		downAfter = 1

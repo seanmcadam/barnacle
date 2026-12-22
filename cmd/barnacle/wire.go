@@ -76,6 +76,7 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 	}
 	cols := make([]collect.Collector, 0, len(cfg.Targets)+len(cfg.Checks)+len(cfg.Starlink)+1)
 	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(cfg.Checks)+len(cfg.Starlink)+1)
+	parents := cfg.Parents()
 	for _, target := range cfg.Targets {
 		pingCol, err := ping.New(ping.Options{
 			Name:    target.Name,
@@ -119,7 +120,9 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 			}}
 		}
 		cols = append(cols, col)
-		policies[target.Name] = policyFor(target)
+		policy := policyFor(target)
+		policy.Parent = parents[target.Name]
+		policies[target.Name] = policy
 	}
 	for _, check := range cfg.Checks {
 		col, err := checkCollector(check, clk)

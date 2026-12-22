@@ -698,3 +698,317 @@ func newSched(t *testing.T, store storage.Store, n notify.Notifier, clk clock.Cl
 	}
 	return sched
 }
+
+type hierarchyCollector struct {
+	name    string
+	id      string
+	success bool
+	calls   int
+	samples []model.Sample
+	alerts  []model.Alert
+	before  func()
+}
+
+func (h *hierarchyCollector) Name() string { return h.name }
+
+func (h *hierarchyCollector) Identity() string {
+	if h.id != "" {
+		return h.id
+	}
+	return h.name
+}
+
+func (h *hierarchyCollector) Collect(ctx context.Context) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if h.before != nil {
+		h.before()
+	}
+	h.calls++
+	return Result{Success: h.success, Samples: h.samples, Alerts: h.alerts}, nil
+}
+
+func TestDeviceHierarchy(t *testing.T) {
+	when := time.Date(2026, 12, 21, 2, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+
+	t.Run("scheduler: a down gateway skips ping and later checks on devices that depend on it", func(t *testing.T) {
+		store := openMem(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		var once sync.Once
+		t.Cleanup(func() { once.Do(func() { close(release) }) })
+		gw := &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: false}
+		cam := &stallCollector{name: "camera", release: release}
+		var logBuf bytes.Buffer
+		sched := newSchedInterval(t, store, clock.NewFake(when), []Collector{gw, cam}, 200*time.Millisecond, log.New(&logBuf, "", 0))
+		sched.policies = map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+			"camera":  {DownAfter: 1, UpAfter: 1, Parent: "gateway"},
+		}
+		started := time.Now()
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(started) >= 500*time.Millisecond {
+			t.Fatalf("poll waited %s", time.Since(started))
+		}
+		if gw.calls != 1 || cam.calls.Load() != 0 {
+			t.Fatalf("gateway %d camera %d", gw.calls, cam.calls.Load())
+		}
+		if !strings.Contains(logBuf.String(), "collect camera: skipped, upstream down") {
+			t.Fatalf("log %q", logBuf.String())
+		}
+		samples, err := store.QuerySamples(ctx, model.Series{Name: "ping_unreachable", Labels: []model.Label{{Name: "target", Value: "192.0.2.10"}}}, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(samples) != 0 {
+			t.Fatalf("samples %+v", samples)
+		}
+	})
+
+	t.Run("scheduler: an up gateway still polls the downstream devices", func(t *testing.T) {
+		store := openMem(t)
+		gw := &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: true}
+		cam := &hierarchyCollector{name: "camera", id: "192.0.2.10", success: true, samples: []model.Sample{{
+			Series: model.Series{Name: "ping_unreachable", Labels: []model.Label{{Name: "target", Value: "192.0.2.10"}}},
+			Time:   when, Value: 0,
+		}}}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{cam, gw}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+			"camera":  {DownAfter: 1, UpAfter: 1, Parent: "gateway"},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if gw.calls != 1 || cam.calls != 1 {
+			t.Fatalf("gateway %d camera %d", gw.calls, cam.calls)
+		}
+		samples, err := store.QuerySamples(ctx, cam.samples[0].Series, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(samples) != 1 {
+			t.Fatalf("samples %+v", samples)
+		}
+	})
+
+	t.Run("scheduler: a down gateway skips a transitive downstream device", func(t *testing.T) {
+		store := openMem(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		gw := &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: false}
+		sw := &hierarchyCollector{name: "switch", id: "192.0.2.2", success: true}
+		cam := &hierarchyCollector{name: "camera", id: "192.0.2.3", success: true}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{cam, sw, gw}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+			"switch":  {DownAfter: 1, UpAfter: 1, Parent: "gateway"},
+			"camera":  {DownAfter: 1, UpAfter: 1, Parent: "switch"},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if gw.calls != 1 || sw.calls != 0 || cam.calls != 0 {
+			t.Fatalf("gateway %d switch %d camera %d", gw.calls, sw.calls, cam.calls)
+		}
+		for _, id := range []string{"192.0.2.2", "192.0.2.3"} {
+			outages, err := store.ListOutages(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(outages) != 0 {
+				t.Fatalf("%s outages %+v", id, outages)
+			}
+		}
+	})
+
+	t.Run("scheduler: an upstream that comes back up checks downstream devices in order", func(t *testing.T) {
+		store := openMem(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		gw := &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: true}
+		sw := &hierarchyCollector{name: "switch", id: "192.0.2.2", success: true}
+		cam := &hierarchyCollector{name: "camera", id: "192.0.2.3", success: true}
+		cam.before = func() {
+			if sw.calls != 1 {
+				t.Errorf("camera ran before the switch finished, switch calls %d", sw.calls)
+			}
+		}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{cam, sw, gw}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+			"switch":  {DownAfter: 1, UpAfter: 1, Parent: "gateway"},
+			"camera":  {DownAfter: 1, UpAfter: 1, Parent: "switch"},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if gw.calls != 1 || sw.calls != 1 || cam.calls != 1 {
+			t.Fatalf("gateway %d switch %d camera %d", gw.calls, sw.calls, cam.calls)
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || outages[0].End.IsZero() {
+			t.Fatalf("gateway outage %+v", outages)
+		}
+		for _, id := range []string{"192.0.2.2", "192.0.2.3"} {
+			rows, err := store.ListOutages(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 0 {
+				t.Fatalf("%s outages %+v", id, rows)
+			}
+		}
+	})
+
+	t.Run("scheduler: a middle device that is down keeps its child skipped", func(t *testing.T) {
+		store := openMem(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		gw := &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: true}
+		sw := &hierarchyCollector{name: "switch", id: "192.0.2.2", success: false}
+		cam := &hierarchyCollector{name: "camera", id: "192.0.2.3", success: true}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{gw, sw, cam}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+			"switch":  {DownAfter: 1, UpAfter: 1, Parent: "gateway"},
+			"camera":  {DownAfter: 1, UpAfter: 1, Parent: "switch"},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if gw.calls != 1 || sw.calls != 1 || cam.calls != 0 {
+			t.Fatalf("gateway %d switch %d camera %d", gw.calls, sw.calls, cam.calls)
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || !outages[0].End.IsZero() {
+			t.Fatalf("switch outage %+v", outages)
+		}
+	})
+
+	t.Run("scheduler: a skipped device keeps its streak and open outage", func(t *testing.T) {
+		store := openMem(t)
+		gw := &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: true}
+		cam := &hierarchyCollector{name: "camera", id: "192.0.2.10", success: false}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{gw, cam}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+			"camera":  {DownAfter: 2, UpAfter: 1, Parent: "gateway"},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cam.calls != 1 {
+			t.Fatalf("calls %d", cam.calls)
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 0 {
+			t.Fatalf("streak opened %+v", outages)
+		}
+
+		gw.success = false
+		sched.mu.Lock()
+		sched.states["gateway"] = updown.State{Status: updown.StatusDown, Since: when}
+		sched.mu.Unlock()
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cam.calls != 1 {
+			t.Fatalf("skipped calls %d", cam.calls)
+		}
+
+		gw.success = true
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cam.calls != 2 {
+			t.Fatalf("resumed calls %d", cam.calls)
+		}
+		outages, err = store.ListOutages(ctx, "192.0.2.10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || !outages[0].End.IsZero() {
+			t.Fatalf("outage after resume %+v", outages)
+		}
+
+		openStore := openMem(t)
+		if err := openStore.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-2 * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := openStore.PutOutage(ctx, model.Outage{Target: "192.0.2.10", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		gw = &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: false}
+		cam = &hierarchyCollector{name: "camera", id: "192.0.2.10", success: true}
+		held := newSched(t, openStore, null.Notifier{}, clock.NewFake(when), []Collector{gw, cam}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+			"camera":  {DownAfter: 1, UpAfter: 1, Parent: "gateway"},
+		}, nil)
+		if err := held.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cam.calls != 0 {
+			t.Fatalf("held calls %d", cam.calls)
+		}
+		rows, err := openStore.ListOutages(ctx, "192.0.2.10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || !rows[0].End.IsZero() {
+			t.Fatalf("held outage %+v", rows)
+		}
+		gw.success = true
+		if err := held.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cam.calls != 1 {
+			t.Fatalf("release calls %d", cam.calls)
+		}
+		rows, err = openStore.ListOutages(ctx, "192.0.2.10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].End.IsZero() {
+			t.Fatalf("closed outage %+v", rows)
+		}
+	})
+
+	t.Run("scheduler: one success does not release a downstream device before the upstream is up", func(t *testing.T) {
+		store := openMem(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		gw := &hierarchyCollector{name: "gateway", id: "192.0.2.1", success: true}
+		cam := &hierarchyCollector{name: "camera", id: "192.0.2.10", success: true}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{gw, cam}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 2},
+			"camera":  {DownAfter: 1, UpAfter: 1, Parent: "gateway"},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cam.calls != 0 {
+			t.Fatalf("released early, calls %d", cam.calls)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if cam.calls != 1 {
+			t.Fatalf("calls %d", cam.calls)
+		}
+	})
+}

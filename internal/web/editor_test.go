@@ -809,6 +809,35 @@ func ints(values []int) []string {
 	return out
 }
 
+func TestEditorKeepsDependsOn(t *testing.T) {
+	t.Run("editor: saving a target keeps dependsOn", func(t *testing.T) {
+		cfg := config.Default()
+		cfg.Targets = []config.Target{
+			{Name: "gateway", Address: "192.0.2.1", Display: config.DisplayStatus},
+			{Name: "camera", Address: "192.0.2.10", Display: config.DisplayStatus, DependsOn: "192.0.2.1"},
+		}
+		h, path := editorHandler(t, cfg)
+		token := csrfOf(t, editorGet(t, h, "/config"))
+		saveTarget(t, h, token, url.Values{
+			"name": {"camera"}, "address": {"192.0.2.10"}, "display": {config.DisplayStatus},
+		})
+		raw := readFile(t, path)
+		got := mustConfig(t, raw)
+		var camera config.Target
+		for _, target := range got.Targets {
+			if target.Name == "camera" {
+				camera = target
+			}
+		}
+		if camera.DependsOn != "192.0.2.1" {
+			t.Fatalf("dependsOn %q\n%s", camera.DependsOn, raw)
+		}
+		if !bytes.Contains(raw, []byte("      \"dependsOn\": \"192.0.2.1\"")) {
+			t.Fatalf("pretty dependsOn missing\n%s", raw)
+		}
+	})
+}
+
 func saveTarget(t *testing.T, h http.Handler, token string, form url.Values) {
 	t.Helper()
 	form.Set("csrf", token)

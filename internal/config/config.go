@@ -41,6 +41,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
 
@@ -320,9 +321,12 @@ type Ping struct {
 // Display is status or graph. A new device is status: a tile only.
 // UplinkMetrics lists min, avg, max, and loss. They are drawn on the
 // uplink graph only when Display is graph.
+// DependsOn names one upstream device by canonical IP. While that
+// device is down, this target is not checked.
 type Target struct {
 	Name          string     `json:"name"`
 	Address       string     `json:"address"`
+	DependsOn     string     `json:"dependsOn,omitempty"`
 	Display       string     `json:"display"`
 	DownAfter     int        `json:"downAfter"`
 	UpAfter       int        `json:"upAfter"`
@@ -445,11 +449,14 @@ type CertDays struct {
 
 // Monitor is one bingo-board row: a ping target, a service check, or the host.
 // Address is the configured host or IP. Empty for the local host tile.
+// DependsOn is the upstream target's canonical IP. Empty means this row
+// has no upstream device.
 type Monitor struct {
-	Name    string
-	Display string
-	Kind    string
-	Address string
+	Name      string
+	Display   string
+	Kind      string
+	Address   string
+	DependsOn string
 }
 
 // Threshold is a higher-is-worse warn and critical pair.
@@ -638,7 +645,7 @@ func (c Config) Monitors() []Monitor {
 		if display == "" {
 			display = DisplayStatus
 		}
-		out = append(out, Monitor{Name: target.Name, Display: display, Kind: KindPing, Address: target.Address})
+		out = append(out, Monitor{Name: target.Name, Display: display, Kind: KindPing, Address: target.Address, DependsOn: target.DependsOn})
 	}
 	for _, check := range c.Checks {
 		display := check.Display
@@ -1048,6 +1055,13 @@ func (c *Config) prepare() {
 		if t.UpAfter == 0 {
 			t.UpAfter = DefaultUpAfter
 		}
+		if t.DependsOn != "" {
+			if ip, ok := canonicalParent(t.DependsOn); ok {
+				t.DependsOn = ip
+			} else {
+				t.DependsOn = strings.TrimSpace(t.DependsOn)
+			}
+		}
 		if t.Display == "" {
 			t.Display = DisplayStatus
 		}
@@ -1231,6 +1245,9 @@ func (c Config) validate() error {
 				return err
 			}
 		}
+	}
+	if err := c.validateDependsOn(); err != nil {
+		return err
 	}
 	if err := c.Host.validate(); err != nil {
 		return err
@@ -1508,6 +1525,112 @@ func validTargetName(name string) error {
 		case r == '-' || r == '_' || r == '.':
 		default:
 			return fmt.Errorf("config: target name %q", name)
+		}
+	}
+	return nil
+}
+
+// Parents maps a target name to the name of the upstream target named by
+// DependsOn. A target with no parent is absent. Canonical IPs match, so
+// a mapped or fully spelled parent finds the upstream address. Call it
+// on a prepared config. An unknown parent or a cycle is rejected by
+// validation and is not given a scheduler edge here when the parent IP
+// matches nothing.
+func (c Config) Parents() map[string]string {
+	byIP, dup := c.targetIPs()
+	out := make(map[string]string)
+	for _, target := range c.Targets {
+		ip, ok := canonicalParent(target.DependsOn)
+		if !ok || ip == "" {
+			continue
+		}
+		if _, bad := dup[ip]; bad {
+			continue
+		}
+		parent, found := byIP[ip]
+		if !found || parent == "" {
+			continue
+		}
+		out[target.Name] = parent
+	}
+	return out
+}
+
+// canonicalParent trims a dependsOn value. An empty value is no parent.
+// A valid IP is returned in canonical form. ok is false when the text
+// is not an IP, and the caller keeps it so validation can name it.
+func canonicalParent(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", true
+	}
+	ip, err := model.CanonicalIP(raw)
+	if err != nil {
+		return raw, false
+	}
+	return ip, true
+}
+
+// targetIPs maps a canonical address to the target that uses it.
+// Hostnames are omitted. dup holds addresses used by more than one target.
+func (c Config) targetIPs() (map[string]string, map[string]struct{}) {
+	byIP := make(map[string]string, len(c.Targets))
+	dup := map[string]struct{}{}
+	for _, target := range c.Targets {
+		ip, err := model.CanonicalIP(target.Address)
+		if err != nil {
+			continue
+		}
+		if prev, ok := byIP[ip]; ok && prev != target.Name {
+			dup[ip] = struct{}{}
+			continue
+		}
+		byIP[ip] = target.Name
+	}
+	return byIP, dup
+}
+
+// validateDependsOn checks the device-to-device graph.
+// A parent is one canonical IP of another target. A target may name
+// one upstream, not a list. A cycle, including a target that depends
+// on itself, is rejected. The scheduler then skips a target while any
+// ancestor is down, and checks it again when that ancestor is up.
+func (c Config) validateDependsOn() error {
+	byIP, dup := c.targetIPs()
+	parentOf := make(map[string]string)
+	for _, target := range c.Targets {
+		raw := strings.TrimSpace(target.DependsOn)
+		if raw == "" {
+			continue
+		}
+		ip, err := model.CanonicalIP(raw)
+		if err != nil {
+			return fmt.Errorf("config: target %s dependsOn %q is not an IP", target.Name, raw)
+		}
+		if _, bad := dup[ip]; bad {
+			return fmt.Errorf("config: target %s dependsOn %q matches more than one target", target.Name, ip)
+		}
+		parent, ok := byIP[ip]
+		if !ok {
+			return fmt.Errorf("config: target %s dependsOn %q is not a configured target", target.Name, ip)
+		}
+		parentOf[target.Name] = parent
+	}
+	for start := range parentOf {
+		seen := map[string]struct{}{}
+		var path []string
+		cur := start
+		for {
+			if _, ok := seen[cur]; ok {
+				return fmt.Errorf("config: dependsOn cycle: %s", strings.Join(append(path, cur), " -> "))
+			}
+			seen[cur] = struct{}{}
+			path = append(path, cur)
+			next, ok := parentOf[cur]
+			if !ok {
+				break
+			}
+			cur = next
 		}
 	}
 	return nil

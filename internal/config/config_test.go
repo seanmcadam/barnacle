@@ -998,3 +998,179 @@ func assertPretty(t *testing.T, data []byte) {
 		}
 	}
 }
+
+func TestDependsOn(t *testing.T) {
+	const chain = `{
+  "targets": [
+    {"name": "gateway", "address": "192.0.2.1"},
+    {"name": "switch", "address": "192.0.2.2", "dependsOn": "192.0.2.1"},
+    {"name": "camera", "address": "192.0.2.3", "dependsOn": "192.0.2.2"}
+  ]
+}
+`
+
+	t.Run("config: a parent chain round-trips as pretty JSON", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte(chain))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Targets[1].DependsOn != "192.0.2.1" || cfg.Targets[2].DependsOn != "192.0.2.2" {
+			t.Fatalf("dependsOn gateway %q switch %q", cfg.Targets[1].DependsOn, cfg.Targets[2].DependsOn)
+		}
+		parents := cfg.Parents()
+		if parents["switch"] != "gateway" || parents["camera"] != "switch" || parents["gateway"] != "" {
+			t.Fatalf("parents %#v", parents)
+		}
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPretty(t, data)
+		want := "      \"address\": \"192.0.2.3\",\n      \"dependsOn\": \"192.0.2.2\",\n      \"display\""
+		if !bytes.Contains(data, []byte(want)) {
+			t.Fatalf("camera object\n%s", data)
+		}
+		if bytes.Contains(data, []byte("\"dependsOn\": \"\"")) || bytes.Contains(data, []byte("\"dependsOn\": null")) {
+			t.Fatalf("empty parent was written\n%s", data)
+		}
+		again, err := Unmarshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := Marshal(again)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(data, second) {
+			t.Fatalf("round trip\n%s\n%s", data, second)
+		}
+	})
+
+	t.Run("config: a parent IP that is not a configured target fails validation", func(t *testing.T) {
+		body := `{
+  "targets": [
+    {"name": "gateway", "address": "192.0.2.1"},
+    {"name": "camera", "address": "192.0.2.10", "dependsOn": "192.0.2.9"}
+  ]
+}
+`
+		_, err := Unmarshal([]byte(body))
+		if err == nil || !strings.Contains(err.Error(), "dependsOn \"192.0.2.9\" is not a configured target") {
+			t.Fatalf("error %v", err)
+		}
+	})
+
+	t.Run("config: a parent that is not an IP fails validation", func(t *testing.T) {
+		body := `{
+  "targets": [
+    {"name": "gateway", "address": "192.0.2.1"},
+    {"name": "camera", "address": "192.0.2.10", "dependsOn": "gateway"}
+  ]
+}
+`
+		_, err := Unmarshal([]byte(body))
+		if err == nil || !strings.Contains(err.Error(), "dependsOn \"gateway\" is not an IP") {
+			t.Fatalf("error %v", err)
+		}
+	})
+
+	t.Run("config: a parent cycle is rejected", func(t *testing.T) {
+		cases := []struct {
+			name string
+			body string
+			want []string
+		}{
+			{
+				name: "self",
+				body: `{"targets":[{"name":"camera","address":"192.0.2.10","dependsOn":"192.0.2.10"}]}`,
+				want: []string{"dependsOn cycle:", "camera -> camera"},
+			},
+			{
+				name: "pair",
+				body: `{"targets":[{"name":"a","address":"192.0.2.1","dependsOn":"192.0.2.2"},{"name":"b","address":"192.0.2.2","dependsOn":"192.0.2.1"}]}`,
+				want: []string{"dependsOn cycle:", "a", "b"},
+			},
+			{
+				name: "triple",
+				body: `{"targets":[{"name":"a","address":"192.0.2.1","dependsOn":"192.0.2.3"},{"name":"b","address":"192.0.2.2","dependsOn":"192.0.2.1"},{"name":"c","address":"192.0.2.3","dependsOn":"192.0.2.2"}]}`,
+				want: []string{"dependsOn cycle:", "a", "b", "c"},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := Unmarshal([]byte(tc.body + "\n"))
+				if err == nil {
+					t.Fatal("cycle was accepted")
+				}
+				for _, part := range tc.want {
+					if !strings.Contains(err.Error(), part) {
+						t.Fatalf("error %v missing %q", err, part)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("config: a shared parent IP is rejected", func(t *testing.T) {
+		body := `{
+  "targets": [
+    {"name": "gw-a", "address": "192.0.2.1"},
+    {"name": "gw-b", "address": "192.0.2.1"},
+    {"name": "camera", "address": "192.0.2.10", "dependsOn": "192.0.2.1"}
+  ]
+}
+`
+		_, err := Unmarshal([]byte(body))
+		if err == nil || !strings.Contains(err.Error(), "matches more than one target") {
+			t.Fatalf("error %v", err)
+		}
+	})
+
+	t.Run("config: parent spellings canonicalize onto the configured target", func(t *testing.T) {
+		body := `{
+  "targets": [
+    {"name": "gateway", "address": "192.0.2.1"},
+    {"name": "v6", "address": "2001:db8::1"},
+    {"name": "camera", "address": "192.0.2.10", "dependsOn": " ::ffff:192.0.2.1 "},
+    {"name": "sensor", "address": "2001:db8::2", "dependsOn": "2001:db8:0:0:0:0:0:1"}
+  ]
+}
+`
+		cfg, err := Unmarshal([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Targets[2].DependsOn != "192.0.2.1" || cfg.Targets[3].DependsOn != "2001:db8::1" {
+			t.Fatalf("canonical %+v %+v", cfg.Targets[2].DependsOn, cfg.Targets[3].DependsOn)
+		}
+		parents := cfg.Parents()
+		if parents["camera"] != "gateway" || parents["sensor"] != "v6" {
+			t.Fatalf("parents %#v", parents)
+		}
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPretty(t, data)
+		if bytes.Contains(data, []byte("::ffff")) || bytes.Contains(data, []byte("2001:db8:0:0:0:0:0:1")) {
+			t.Fatalf("non-canonical parent stayed in the file\n%s", data)
+		}
+	})
+
+	t.Run("config: null dependsOn means no parent", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte("{\"targets\":[{\"name\":\"gateway\",\"address\":\"192.0.2.1\",\"dependsOn\":null}]}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Targets[0].DependsOn != "" || len(cfg.Parents()) != 0 {
+			t.Fatalf("dependsOn %#v parents %#v", cfg.Targets[0].DependsOn, cfg.Parents())
+		}
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte("dependsOn")) {
+			t.Fatalf("null parent was written\n%s", data)
+		}
+	})
+}
