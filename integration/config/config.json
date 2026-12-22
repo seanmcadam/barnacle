@@ -75,7 +75,11 @@
       "url": "https://web/missing.html",
       "method": "GET",
       "status": [200],
-      "skipVerify": true
+      "skipVerify": true,
+      "match": {
+        "kind": "substring",
+        "expr": "barnacle-ok"
+      }
     },
     {
       "name": "resolver-miss",
