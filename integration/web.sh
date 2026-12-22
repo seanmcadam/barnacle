@@ -54,7 +54,7 @@ i=0
 while [ "$i" -lt 40 ]; do
   home="$(curl -fsS "http://${addr}/")"
   if printf '%s\n' "$home" | grep -q 'id="lights"' \
-    && printf '%s\n' "$home" | grep -q 'light-red' \
+    && printf '%s\n' "$home" | grep -q 'class="light light-red" href="/device/192.0.2.1"' \
     && printf '%s\n' "$home" | grep -q 'blackhole'; then
     break
   fi
@@ -71,7 +71,7 @@ if [ -z "$lights_at" ] || [ -z "$status_at" ] || [ "$lights_at" -ge "$status_at"
   printf '%s\n' "$home" >&2
   exit 1
 fi
-for part in 'class="light ' 'light-red' 'data-reason="down"' 'blackhole' 'id="status"' 'id="uplink"' 'id="bandwidth"'; do
+for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'blackhole' 'id="status"' 'id="uplink"' 'id="bandwidth"'; do
   if ! printf '%s\n' "$home" | grep -q -F "$part"; then
     echo "home page missing $part" >&2
     printf '%s\n' "$home" >&2
