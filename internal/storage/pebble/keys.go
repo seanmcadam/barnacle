@@ -10,6 +10,7 @@ package pebble
 import (
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/model"
@@ -348,6 +349,9 @@ func parseOutageKey(key []byte) (string, int64, error) {
 }
 
 func splitOutageTarget(target string) (ip, iface string) {
+	if device, check, ok := model.SplitCheckTarget(target); ok {
+		return device, model.CheckOutageField(check)
+	}
 	device, iface, ok := model.SplitLinkTarget(target)
 	if !ok {
 		return target, ""
@@ -358,6 +362,9 @@ func splitOutageTarget(target string) (ip, iface string) {
 func joinOutageTarget(ip, iface string) string {
 	if iface == "" {
 		return ip
+	}
+	if strings.HasPrefix(iface, "\x1e") {
+		return model.CheckTarget(ip, strings.TrimPrefix(iface, "\x1e"))
 	}
 	return model.LinkTarget(ip, iface)
 }

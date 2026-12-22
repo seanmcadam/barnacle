@@ -10,6 +10,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -72,18 +73,28 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 	}
 	latest := latestAlerts(alerts)
 
+	var deviceOutages []model.Outage
 	var outages []model.Outage
 	if key != "" {
-		outages, err = s.store.ListOutages(ctx, key)
+		deviceOutages, err = s.store.ListOutages(ctx, key)
 		if err != nil {
 			return targetView{}, err
 		}
+		outages = append(outages, deviceOutages...)
+		for _, check := range target.Checks {
+			rows, err := s.store.ListOutages(ctx, model.CheckTarget(key, check.Name))
+			if err != nil {
+				return targetView{}, err
+			}
+			outages = append(outages, rows...)
+		}
+		sortOutages(outages)
 	}
 	gated, since, err := s.targetGate(ctx, cfg, key)
 	if err != nil {
 		return targetView{}, err
 	}
-	in, _, err := s.lightInput(ctx, target, key, outages, now, sampleStart, sampleEnd, latest)
+	in, _, err := s.lightInput(ctx, target, key, deviceOutages, now, sampleStart, sampleEnd, latest)
 	if err != nil {
 		return targetView{}, err
 	}
@@ -291,6 +302,9 @@ func (s *Server) sectionRows(ctx context.Context, choice sectionChoice, key stri
 		if labelValue(item, model.LabelTarget) != key {
 			continue
 		}
+		if choice.Kind == sectionCheck && labelValue(item, model.LabelCheck) != choice.CheckID {
+			continue
+		}
 		if !sectionMetric(choice, item.Name) {
 			continue
 		}
@@ -324,7 +338,7 @@ func (s *Server) checkStateRow(ctx context.Context, choice sectionChoice, key st
 		failAt = 0
 	}
 	window := s.interval() * freshIntervals
-	sample, ok, err := s.latestSample(ctx, key, series, now.Add(-window), now.Add(time.Second))
+	sample, ok, err := s.latestCheckSample(ctx, key, choice.CheckID, series, now.Add(-window), now.Add(time.Second))
 	if err != nil {
 		return metricRow{}, err
 	}
@@ -404,7 +418,17 @@ func sectionTitle(choice sectionChoice) string {
 	}
 }
 
+func sortOutages(outages []model.Outage) {
+	sort.Slice(outages, func(i, j int) bool {
+		if outages[i].Start.Equal(outages[j].Start) {
+			return outages[i].Target < outages[j].Target
+		}
+		return outages[i].Start.Before(outages[j].Start)
+	})
+}
+
 func (s *Server) newestOutages(outages []model.Outage, now time.Time) ([]outageRow, error) {
+	sortOutages(outages)
 	if len(outages) > detailOutageRows {
 		outages = outages[len(outages)-detailOutageRows:]
 	}
@@ -414,9 +438,22 @@ func (s *Server) newestOutages(outages []model.Outage, now time.Time) ([]outageR
 		if err != nil {
 			return nil, err
 		}
+		if _, check, ok := model.SplitCheckTarget(outages[i].Target); ok {
+			row.Check = check
+		} else {
+			row.Check = "ping"
+		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func alertOnTarget(alertTarget, key string) bool {
+	if alertTarget == key {
+		return true
+	}
+	device, _, ok := model.SplitCheckTarget(alertTarget)
+	return ok && device == key
 }
 
 func (s *Server) targetAlerts(alerts []model.Alert, key string) ([]alertRow, error) {
@@ -425,7 +462,7 @@ func (s *Server) targetAlerts(alerts []model.Alert, key string) ([]alertRow, err
 	}
 	var matched []model.Alert
 	for _, al := range alerts {
-		if al.Target == key {
+		if alertOnTarget(al.Target, key) {
 			matched = append(matched, al)
 		}
 	}
@@ -441,7 +478,7 @@ func (s *Server) targetAlerts(alerts []model.Alert, key string) ([]alertRow, err
 		}
 		rows = append(rows, alertRow{
 			When:    when,
-			Target:  al.Target,
+			Target:  model.DisplayTarget(al.Target),
 			Name:    al.Name,
 			State:   string(al.State),
 			Message: al.Message,

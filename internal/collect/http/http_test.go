@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"testing"
 	"time"
 
@@ -97,7 +98,7 @@ func TestContentRegex(t *testing.T) {
 		}
 		store, alerts := poll(t, miss, []collect.Metric{{
 			Series:    model.MetricProbeFail,
-			Labels:    []model.Label{{Name: model.LabelTarget, Value: miss.Identity()}},
+			Labels:    httpcheck.CheckLabels(miss.Identity(), miss.Check()),
 			Name:      alert.NameCheck,
 			Threshold: alert.Threshold{Warn: 1, Critical: 1},
 		}}, 3)
@@ -177,7 +178,7 @@ func TestCertificateAlert(t *testing.T) {
 		}
 		_, alerts := poll(t, col, []collect.Metric{{
 			Series:    model.MetricHTTPCertDays,
-			Labels:    []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}},
+			Labels:    httpcheck.CheckLabels("127.0.0.1", "page"),
 			Name:      alert.NameCertExpiry,
 			Threshold: alert.Threshold{Warn: 30, Critical: 7, Below: true},
 		}}, 3)
@@ -228,7 +229,7 @@ func TestLiveness(t *testing.T) {
 			t.Fatalf("liveness result = %+v", got)
 		}
 		store, alerts := poll(t, col, nil, 1)
-		outages, err := store.ListOutages(context.Background(), "127.0.0.1")
+		outages, err := store.ListOutages(context.Background(), model.CheckTarget("127.0.0.1", "page"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,6 +249,171 @@ func TestLiveness(t *testing.T) {
 	})
 }
 
+func TestTwoHTTPChecksOnOneIPKeepSeparateSeries(t *testing.T) {
+	t.Run("http: two checks on one IP write separate series so a pass cannot hide a fail", func(t *testing.T) {
+		pass := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		}))
+		t.Cleanup(pass.Close)
+		fail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(fail.Close)
+
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		okCol := mustCollector(t, httpcheck.Options{
+			Name: "admin", URL: pass.URL, Timeout: 2 * time.Second, Clock: clock.NewFake(when),
+		})
+		badCol := mustCollector(t, httpcheck.Options{
+			Name: "docs", URL: fail.URL, Timeout: 2 * time.Second, Clock: clock.NewFake(when),
+		})
+		if okCol.Identity() != badCol.Identity() {
+			t.Fatalf("identities %q and %q, want the same IP", okCol.Identity(), badCol.Identity())
+		}
+
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		sched, err := collect.New(collect.Options{
+			Store:      store,
+			Notifier:   null.Notifier{},
+			Clock:      clock.NewFake(when),
+			Interval:   time.Second,
+			Collectors: []collect.Collector{okCol, badCol},
+			Policies: map[string]collect.Policy{
+				okCol.Name():  {DownAfter: 1, UpAfter: 1},
+				badCol.Name(): {DownAfter: 1, UpAfter: 1},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		series, err := store.ListSeries(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var oks []model.Series
+		for _, item := range series {
+			if item.Name == model.MetricHTTPOK {
+				oks = append(oks, item)
+			}
+		}
+		if len(oks) != 2 {
+			t.Fatalf("http_ok series = %d, want 2 separate checks: %+v", len(oks), oks)
+		}
+		got := map[string]float64{}
+		for _, item := range oks {
+			sample, found, err := store.LatestSample(context.Background(), item, time.Time{})
+			if err != nil || !found {
+				t.Fatalf("latest %v: ok=%v err=%v", item, found, err)
+			}
+			got[labelValue(item.Labels, model.LabelCheck)] = sample.Value
+		}
+		if got["admin"] != 1 || got["docs"] != 0 {
+			t.Fatalf("http_ok by check = %+v, want admin=1 docs=0", got)
+		}
+
+		rev, err := collect.New(collect.Options{
+			Store:      store,
+			Notifier:   null.Notifier{},
+			Clock:      clock.NewFake(when),
+			Interval:   time.Second,
+			Collectors: []collect.Collector{badCol, okCol},
+			Policies: map[string]collect.Policy{
+				okCol.Name():  {DownAfter: 1, UpAfter: 1},
+				badCol.Name(): {DownAfter: 1, UpAfter: 1},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rev.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		sample, found, err := store.LatestSample(context.Background(), model.Series{
+			Name:   model.MetricHTTPOK,
+			Labels: httpcheck.CheckLabels("127.0.0.1", "docs"),
+		}, time.Time{})
+		if err != nil || !found || sample.Value != 0 {
+			t.Fatalf("docs after reverse order = %+v ok=%v err=%v", sample, found, err)
+		}
+	})
+}
+
+func TestCheckOutagesAndAlertsStaySeparate(t *testing.T) {
+	t.Run("http: outages and alerts stay per check", func(t *testing.T) {
+		fail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(fail.Close)
+		pass := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(pass.Close)
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		bad := mustCollector(t, httpcheck.Options{
+			Name: "docs", URL: fail.URL, Timeout: 2 * time.Second, Liveness: true, Clock: clock.NewFake(when),
+		})
+		ok := mustCollector(t, httpcheck.Options{
+			Name: "admin", URL: pass.URL, Timeout: 2 * time.Second, Liveness: true, Clock: clock.NewFake(when),
+		})
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		sched, err := collect.New(collect.Options{
+			Store: store, Notifier: null.Notifier{}, Clock: clock.NewFake(when), Interval: time.Second,
+			Collectors: []collect.Collector{bad, ok},
+			Policies: map[string]collect.Policy{
+				bad.Name(): {DownAfter: 1, UpAfter: 1},
+				ok.Name():  {DownAfter: 1, UpAfter: 1},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		docsOut, err := store.ListOutages(context.Background(), model.CheckTarget("127.0.0.1", "docs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		adminOut, err := store.ListOutages(context.Background(), model.CheckTarget("127.0.0.1", "admin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		device, err := store.ListOutages(context.Background(), "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(docsOut) != 1 || !docsOut[0].End.IsZero() {
+			t.Fatalf("docs outages %+v", docsOut)
+		}
+		if len(adminOut) != 0 {
+			t.Fatalf("admin outages %+v", adminOut)
+		}
+		if len(device) != 0 {
+			t.Fatalf("device outages %+v", device)
+		}
+		alerts, err := store.QueryAlerts(context.Background(), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 1 || alerts[0].Target != model.CheckTarget("127.0.0.1", "docs") {
+			t.Fatalf("alerts %+v", alerts)
+		}
+	})
+}
+
 func TestSlow(t *testing.T) {
 	t.Run("http: total time above the slow threshold fires", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +426,7 @@ func TestSlow(t *testing.T) {
 		})
 		_, alerts := poll(t, col, []collect.Metric{{
 			Series:    model.MetricHTTPTotal,
-			Labels:    []model.Label{{Name: model.LabelTarget, Value: "127.0.0.1"}},
+			Labels:    httpcheck.CheckLabels("127.0.0.1", "page"),
 			Name:      alert.NameSlow,
 			Threshold: alert.Threshold{Warn: 5, Critical: 15},
 		}}, 3)
@@ -270,6 +436,53 @@ func TestSlow(t *testing.T) {
 		var total float64
 		if _, err := fmt.Sscanf(alerts[0].Message, "response %f ms", &total); err != nil || total < 15 {
 			t.Fatalf("message = %q", alerts[0].Message)
+		}
+	})
+}
+
+type lateDial struct {
+	started chan struct{}
+	done    chan struct{}
+}
+
+func (d lateDial) RoundTrip(req *http.Request) (*http.Response, error) {
+	trace := httptrace.ContextClientTrace(req.Context())
+	if trace != nil && trace.ConnectStart != nil {
+		trace.ConnectStart("tcp", req.URL.Host)
+	}
+	close(d.started)
+	<-req.Context().Done()
+	go func() {
+		defer close(d.done)
+		if trace != nil && trace.ConnectDone != nil {
+			trace.ConnectDone("tcp", req.URL.Host, req.Context().Err())
+		}
+	}()
+	return nil, req.Context().Err()
+}
+
+func TestCollectCancelDuringDial(t *testing.T) {
+	t.Run("http: timeout during dial does not race the timing snapshot", func(t *testing.T) {
+		for i := 0; i < 40; i++ {
+			started := make(chan struct{})
+			finished := make(chan struct{})
+			col := mustCollector(t, httpcheck.Options{
+				Name: "page", URL: "http://127.0.0.1/", Timeout: 20 * time.Millisecond, Transport: lateDial{started: started, done: finished},
+			})
+			done := make(chan collect.Result, 1)
+			go func() {
+				got, err := col.Collect(context.Background())
+				if err != nil {
+					t.Errorf("collect: %v", err)
+				}
+				done <- got
+			}()
+			<-started
+			got := <-done
+			<-finished
+			if got.Problem == nil {
+				t.Fatalf("timed out dial succeeded: %+v", got)
+			}
 		}
 	})
 }
@@ -292,13 +505,25 @@ func mustCollect(t *testing.T, col *httpcheck.Collector) collect.Result {
 	return got
 }
 
+func labelValue(labels []model.Label, name string) string {
+	for _, label := range labels {
+		if label.Name == name {
+			return label.Value
+		}
+	}
+	return ""
+}
+
 func sampleValues(t *testing.T, res collect.Result, target string) map[string]float64 {
 	t.Helper()
 	got := make(map[string]float64, len(res.Samples))
 	for _, sample := range res.Samples {
 		got[sample.Series.Name] = sample.Value
-		if len(sample.Series.Labels) != 1 || sample.Series.Labels[0].Value != target {
+		if labelValue(sample.Series.Labels, model.LabelTarget) != target {
 			t.Fatalf("labels = %+v", sample.Series.Labels)
+		}
+		if labelValue(sample.Series.Labels, model.LabelCheck) == "" {
+			t.Fatalf("missing check label %+v", sample.Series.Labels)
 		}
 		if math.IsNaN(sample.Value) || math.IsInf(sample.Value, 0) {
 			t.Fatalf("sample %s = %v", sample.Series.Name, sample.Value)

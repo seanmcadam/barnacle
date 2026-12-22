@@ -138,7 +138,7 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 			return 0, nil, nil, nil, err
 		}
 		cols = append(cols, col)
-		policies[check.Name] = policyForCheck(check)
+		policies[col.Name()] = policyForCheck(check)
 	}
 	for _, dish := range cfg.Starlink {
 		col, err := starlinkCollector(dish, clk)
@@ -444,6 +444,7 @@ func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, err
 	case config.KindDNS:
 		return dns.New(dns.Options{
 			Name:     check.Name,
+			Check:    check.Name,
 			Server:   check.Server,
 			Query:    check.Query,
 			Type:     check.Type,
@@ -460,6 +461,7 @@ func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, err
 		}
 		return httpcheck.New(httpcheck.Options{
 			Name:            check.Name,
+			Check:           check.Name,
 			URL:             check.URL,
 			Method:          check.Method,
 			Status:          check.Status,
@@ -483,7 +485,10 @@ func policyForCheck(check config.Check) collect.Policy {
 		host = collect.URLIdentity(check.URL)
 	}
 	id := monitorIdentity(host)
-	labels := []model.Label{{Name: model.LabelTarget, Value: id}}
+	labels := []model.Label{
+		{Name: model.LabelTarget, Value: id},
+		{Name: model.LabelCheck, Value: check.Name},
+	}
 	if !check.Liveness {
 		policy.Metrics = append(policy.Metrics, collect.Metric{
 			Series:    model.MetricProbeFail,

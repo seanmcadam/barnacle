@@ -45,8 +45,8 @@ func TestTargetSections(t *testing.T) {
 				Checks: []namedCheck{{Name: "wiki", Kind: "http"}, {Name: "resolver", Kind: "dns"}},
 			},
 			want: []sectionChoice{
-				{Kind: sectionCheck, CheckName: "wiki", CheckKind: "http"},
-				{Kind: sectionCheck, CheckName: "resolver", CheckKind: "dns"},
+				{Kind: sectionCheck, CheckName: "wiki", CheckKind: "http", CheckID: "wiki"},
+				{Kind: sectionCheck, CheckName: "resolver", CheckKind: "dns", CheckID: "resolver"},
 			},
 		},
 		{
@@ -71,7 +71,7 @@ func TestTargetSections(t *testing.T) {
 				{Kind: sectionTraps},
 				{Kind: sectionSSH},
 				{Kind: sectionSMART},
-				{Kind: sectionCheck, CheckName: "admin", CheckKind: "http"},
+				{Kind: sectionCheck, CheckName: "admin", CheckKind: "http", CheckID: "admin"},
 			},
 		},
 	}

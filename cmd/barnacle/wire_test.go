@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -760,6 +762,85 @@ func TestDeviceReachability(t *testing.T) {
 			if len(rows) != 0 {
 				t.Fatalf("%s outages %+v", id, rows)
 			}
+		}
+	})
+}
+
+func TestSchedulerDependsOnPingOnly(t *testing.T) {
+	ctx := context.Background()
+	when := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfg := func() config.Config {
+		out := config.Default()
+		out.Interval = "30s"
+		out.Ping.Count = 1
+		out.Ping.Period = "50ms"
+		out.Ping.Timeout = "200ms"
+		out.Targets = []config.Target{
+			{
+				Name: "gateway", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+				Checks: []config.Check{{
+					Name: "admin", Kind: config.KindHTTP, URL: srv.URL + "/admin",
+					Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "200ms",
+				}},
+			},
+			{Name: "camera", Address: "192.0.2.10", DependsOn: "192.0.2.1", DownAfter: 1, UpAfter: 1},
+		}
+		return out
+	}
+
+	t.Run("scheduler: a dependent is polled when the pinged gateway answers and a liveness check is down", func(t *testing.T) {
+		store := openGateStore(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: model.CheckTarget("127.0.0.1", "admin"), Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		loaded := cfg()
+		if err := loaded.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		pinger := &addressPing{out: map[string][]byte{
+			"192.0.2.1":  pingLine("192.0.2.1", true),
+			"192.0.2.10": pingLine("192.0.2.10", true),
+		}}
+		sched, err := buildSchedulerWith(loaded, store, clock.NewFake(when), nil, pinger, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.10") != 1 {
+			t.Fatalf("dependent skipped while gateway ping was up: %v", pinger.got)
+		}
+	})
+
+	t.Run("scheduler: a ping-down gateway still skips the dependent", func(t *testing.T) {
+		store := openGateStore(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		loaded := cfg()
+		if err := loaded.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		pinger := &addressPing{out: map[string][]byte{
+			"192.0.2.1":  pingLine("192.0.2.1", false),
+			"192.0.2.10": pingLine("192.0.2.10", true),
+		}}
+		sched, err := buildSchedulerWith(loaded, store, clock.NewFake(when), nil, pinger, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.10") != 0 {
+			t.Fatalf("dependent pinged while gateway was ping-down: %v", pinger.got)
 		}
 	})
 }

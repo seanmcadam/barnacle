@@ -109,7 +109,7 @@ while [ "$i" -lt 90 ]; do
   end="$(date +%s)"
   start="$((end - 600))"
   web_body="$(curl -fsS --get "http://${addr}/api/v1/query_range" \
-    --data-urlencode 'query=http_ok' \
+    --data-urlencode 'query=http_ok{check="web"}' \
     --data-urlencode "start=${start}" \
     --data-urlencode "end=${end}" \
     --data-urlencode 'step=1' || true)"

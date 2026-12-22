@@ -237,6 +237,36 @@ func validDNSServer(server string) error {
 	return validDNSName(host)
 }
 
+// HomeGraphAmbiguousError is a homeGraphs DNS or HTTP series that omits
+// check while the target has more than one matching check. Load accepts
+// that file so Barnacle can still boot. Validate, save, and
+// barnacle check reject it.
+type HomeGraphAmbiguousError struct {
+	Target  string
+	Metric  string
+	Choices []string
+}
+
+func (e *HomeGraphAmbiguousError) Error() string {
+	return fmt.Sprintf("config: homeGraphs series %s on %s needs check; choices: %s", e.Metric, e.Target, strings.Join(e.Choices, ", "))
+}
+
+// HomeGraphCheckError is a homeGraphs DNS or HTTP series that does not
+// match a check on the target. Load accepts it so a file main accepted
+// still boots. Validate, save, and barnacle check reject it.
+type HomeGraphCheckError struct {
+	Target string
+	Metric string
+	Check  string
+}
+
+func (e *HomeGraphCheckError) Error() string {
+	if e.Check != "" {
+		return fmt.Sprintf("config: homeGraphs check %q is not a matching check on %s", e.Check, e.Target)
+	}
+	return fmt.Sprintf("config: homeGraphs series %s on %s has no matching check", e.Metric, e.Target)
+}
+
 func validDNSName(name string) error {
 	if name == "" || len(name) > 253 {
 		return fmt.Errorf("dns name %q", name)

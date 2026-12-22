@@ -129,6 +129,17 @@ func TestOutageKeyRoundTrip(t *testing.T) {
 	if bytes.HasPrefix(iface, prefix) {
 		t.Fatal("interface key matched the device prefix")
 	}
+	check, err := outageKey(model.CheckTarget("2001:db8::1", "https://example/a"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(check, device) || bytes.Equal(check, iface) {
+		t.Fatal("check outage collided with a device or interface outage")
+	}
+	got, start, err = parseOutageKey(check)
+	if err != nil || got != model.CheckTarget("2001:db8::1", "https://example/a") || start != 10 {
+		t.Fatalf("check parsed %q %d %v", got, start, err)
+	}
 }
 
 func TestTargetMetaKeyRoundTrip(t *testing.T) {

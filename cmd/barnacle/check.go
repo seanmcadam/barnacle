@@ -65,6 +65,12 @@ func checkConfig(stdout, stderr io.Writer, args []string) int {
 		}
 		return 1
 	}
+	if err := cfg.Validate(); err != nil {
+		if _, werr := fmt.Fprintf(stderr, "barnacle: %v\n", err); werr != nil {
+			return 1
+		}
+		return 1
+	}
 	if printCanonical {
 		out, err := config.Marshal(cfg)
 		if err != nil {

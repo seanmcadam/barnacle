@@ -35,7 +35,7 @@
 {{else}}
 {{if $graph.UnitNote}}<p class="note-line">{{$graph.UnitNote}}</p>{{end}}
 <ul class="series">
-{{range $graph.Series}}<li data-target="{{.Target}}" data-metric="{{.Metric}}"{{if .Iface}} data-interface="{{.Iface}}"{{end}}><span class="stroke stroke-{{.Stroke}}">{{.Stroke}}</span> {{.Text}}</li>
+{{range $graph.Series}}<li data-target="{{.Target}}" data-metric="{{.Metric}}"{{if .Iface}} data-interface="{{.Iface}}"{{end}}{{if .Check}} data-check="{{.Check}}"{{end}}><span class="stroke stroke-{{.Stroke}}">{{.Stroke}}</span> {{.Text}}</li>
 {{end}}</ul>
 {{range $graph.Drawings}}{{.}}
 {{end}}

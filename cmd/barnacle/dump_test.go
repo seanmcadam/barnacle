@@ -515,6 +515,71 @@ func (s *boundedDumpStore) ScanTraps(ctx context.Context, start, end time.Time, 
 	})
 }
 
+func TestDumpPrintsCheckLabels(t *testing.T) {
+	t.Run("dump: DNS and HTTP samples print the check label", func(t *testing.T) {
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		ctx := context.Background()
+		when := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+		if err := store.AppendSamples(ctx, []model.Sample{
+			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.1"},
+				{Name: model.LabelCheck, Value: "admin"},
+			}}, Time: when, Value: 1},
+			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.1"},
+				{Name: model.LabelCheck, Value: "docs"},
+			}}, Time: when, Value: 0},
+			{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.1"},
+				{Name: model.LabelCheck, Value: "resolver"},
+			}}, Time: when, Value: 1},
+			{Series: model.Series{Name: model.MetricPingRTTAvg, Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.1"},
+			}}, Time: when, Value: 2.5},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutOutage(ctx, model.Outage{Target: model.CheckTarget("192.0.2.1", "docs"), Start: when}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.Targets = []config.Target{{
+			Name: "gw", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+			Checks: []config.Check{
+				{Name: "admin", Kind: config.KindHTTP, URL: "https://192.0.2.1/admin", Timeout: "5s"},
+				{Name: "docs", Kind: config.KindHTTP, URL: "https://192.0.2.1/docs", Timeout: "5s"},
+				{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.1", Query: "example.com", Timeout: "5s"},
+			},
+		}}
+		var out bytes.Buffer
+		if err := writeDump(&out, store, cfg); err != nil {
+			t.Fatal(err)
+		}
+		got := out.String()
+		for _, part := range []string{
+			"device target=192.0.2.1 state=up",
+			"device target=192.0.2.1 check=admin state=up",
+			"device target=192.0.2.1 check=docs state=down",
+			"outage target=192.0.2.1 check=docs start=2026-12-10T17:00:00Z end=- duration=-",
+			"sample series=http_ok target=192.0.2.1 check=admin time=2026-12-10T17:00:00Z value=1",
+			"sample series=http_ok target=192.0.2.1 check=docs time=2026-12-10T17:00:00Z value=0",
+			"sample series=dns_ok target=192.0.2.1 check=resolver time=2026-12-10T17:00:00Z value=1",
+			"sample series=ping_rtt_avg_ms target=192.0.2.1 time=2026-12-10T17:00:00Z value=2.5",
+		} {
+			if !strings.Contains(got, part) {
+				t.Fatalf("dump missing %q\n%s", part, got)
+			}
+		}
+		if strings.Contains(got, "sample series=ping_rtt_avg_ms target=192.0.2.1 check=") {
+			t.Fatalf("ping series gained a check label\n%s", got)
+		}
+	})
+}
+
 func dirNames(entries []os.DirEntry) string {
 	names := make([]string, len(entries))
 	for i, entry := range entries {

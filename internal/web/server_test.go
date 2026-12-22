@@ -175,6 +175,24 @@ func (f *fixture) metric(t *testing.T, name, series string, at time.Time, value 
 	}
 }
 
+func (f *fixture) checkMetric(t *testing.T, name, check, series string, at time.Time, value float64) {
+	t.Helper()
+	err := f.store.AppendSamples(context.Background(), []model.Sample{{
+		Series: model.Series{
+			Name: series,
+			Labels: []model.Label{
+				{Name: labelTarget, Value: f.identity(name)},
+				{Name: model.LabelCheck, Value: check},
+			},
+		},
+		Time:  at,
+		Value: value,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *fixture) outage(t *testing.T, outage model.Outage) {
 	t.Helper()
 	outage.Target = f.storeTarget(outage.Target)

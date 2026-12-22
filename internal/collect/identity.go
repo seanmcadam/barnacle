@@ -99,9 +99,16 @@ func hostOf(address string) string {
 
 // StoreKey is the outage and alert identity of c. An empty Identity
 // falls back to Name so a test collector can keep a non-IP key.
+// A DNS or HTTP collector may also implement StoreKey() so two checks
+// on one IP keep separate outages and alerts.
 func StoreKey(c Collector) string {
 	if c == nil {
 		return ""
+	}
+	if keyed, ok := c.(interface{ StoreKey() string }); ok {
+		if key := keyed.StoreKey(); key != "" {
+			return key
+		}
 	}
 	if id := c.Identity(); id != "" {
 		return id

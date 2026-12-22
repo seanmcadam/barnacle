@@ -74,7 +74,7 @@ func openDumpStore(cfg config.Config) (storage.Store, error) {
 func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	ctx := context.Background()
 	for _, monitor := range cfg.Monitors() {
-		key := readKey(monitor)
+		key := dumpMonitorKey(monitor)
 		outages, err := store.ListOutages(ctx, key)
 		if err != nil {
 			return err
@@ -86,7 +86,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 				break
 			}
 		}
-		if _, err := fmt.Fprintf(w, "device target=%s state=%s\n", key, state); err != nil {
+		if _, err := fmt.Fprintf(w, "%s state=%s\n", dumpDeviceLine(monitor, key), state); err != nil {
 			return err
 		}
 		for _, outage := range outages {
@@ -96,7 +96,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 				end = stamp(outage.End)
 				dur = outage.Duration().String()
 			}
-			if _, err := fmt.Fprintf(w, "outage target=%s start=%s end=%s duration=%s\n", outage.Target, stamp(outage.Start), end, dur); err != nil {
+			if _, err := fmt.Fprintf(w, "outage %s start=%s end=%s duration=%s\n", dumpOutageTarget(outage.Target), stamp(outage.Start), end, dur); err != nil {
 				return err
 			}
 		}
@@ -115,8 +115,8 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	}
 	for _, key := range order {
 		al := latest[key]
-		if _, err := fmt.Fprintf(w, "alert time=%s target=%s name=%s state=%s message=%s\n",
-			stamp(al.Time), al.Target, al.Name, al.State, al.Message); err != nil {
+		if _, err := fmt.Fprintf(w, "alert time=%s %s name=%s state=%s message=%s\n",
+			stamp(al.Time), dumpOutageTarget(al.Target), al.Name, al.State, al.Message); err != nil {
 			return err
 		}
 	}
@@ -177,7 +177,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 					end = stamp(outage.End)
 					dur = outage.Duration().String()
 				}
-				if _, err := fmt.Fprintf(w, "outage target=%s start=%s end=%s duration=%s\n", outage.Target, stamp(outage.Start), end, dur); err != nil {
+				if _, err := fmt.Fprintf(w, "outage %s start=%s end=%s duration=%s\n", dumpOutageTarget(outage.Target), stamp(outage.Start), end, dur); err != nil {
 					return err
 				}
 			}
@@ -236,6 +236,28 @@ func readKey(m config.Monitor) string {
 		return key
 	}
 	return m.Name
+}
+
+func dumpMonitorKey(m config.Monitor) string {
+	key := readKey(m)
+	if m.Check == "" || key == "" {
+		return key
+	}
+	return model.CheckTarget(key, m.Check)
+}
+
+func dumpDeviceLine(m config.Monitor, key string) string {
+	if m.Check == "" {
+		return "device target=" + readKey(m)
+	}
+	return "device target=" + readKey(m) + " check=" + m.Check
+}
+
+func dumpOutageTarget(target string) string {
+	if device, check, ok := model.SplitCheckTarget(target); ok {
+		return "target=" + device + " check=" + check
+	}
+	return "target=" + target
 }
 
 func labelText(series model.Series) string {

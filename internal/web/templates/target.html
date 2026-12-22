@@ -19,17 +19,17 @@
 </ul>
 <h2>Outages</h2>
 <table>
-<thead><tr><th>start</th><th>end</th><th>duration</th></tr></thead>
+<thead><tr><th>check</th><th>start</th><th>end</th><th>duration</th></tr></thead>
 <tbody>
-{{range .Outages}}<tr><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Duration}}</td></tr>
-{{else}}<tr><td colspan="3">No outages.</td></tr>{{end}}</tbody>
+{{range .Outages}}<tr><td>{{.Check}}</td><td>{{.Start}}</td><td>{{.End}}</td><td>{{.Duration}}</td></tr>
+{{else}}<tr><td colspan="4">No outages.</td></tr>{{end}}</tbody>
 </table>
 <h2>Alerts</h2>
 <table id="alerts">
-<thead><tr><th>time</th><th>name</th><th>state</th><th>message</th></tr></thead>
+<thead><tr><th>time</th><th>target</th><th>name</th><th>state</th><th>message</th></tr></thead>
 <tbody>
-{{range .Alerts}}<tr><td>{{.When}}</td><td>{{.Name}}</td><td>{{.State}}</td><td>{{.Message}}</td></tr>
-{{else}}<tr><td colspan="4">No alerts.</td></tr>{{end}}</tbody>
+{{range .Alerts}}<tr><td>{{.When}}</td><td>{{.Target}}</td><td>{{.Name}}</td><td>{{.State}}</td><td>{{.Message}}</td></tr>
+{{else}}<tr><td colspan="5">No alerts.</td></tr>{{end}}</tbody>
 </table>
 {{if .ShowInterfaces}}
 <h2>Interfaces</h2>

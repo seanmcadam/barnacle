@@ -23,6 +23,11 @@ const (
 	// LabelTarget is the canonical target IP. The optional display name
 	// lives in store metadata, not on the series label set.
 	LabelTarget = "target"
+	// LabelCheck is the stable identity of one DNS or HTTP check on a
+	// target. The value is the configured check name, or a derived
+	// identity when the check has no name. Ping, SNMP, SSH, and host
+	// series do not carry this label.
+	LabelCheck = "check"
 	// LabelInterface is an interface name, from SNMP or the host.
 	LabelInterface = "interface"
 	// LabelMount is a host filesystem path measured with statfs.
@@ -345,6 +350,49 @@ func SplitLinkTarget(target string) (device, iface string, ok bool) {
 		return target, "", false
 	}
 	return device, iface, true
+}
+
+// checkTargetSep separates a canonical IP from a check identity in an
+// outage or alert target. It cannot appear in a canonical IP, a check
+// name, or a URL host, so a check key cannot collide with a device or
+// interface key.
+const checkTargetSep = "\x1e"
+
+// CheckTarget is the outage and alert identity of one DNS or HTTP check
+// on a device. Device outages stay on the canonical IP. Interface
+// outages use LinkTarget. A check outage uses this key so two checks on
+// one IP do not share up/down state.
+func CheckTarget(device, check string) string {
+	return device + checkTargetSep + check
+}
+
+// SplitCheckTarget splits a CheckTarget into the device and the check
+// identity. ok is false when target is not a check key.
+func SplitCheckTarget(target string) (device, check string, ok bool) {
+	device, check, found := strings.Cut(target, checkTargetSep)
+	if !found || device == "" || check == "" {
+		return target, "", false
+	}
+	return device, check, true
+}
+
+// DisplayTarget is the user-visible form of an outage or alert target.
+// A check key is shown as the IP and the check name. Other keys are
+// returned unchanged.
+func DisplayTarget(target string) string {
+	device, check, ok := SplitCheckTarget(target)
+	if !ok {
+		return target
+	}
+	return device + " " + check
+}
+
+// CheckOutageField is the second outage-key field for one check.
+// Device outages use an empty field. Interface outages use the
+// interface name. Check outages use this prefix so a check identity
+// that contains '/' cannot be read as an interface.
+func CheckOutageField(check string) string {
+	return checkTargetSep + check
 }
 
 // Duration is the time from Start to End. An open outage, or an outage

@@ -81,6 +81,13 @@ func canonicalStoreTarget(target string) string {
 	if ip, err := model.CanonicalIP(target); err == nil {
 		return ip
 	}
+	if device, check, ok := model.SplitCheckTarget(target); ok {
+		ip, err := model.CanonicalIP(device)
+		if err != nil {
+			return target
+		}
+		return model.CheckTarget(ip, check)
+	}
 	device, iface, ok := model.SplitLinkTarget(target)
 	if !ok {
 		return target

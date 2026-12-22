@@ -256,9 +256,12 @@ Settled homepage graph-group config. An absent `homeGraphs` block is
 valid. Group `id` values are unique. `selectedGroup`, when set, names
 an existing group and is the saved default. A series `target` is a
 configured target's name, address, or canonical IP. `interface` is
-omitted when the series is not an interface series. `selectedGroup`
-is the saved default. A visit may choose another group in the URL
-query `group`. That pick is not written to config or the store.
+omitted when the series is not an interface series. `check` selects
+one DNS or HTTP check and is omitted otherwise. When `check` is
+omitted and the target has exactly one matching check, that check is
+used. `selectedGroup` is the saved default. A visit may choose another
+group in the URL query `group`. That pick is not written to config or
+the store.
 
 ```json
 {
@@ -276,6 +279,11 @@ query `group`. That pick is not written to config or the store.
               {
                 "target": "192.0.2.1",
                 "metric": "ping_rtt_avg_ms"
+              },
+              {
+                "target": "192.0.2.1",
+                "metric": "http_total_ms",
+                "check": "admin"
               }
             ]
           }
@@ -467,6 +475,8 @@ Series identity uses the IP as the `target` label value:
 - `fping`: `ping_rtt_min_ms`, `ping_rtt_avg_ms`, `ping_rtt_max_ms`,
   `ping_loss_percent`, and `ping_unreachable` with
   `{target="192.0.2.1"}`.
+- DNS and HTTP checks add `check="<name>"`. The name is required.
+  Two checks on one IP therefore keep separate series, outages, and alerts.
 - SNMP poll and on-demand query: the existing rate names
   (`if_in_octets_per_second`, `if_out_octets_per_second`,
   `if_in_errors_per_second`, `if_out_errors_per_second`) with
@@ -541,7 +551,11 @@ deleted then or left for retention, is open.
 
 Settled: `v0.3.0` writes a new store. Existing `v0.2.0` samples,
 outages, alerts, traps, logs, and blobs are not rewritten, dual-read,
-or kept as a compatibility layer.
+or kept as a compatibility layer. Development directories written
+while DNS and HTTP series were keyed only by IP used schema marker
+`v0.3.0`. Those shared series must not mix with the per-check
+layout, so the marker is now `v0.3.0-checks` and there is no
+migration.
 
 On create, the store writes a schema-version marker. `0x01` meta
 already holds named counters (`series`, `log`, `alert`, `trap`). The

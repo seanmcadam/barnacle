@@ -176,6 +176,40 @@ func (s *Server) latestSample(ctx context.Context, target, series string, start,
 	return sample, true, nil
 }
 
+// latestCheckSample reads one DNS or HTTP series for a canonical IP and
+// check identity. Ping and host series stay on latestSample.
+func (s *Server) latestCheckSample(ctx context.Context, target, check, series string, start, end time.Time) (model.Sample, bool, error) {
+	sample, ok, err := s.store.LatestSample(ctx, model.Series{
+		Name: series,
+		Labels: []model.Label{
+			{Name: labelTarget, Value: target},
+			{Name: model.LabelCheck, Value: check},
+		},
+	}, end)
+	if err != nil || !ok {
+		return model.Sample{}, false, err
+	}
+	if !start.IsZero() && sample.Time.Before(start) {
+		return model.Sample{}, false, nil
+	}
+	return sample, true, nil
+}
+
+func checkDisplayName(check config.Check) string {
+	return strings.TrimSpace(check.Name)
+}
+
+func (s *Server) latestMonitorSample(ctx context.Context, monitor config.Monitor, key string, start, end time.Time) (model.Sample, bool, error) {
+	if monitor.Check == "" {
+		return s.latestSample(ctx, key, failSeries(monitor.Kind), start, end)
+	}
+	device, check, ok := model.SplitCheckTarget(key)
+	if !ok {
+		device, check = key, monitor.Check
+	}
+	return s.latestCheckSample(ctx, device, check, model.MetricProbeFail, start, end)
+}
+
 // loadStatus is the status line without the bingo board. It still
 // checks that each monitor's canonical IP has a fresh sample.
 func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
@@ -379,7 +413,7 @@ func (s *Server) lightInput(ctx context.Context, target config.Target, key strin
 func unknownChecks(target config.Target) []lightCheck {
 	out := make([]lightCheck, 0, len(target.Checks)+1)
 	for _, check := range target.Checks {
-		out = append(out, lightCheck{Name: check.Name, Kind: check.Kind})
+		out = append(out, lightCheck{Name: checkDisplayName(check), Kind: check.Kind})
 	}
 	if target.SNMP != nil {
 		out = append(out, lightCheck{Name: target.ScheduleName(), Kind: "snmp"})
@@ -401,11 +435,12 @@ func (s *Server) targetChecks(ctx context.Context, target config.Target, key str
 			series = model.MetricDNSOK
 			failAt = 0
 		}
-		sample, ok, err := s.latestSample(ctx, key, series, start, end)
+		id := check.Name
+		sample, ok, err := s.latestCheckSample(ctx, key, id, series, start, end)
 		if err != nil {
 			return nil, false, err
 		}
-		row := lightCheck{Name: check.Name, Kind: check.Kind}
+		row := lightCheck{Name: checkDisplayName(check), Kind: check.Kind}
 		if ok {
 			row.Known = true
 			if series == model.MetricProbeFail {
@@ -415,7 +450,7 @@ func (s *Server) targetChecks(ctx context.Context, target config.Target, key str
 			}
 		} else {
 			fresh = false
-			any, _, err := s.latestSample(ctx, key, series, time.Time{}, end)
+			any, _, err := s.latestCheckSample(ctx, key, id, series, time.Time{}, end)
 			if err != nil {
 				return nil, false, err
 			}
@@ -488,7 +523,7 @@ func otherAlertDetails(latest map[alertKey]model.Alert, key string) []string {
 	var out []string
 	seen := map[string]struct{}{}
 	for alertKey, al := range latest {
-		if alertKey.target != key {
+		if !alertOnTarget(alertKey.target, key) {
 			continue
 		}
 		if al.State != model.StateWarn && al.State != model.StateCritical {
@@ -588,7 +623,10 @@ func (s *Server) gateInfo(ctx context.Context, monitors []config.Monitor) (gateI
 	down := make(map[string]time.Time)
 	depends := make(map[string]string)
 	for _, monitor := range monitors {
-		key := s.monitorKey(monitor)
+		key := s.pageKey(monitor.Address)
+		if monitor.Kind == config.KindHost {
+			key = s.monitorKey(monitor)
+		}
 		if key == "" {
 			continue
 		}

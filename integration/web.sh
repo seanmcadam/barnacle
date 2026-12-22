@@ -129,8 +129,19 @@ if printf '%s\n' "$up_page" | grep -q 'id="section-snmp"'; then
   exit 1
 fi
 # Nested checks keep their own sections. Check-only units are not pinged.
-resolver="$(curl -fsS "http://${addr}/device/resolver")"
+resolver=""
+i=0
+while [ "$i" -lt 40 ]; do
+  resolver="$(curl -fsS "http://${addr}/device/resolver")"
+  if printf '%s\n' "$resolver" | grep -q 'id="section-check-resolver"' \
+    && printf '%s\n' "$resolver" | grep -q 'id="section-check-resolver-miss"'; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
 printf '%s\n' "$resolver" | grep -q 'id="section-check-resolver"'
+printf '%s\n' "$resolver" | grep -q 'id="section-check-resolver-miss"'
 if printf '%s\n' "$resolver" | grep -q 'id="section-ping"'; then
   echo "check-only target page showed ping" >&2
   printf '%s\n' "$resolver" >&2

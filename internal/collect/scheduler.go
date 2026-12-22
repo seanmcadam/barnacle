@@ -584,10 +584,10 @@ func (s *Scheduler) record(ctx context.Context, name, identity string, res Resul
 			return alerts, n, err
 		}
 		if step.Outage.End.IsZero() {
-			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
+			s.logf("outage open target=%s start=%s", model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano))
 		} else {
 			s.logf("outage close target=%s start=%s end=%s duration=%s",
-				step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano),
+				model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano),
 				step.Outage.End.UTC().Format(time.RFC3339Nano), step.Outage.Duration())
 		}
 	}
@@ -708,10 +708,10 @@ func (s *Scheduler) recordLink(ctx context.Context, target string, up bool, at t
 			return nil, n, err
 		}
 		if step.Outage.End.IsZero() {
-			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
+			s.logf("outage open target=%s start=%s", model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano))
 		} else {
 			s.logf("outage close target=%s start=%s end=%s duration=%s",
-				step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano),
+				model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano),
 				step.Outage.End.UTC().Format(time.RFC3339Nano), step.Outage.Duration())
 		}
 	}
@@ -733,7 +733,7 @@ func (s *Scheduler) emit(ctx context.Context, al model.Alert) error {
 func (s *Scheduler) notify(ctx context.Context, n notify.Notifier, alerts []model.Alert) {
 	for _, al := range alerts {
 		if err := n.Notify(ctx, al); err != nil {
-			s.logf("notify %s %s: %v", al.Target, al.Name, err)
+			s.logf("notify %s %s: %v", model.DisplayTarget(al.Target), al.Name, err)
 		}
 	}
 }

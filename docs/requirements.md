@@ -345,7 +345,8 @@ new device defaults to Status.
    instead. Groups follow `order`, then file order. Each configured
    graph is one panel. Its series overlay. The legend names the
    target display name, or the address when the entry has no name,
-   plus the interface when the series has one, and the metric. The
+   plus the interface when the series has one, the check name when
+   the series is a DNS or HTTP metric, and the metric. The
    saved default is `selectedGroup`. When that field is unset, the
    first ordered group is used. A visit chooses another group with
    `?group=<id>`. That pick is not written to config. An unknown
@@ -430,7 +431,8 @@ Config chooses the sections. A pinged entry shows ping. `"ping":
 false` omits ping and still shows that entry's checks. SNMP, SSH,
 and SMART appear when those keys are present. SMART also needs SSH.
 Each named DNS or HTTP check is its own section, with its own state
-and latest values. A configured section with no samples says so. A
+and latest values. Those values are the series labeled with that
+check's identity. A configured section with no samples says so. A
 section that is not configured is absent, even if older series for
 that IP are still stored. Credentials such as an SNMP community or
 an SSH secret are not rendered.
