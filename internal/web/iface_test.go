@@ -169,9 +169,9 @@ func TestInterfacePage(t *testing.T) {
 	})
 
 	t.Run("graph: unknown target or unconfigured interface is 404", func(t *testing.T) {
-		f, h := ifaceFixture(t, now, "eth0")
+		f, _ := ifaceFixture(t, now, "eth0")
 		f.target("router", "192.0.2.10")
-		h = f.handler(t)
+		h := f.handler(t)
 		for _, path := range []string{
 			"/device/missing/interface/eth0",
 			"/device/192.0.2.20/interface/eth1",
@@ -227,9 +227,9 @@ func TestInterfacePage(t *testing.T) {
 	})
 
 	t.Run("graph: skipped SNMP shows the skip message and keeps history", func(t *testing.T) {
-		f, h := ifaceFixture(t, now, "eth0")
+		f, _ := ifaceFixture(t, now, "eth0")
 		f.sample(t, "switch", now, 1)
-		h = f.handler(t)
+		h := f.handler(t)
 		body := mustOK(t, h, "/device/192.0.2.20/interface/eth0")
 		if !strings.Contains(body, skipPing) {
 			t.Fatalf("missing skip\n%s", body)
