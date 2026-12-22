@@ -144,7 +144,7 @@ func targetFormFrom(cfg config.Config, name string) targetForm {
 			continue
 		}
 		form.Name = target.Name
-		form.OrigName = target.Name
+		form.OrigName = target.ScheduleName()
 		form.Address = target.Address
 		form.Display = target.Display
 		form.DownAfter = strconv.Itoa(target.DownAfter)

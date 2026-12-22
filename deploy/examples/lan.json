@@ -39,35 +39,6 @@
     ],
     "skipNet": false
   },
-  "checks": [
-    {
-      "name": "resolver",
-      "kind": "dns",
-      "display": "status",
-      "liveness": false,
-      "downAfter": 3,
-      "upAfter": 2,
-      "timeout": "5s",
-      "server": "192.0.2.1",
-      "query": "example.com",
-      "type": "A"
-    },
-    {
-      "name": "router",
-      "kind": "http",
-      "display": "status",
-      "liveness": false,
-      "downAfter": 3,
-      "upAfter": 2,
-      "timeout": "5s",
-      "url": "https://203.0.113.5",
-      "method": "GET",
-      "status": [
-        200
-      ],
-      "skipVerify": true
-    }
-  ],
   "targets": [
     {
       "name": "gateway",
@@ -88,7 +59,21 @@
             "metrics": []
           }
         ]
-      }
+      },
+      "checks": [
+        {
+          "name": "resolver",
+          "kind": "dns",
+          "display": "status",
+          "liveness": false,
+          "downAfter": 3,
+          "upAfter": 2,
+          "timeout": "5s",
+          "server": "192.0.2.1",
+          "query": "example.com",
+          "type": "A"
+        }
+      ]
     },
     {
       "name": "nas",
@@ -97,6 +82,31 @@
       "downAfter": 3,
       "upAfter": 2,
       "uplinkMetrics": []
+    },
+    {
+      "address": "203.0.113.5",
+      "display": "status",
+      "downAfter": 3,
+      "upAfter": 2,
+      "uplinkMetrics": [],
+      "ping": false,
+      "checks": [
+        {
+          "name": "router",
+          "kind": "http",
+          "display": "status",
+          "liveness": false,
+          "downAfter": 3,
+          "upAfter": 2,
+          "timeout": "5s",
+          "url": "https://203.0.113.5",
+          "method": "GET",
+          "status": [
+            200
+          ],
+          "skipVerify": true
+        }
+      ]
     }
   ],
   "starlink": [],

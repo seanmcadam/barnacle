@@ -581,13 +581,14 @@ func TestCheckPartialUpdate(t *testing.T) {
 
 	t.Run("check: editing with name, kind, and url keeps fields the form did not send", func(t *testing.T) {
 		cfg := config.Default()
-		cfg.Checks = []config.Check{router, resolver}
+		cfg.SetCheck(router)
+		cfg.SetCheck(resolver)
 		if err := applyCheck(&cfg, url.Values{
 			"name": {"router"}, "kind": {config.KindHTTP}, "url": {"https://203.0.113.5/status"},
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got := cfg.Checks[0]
+		got := cfg.Checks()[0]
 		if got.URL != "https://203.0.113.5/status" || got.Timeout != "12s" || got.DownAfter != 4 || got.UpAfter != 3 {
 			t.Fatalf("shared fields %+v", got)
 		}
@@ -603,14 +604,14 @@ func TestCheckPartialUpdate(t *testing.T) {
 		if strings.Join(ints(got.Status), ",") != "200,204" {
 			t.Fatalf("status %v", got.Status)
 		}
-		if cfg.Checks[1].Name != "resolver" || cfg.Checks[1].Timeout != "8s" || cfg.Checks[1].Expected != "2001:db8::1" {
-			t.Fatalf("other check %+v", cfg.Checks[1])
+		if cfg.Checks()[1].Name != "resolver" || cfg.Checks()[1].Timeout != "8s" || cfg.Checks()[1].Expected != "2001:db8::1" {
+			t.Fatalf("other check %+v", cfg.Checks()[1])
 		}
 	})
 
 	t.Run("check: a posted field updates, and a blank number does not wipe the stored one", func(t *testing.T) {
 		cfg := config.Default()
-		cfg.Checks = []config.Check{router}
+		cfg.SetCheck(router)
 		if err := applyCheck(&cfg, url.Values{
 			"name": {"router"}, "kind": {config.KindHTTP},
 			"timeout": {"9s"}, "downAfter": {"6"}, "upAfter": {""},
@@ -620,7 +621,7 @@ func TestCheckPartialUpdate(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got := cfg.Checks[0]
+		got := cfg.Checks()[0]
 		if got.Timeout != "9s" || got.DownAfter != 6 || got.UpAfter != 3 {
 			t.Fatalf("counts %+v timeout %s", got, got.Timeout)
 		}
@@ -637,14 +638,14 @@ func TestCheckPartialUpdate(t *testing.T) {
 
 	t.Run("check: changing kind drops the other kind's fields and keeps the shared ones", func(t *testing.T) {
 		cfg := config.Default()
-		cfg.Checks = []config.Check{router}
+		cfg.SetCheck(router)
 		if err := applyCheck(&cfg, url.Values{
 			"name": {"router"}, "kind": {config.KindDNS},
 			"server": {"192.0.2.53"}, "query": {"example.com"},
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got := cfg.Checks[0]
+		got := cfg.Checks()[0]
 		if got.Kind != config.KindDNS || got.Server != "192.0.2.53" || got.Query != "example.com" || got.Type != config.DefaultDNSType {
 			t.Fatalf("dns %+v", got)
 		}
@@ -654,13 +655,14 @@ func TestCheckPartialUpdate(t *testing.T) {
 		if got.Timeout != "12s" || got.DownAfter != 4 || got.UpAfter != 3 || !got.Liveness {
 			t.Fatalf("shared %+v", got)
 		}
-		cfg.Checks = []config.Check{resolver}
+		cfg = config.Default()
+		cfg.SetCheck(resolver)
 		if err := applyCheck(&cfg, url.Values{
 			"name": {"resolver"}, "kind": {config.KindHTTP}, "url": {"https://203.0.113.5/"},
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got = cfg.Checks[0]
+		got = cfg.Checks()[0]
 		if got.Kind != config.KindHTTP || got.URL != "https://203.0.113.5/" || got.Server != "" || got.Query != "" || got.Expected != "" || got.Type != "" {
 			t.Fatalf("http %+v", got)
 		}
@@ -676,11 +678,13 @@ func TestCheckPartialUpdate(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got := cfg.Checks[0]
+		got := cfg.Checks()[0]
 		if got.Timeout != config.DefaultCheckTimeout || got.DownAfter != config.DefaultDownAfter || got.UpAfter != config.DefaultUpAfter || got.Type != config.DefaultDNSType {
 			t.Fatalf("defaults %+v", got)
 		}
-		h, path := editorHandler(t, config.Config{Timezone: "UTC", Checks: []config.Check{router}})
+		checkCfg := config.Config{Timezone: "UTC"}
+		checkCfg.SetCheck(router)
+		h, path := editorHandler(t, checkCfg)
 		before := readFile(t, path)
 		token := csrfOf(t, editorGet(t, h, "/config"))
 		res := postFormCookie(t, h, "/config/check", token, url.Values{
@@ -695,7 +699,10 @@ func TestCheckPartialUpdate(t *testing.T) {
 	})
 
 	t.Run("check: POST /config/check with name, kind, and url keeps certDays and timeout", func(t *testing.T) {
-		h, path := editorHandler(t, config.Config{Timezone: "UTC", Checks: []config.Check{router, resolver}})
+		checkCfg := config.Config{Timezone: "UTC"}
+		checkCfg.SetCheck(router)
+		checkCfg.SetCheck(resolver)
+		h, path := editorHandler(t, checkCfg)
 		token := csrfOf(t, editorGet(t, h, "/config"))
 		res := postFormCookie(t, h, "/config/check", token, url.Values{
 			"csrf": {token}, "name": {"router"}, "kind": {config.KindHTTP},
@@ -705,10 +712,10 @@ func TestCheckPartialUpdate(t *testing.T) {
 			t.Fatalf("save %d %s", res.StatusCode, readBody(t, res))
 		}
 		saved := mustConfig(t, readFile(t, path))
-		if len(saved.Checks) != 2 {
-			t.Fatalf("%+v", saved.Checks)
+		if len(saved.Checks()) != 2 {
+			t.Fatalf("%+v", saved.Checks())
 		}
-		got := saved.Checks[0]
+		got := saved.Checks()[0]
 		if got.URL != "https://203.0.113.5/live" || got.Timeout != "12s" || got.DownAfter != 4 || got.UpAfter != 3 {
 			t.Fatalf("%+v", got)
 		}
@@ -718,8 +725,8 @@ func TestCheckPartialUpdate(t *testing.T) {
 		if !got.Liveness || got.Method != "POST" || got.Slow == nil || got.Slow.Critical != 900 {
 			t.Fatalf("other fields %+v", got)
 		}
-		if saved.Checks[1].Expected != "2001:db8::1" || saved.Checks[1].Timeout != "8s" {
-			t.Fatalf("resolver %+v", saved.Checks[1])
+		if saved.Checks()[1].Expected != "2001:db8::1" || saved.Checks()[1].Timeout != "8s" {
+			t.Fatalf("resolver %+v", saved.Checks()[1])
 		}
 		again, err := config.Marshal(saved)
 		if err != nil {
@@ -1005,4 +1012,42 @@ func mustConfig(t *testing.T, data []byte) config.Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+func TestEditorKeepsPerIPFields(t *testing.T) {
+	cfg := config.Default()
+	cfg.Targets = []config.Target{{
+		Name: "gateway", Address: "192.0.2.1", DependsOn: "192.0.2.9",
+		SNMP: &config.SNMP{Community: "public", Interfaces: []config.Interface{{Name: "eth0"}}},
+	}, {
+		Name: "upstream", Address: "192.0.2.9",
+	}}
+	cfg.SetCheck(config.Check{Name: "admin", Kind: config.KindHTTP, URL: "https://192.0.2.1/admin", SkipVerify: true})
+	cfg.HomeGraphs = &config.HomeGraphs{
+		SelectedGroup: "uplinks",
+		Groups: []config.HomeGraphGroup{{
+			ID: "uplinks", Title: "Uplink latency", Order: 1,
+			Graphs: []config.HomeGraph{{
+				Title:  "Gateway latency",
+				Series: []config.HomeSeries{{Target: "192.0.2.1", Metric: "ping_rtt_avg_ms"}},
+			}},
+		}},
+	}
+	h, path := editorHandler(t, cfg)
+	token := csrfOf(t, editorGet(t, h, "/config"))
+	saveTarget(t, h, token, url.Values{
+		"orig_name": {"gateway"}, "name": {"gateway"}, "address": {"192.0.2.1"},
+		"display": {config.DisplayStatus},
+	})
+	saved := mustConfig(t, readFile(t, path))
+	gw := saved.Targets[0]
+	if gw.DependsOn != "192.0.2.9" || gw.SNMP == nil || gw.SNMP.Community != "public" {
+		t.Fatalf("target %+v", gw)
+	}
+	if len(gw.Checks) != 1 || gw.Checks[0].Name != "admin" || !gw.Checks[0].SkipVerify {
+		t.Fatalf("checks %+v", gw.Checks)
+	}
+	if saved.HomeGraphs == nil || saved.HomeGraphs.SelectedGroup != "uplinks" || saved.HomeGraphs.Groups[0].Title != "Uplink latency" {
+		t.Fatalf("homeGraphs %+v", saved.HomeGraphs)
+	}
 }

@@ -32,8 +32,8 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 		temp := srv.cfg.Targets[0].SSH.SMART.Temperature.Critical
 		syslog := *srv.cfg.Syslog.Enabled
 		severity := *srv.cfg.Rules[0].Severity
-		status := srv.cfg.Checks[0].Status[0]
-		expr := srv.cfg.Checks[0].Match.Expr
+		status := srv.cfg.Checks()[0].Status[0]
+		expr := srv.cfg.Checks()[0].Match.Expr
 		disk := srv.cfg.Host.Disks[0]
 
 		snap := srv.config()
@@ -54,11 +54,11 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 			snap.Traps.Enabled == live.Traps.Enabled ||
 			snap.Rules[0].Severity == live.Rules[0].Severity ||
 			snap.Rules[0].Facility == live.Rules[0].Facility ||
-			snap.Checks[0].Match == live.Checks[0].Match ||
-			snap.Checks[0].Slow == live.Checks[0].Slow ||
-			snap.Checks[0].CertDays == live.Checks[0].CertDays ||
+			snap.Checks()[0].Match == live.Checks()[0].Match ||
+			snap.Checks()[0].Slow == live.Checks()[0].Slow ||
+			snap.Checks()[0].CertDays == live.Checks()[0].CertDays ||
 			&snap.Host.Disks[0] == &live.Host.Disks[0] ||
-			&snap.Checks[0].Status[0] == &live.Checks[0].Status[0] ||
+			&snap.Checks()[0].Status[0] == &live.Checks()[0].Status[0] ||
 			&snap.Targets[0].UplinkMetrics[0] == &live.Targets[0].UplinkMetrics[0] ||
 			&snap.Targets[0].SNMP.Interfaces[0].Metrics[0] == &live.Targets[0].SNMP.Interfaces[0].Metrics[0] {
 			t.Fatal("snapshot aliases the live config")
@@ -73,8 +73,8 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 		snap.Targets[0].SSH.SMART.Temperature.Critical = 1
 		*snap.Syslog.Enabled = false
 		*snap.Rules[0].Severity = 7
-		snap.Checks[0].Status[0] = 500
-		snap.Checks[0].Match.Expr = "nope"
+		snap.Checks()[0].Status[0] = 500
+		snap.Checks()[0].Match.Expr = "nope"
 		snap.Host.Disks[0] = "/nope"
 
 		got := srv.cfg
@@ -87,8 +87,8 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 			got.Targets[0].SSH.SMART.Temperature.Critical != temp ||
 			*got.Syslog.Enabled != syslog ||
 			*got.Rules[0].Severity != severity ||
-			got.Checks[0].Status[0] != status ||
-			got.Checks[0].Match.Expr != expr ||
+			got.Checks()[0].Status[0] != status ||
+			got.Checks()[0].Match.Expr != expr ||
 			got.Host.Disks[0] != disk {
 			t.Fatal("snapshot wrote through to the live config")
 		}
@@ -100,13 +100,13 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 		disk := srv.cfg.Host.Disks[0]
 		syslog := *srv.cfg.Syslog.Enabled
 		bandwidth := srv.cfg.Targets[0].SNMP.Interfaces[0].Bandwidth.Critical
-		cert := srv.cfg.Checks[0].CertDays.Warn
+		cert := srv.cfg.Checks()[0].CertDays.Warn
 		err := srv.updateConfig(func(cfg *config.Config) error {
 			cfg.Targets[0].Latency.Warn = 9
 			cfg.Host.Disks[0] = "/nope"
 			*cfg.Syslog.Enabled = false
 			cfg.Targets[0].SNMP.Interfaces[0].Bandwidth.Critical = 1
-			cfg.Checks[0].CertDays.Warn = 1
+			cfg.Checks()[0].CertDays.Warn = 1
 			return errors.New("reject")
 		})
 		if err == nil || err.Error() != "reject" {
@@ -117,7 +117,7 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 			got.Host.Disks[0] != disk ||
 			*got.Syslog.Enabled != syslog ||
 			got.Targets[0].SNMP.Interfaces[0].Bandwidth.Critical != bandwidth ||
-			got.Checks[0].CertDays.Warn != cert {
+			got.Checks()[0].CertDays.Warn != cert {
 			t.Fatal("rejected edit wrote through to the live config")
 		}
 	})
@@ -270,14 +270,6 @@ func richConfig(t *testing.T) config.Config {
 	cfg.Rules = []config.Rule{{
 		Name: "disk", Host: "nas", Severity: &severity, Facility: &facility,
 	}}
-	cfg.Checks = []config.Check{{
-		Name: "web", Kind: config.KindHTTP, Liveness: true,
-		URL:      "https://example.com/health",
-		Status:   []int{200, 204},
-		Match:    &config.Match{Kind: config.MatchSubstring, Expr: "ok"},
-		Slow:     &config.Threshold{Warn: 100, Critical: 500},
-		CertDays: &config.CertDays{Warn: 30, Critical: 7},
-	}}
 	cfg.KeyStore.Keys = []config.KeyRef{{ID: "pi"}}
 	cfg.Targets = []config.Target{{
 		Name: "router", Address: "192.0.2.10", Display: config.DisplayGraph,
@@ -302,6 +294,14 @@ func richConfig(t *testing.T) config.Config {
 			},
 		},
 	}}
+	cfg.SetCheck(config.Check{
+		Name: "web", Kind: config.KindHTTP, Liveness: true,
+		URL:      "https://example.com/health",
+		Status:   []int{200, 204},
+		Match:    &config.Match{Kind: config.MatchSubstring, Expr: "ok"},
+		Slow:     &config.Threshold{Warn: 100, Critical: 500},
+		CertDays: &config.CertDays{Warn: 30, Critical: 7},
+	})
 	data, err := config.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)

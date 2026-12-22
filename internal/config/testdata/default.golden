@@ -39,7 +39,6 @@
     ],
     "skipNet": false
   },
-  "checks": [],
   "targets": [],
   "starlink": [],
   "syslog": {

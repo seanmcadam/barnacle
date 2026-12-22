@@ -151,12 +151,64 @@ the local host currently occupy separate config lists, and each
 named monitor is its own tile. The new homepage puts the traffic
 lights above the selectable graphs. Whether the current status bar
 stays above those lights, and how `/device/<name>` URLs map onto
-the new subpages, are [open items](#open-items). Where host stats,
-Starlink, and global receivers such as syslog and the trap listener
-sit after the per-IP merge is also open.
+the new subpages, are [open items](#open-items). Host stats,
+Starlink, syslog, retention, and the global trap listener stay
+top-level.
 
-Illustrative per-IP target config. Field names, nesting, and which
-keys are required are TBD:
+Settled per-IP target config. Existing field names stay. `name` is
+optional and is omitted when unset. `dependsOn` is one canonical IP
+and is omitted when unset. A unit that is pinged omits `ping`. A
+unit that only has DNS or HTTP checks stores `"ping": false` so the
+next save does not start pinging it. DNS and HTTP checks keep their
+`v0.2.0` fields and sit in `checks` on the entry. Display,
+thresholds, `uplinkMetrics`, `snmp`, and `ssh` stay on the entry
+with the names they already had. A `v0.2.0` file with a top-level
+`checks` array still loads. Load does not rewrite the file. The next
+save writes this shape. Host stats, Starlink, syslog, retention, and
+the global trap listener stay top-level. There is no per-target trap
+block yet: trap association is still the source-IP match.
+
+```json
+{
+  "name": "gateway",
+  "address": "192.0.2.1",
+  "dependsOn": "192.0.2.9",
+  "display": "status",
+  "downAfter": 3,
+  "upAfter": 2,
+  "uplinkMetrics": [],
+  "snmp": {
+    "port": 161,
+    "version": "2c",
+    "community": "public",
+    "timeout": "2s",
+    "retries": 1,
+    "interfaces": [
+      {
+        "name": "eth0",
+        "metrics": []
+      }
+    ]
+  },
+  "checks": [
+    {
+      "name": "resolver",
+      "kind": "dns",
+      "display": "status",
+      "liveness": false,
+      "downAfter": 3,
+      "upAfter": 2,
+      "timeout": "5s",
+      "server": "192.0.2.1",
+      "query": "example.com",
+      "type": "A"
+    }
+  ]
+}
+```
+
+The illustrative sketch that this schema replaced, kept so the
+earlier wording stays readable:
 
 ```json
 {
@@ -200,17 +252,46 @@ keys are required are TBD:
 }
 ```
 
-`address` is the target identity after canonicalization. `name` is
-the optional display name. `dependsOn` is an illustrative optional
-parent IP. A downstream target behind that gateway could use
-`"dependsOn": "192.0.2.1"`. The field name, whether the value is
-one IP or a list, and whether `null` means no parent are TBD. The
-nested objects stand for the capabilities collected on that IP. A
-saved file would use the pretty-printed JSON rules in requirement
-4.5.
+The sketch below is the earlier illustration. The settled file does
+not use `dependsOn: null`, nested traffic-light objects, or a
+per-target `traps` block. `dependsOn` is one canonical IP and is
+omitted when there is no parent. A saved file uses the
+pretty-printed JSON rules in requirement 4.5.
 
-Illustrative homepage graph-group config. Field names, nesting, and
-which keys are required are TBD:
+Settled homepage graph-group config. An absent `homeGraphs` block is
+valid. Group `id` values are unique. `selectedGroup`, when set, names
+an existing group and is the saved default. A series `target` is a
+configured target's name, address, or canonical IP. `interface` is
+omitted when the series is not an interface series. Whether a visit
+can change the group without rewriting this file is still open.
+
+```json
+{
+  "homeGraphs": {
+    "selectedGroup": "uplinks",
+    "groups": [
+      {
+        "id": "uplinks",
+        "title": "Uplink latency",
+        "order": 1,
+        "graphs": [
+          {
+            "title": "Gateway latency",
+            "series": [
+              {
+                "target": "192.0.2.1",
+                "metric": "ping_rtt_avg_ms"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The illustrative sketch that this block replaced:
 
 ```json
 {
@@ -260,10 +341,9 @@ which keys are required are TBD:
 }
 ```
 
-`homeGraphs` stands for the homepage graph groups stored beside the
-per-IP target entries. `selectedGroup` is the illustrative saved
-default. Whether a visit can change the group without rewriting
-config is open.
+The sketch above is the earlier illustration. The settled block uses
+the same names. `selectedGroup` is the saved default. Whether a visit
+can change the group without rewriting config is open.
 
 ## Objective 3 — Query targets on demand (with per-interface graphing)
 
@@ -659,11 +739,11 @@ accepted migration.
 **Packages.** `internal/config`, `internal/config/testdata`,
 `cmd/barnacle/check.go`, `deploy/examples/lan.json`.
 
-**Depends on.** O1-1. The pretty-printed JSON schema: field names,
-nesting, required keys, whether `name` stays required. The optional
-parent or depends-on field. Homepage graph-group field names.
-Migration of split top-level blocks into one entry per IP. Where
-host stats, Starlink, syslog, and the global trap listener live.
+**Depends on.** O1-1. Settled here: `name` is optional, `dependsOn`
+stays one canonical IP and is omitted when unset, checks move under
+the matching address, host stats, Starlink, syslog, retention, and
+the global trap listener stay top-level, and `homeGraphs` uses `id`,
+`title`, `order`, and `series`.
 
 **Verification.**
 
@@ -940,7 +1020,9 @@ These are undecided. Later work can settle them from this list.
   resolved address needs a rule for the old IP's history and for
   the display name.
 - Whether two target units may share an IP, and how IPv6 addresses
-  are stored and displayed.
+  are stored and displayed. Settled for config: two entries with the
+  same canonical literal IP fail validation. Hostnames are not
+  resolved at load. How IPv6 is displayed is still open.
 - Whether every target unit is pinged, including a unit that exists
   mainly for SNMP or traps.
 - Check hierarchy: targets that block ICMP, or that opt out of ping
@@ -965,21 +1047,29 @@ These are undecided. Later work can settle them from this list.
   DNS checks, HTTP/HTTPS checks, agentless SSH and SMART, local host
   stats, and Starlink dish collectors. Each of those is its own
   named monitor in `v0.2.0`.
-- The pretty-printed JSON schema for an IP-keyed target. The
-  Objective 2 example is illustrative. Exact field names, nesting,
-  required keys, and whether `name` stays required are TBD.
+- The pretty-printed JSON schema for an IP-keyed target. Settled in
+  O2-1: existing field names, optional `name`, `dependsOn` omitted
+  when unset, and DNS and HTTP checks nested under `checks` on the
+  entry. See the settled schema under Objective 2.
 - Migration of `v0.2.0` config files from split top-level blocks
   (`targets`, `checks`, `starlink`, and the rest) into one entry
-  per target IP. This is config only. Stored metric and event data
-  from `v0.2.0` is not migrated.
+  per target IP. Settled in O2-1 for `targets` and `checks`: a check
+  folds onto the entry with the same literal address, a check with
+  no match becomes its own unit and is not pinged, and a conflict
+  that would drop a setting fails with both names. Starlink stays
+  top-level. Stored metric and event data from `v0.2.0` is not
+  migrated.
 - Where host stats, Starlink dishes, syslog, and the global trap
   listener live after per-IP target entries hold ping, SNMP, traps,
   SSH, web checks, device-specific checks, and display overrides.
+  Settled in O2-1: those stay top-level. Per-target trap association
+  still has no config field.
 - Whether the current status bar stays above the homepage traffic
   lights.
 - Homepage graph-group field names, including group id, title,
-  order, and series selectors. The Objective 2 snippet is
-  illustrative.
+  order, and series selectors. Settled in O2-1: `homeGraphs`,
+  `selectedGroup`, `groups`, `id`, `title`, `order`, `graphs`,
+  `series`, `target`, `metric`, and optional `interface`.
 - Whether homepage graph-group selection is per-visit UI state or
   a saved default in config.
 - Whether a homepage graph overlays several targets or draws one

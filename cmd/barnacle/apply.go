@@ -129,7 +129,7 @@ func prepareSlots(cfg config.Config, ks keystore.KeyStore, logger *log.Logger) (
 			logger.Printf("ssh key %s not loaded", target.SSH.KeyID)
 		}
 		next = append(next, ssh.Slot{
-			Target: target.Name,
+			Target: target.ScheduleName(),
 			KeyID:  target.SSH.KeyID,
 			Signer: signer,
 			Pinned: target.SSH.HostKey,

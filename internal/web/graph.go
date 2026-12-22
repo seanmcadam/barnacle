@@ -183,8 +183,8 @@ func uplinkSeries(cfg config.Config, key func(string) string) []seriesView {
 				continue
 			}
 			out = append(out, seriesView{
-				Legend: target.Name + " " + metric,
-				Target: target.Name,
+				Legend: target.ScheduleName() + " " + metric,
+				Target: target.ScheduleName(),
 				Metric: metric,
 				Role:   metric,
 				Query:  name + `{target="` + promEscape(id) + `"}`,
@@ -213,8 +213,8 @@ func bandwidthSeries(cfg config.Config, key func(string) string) []seriesView {
 					continue
 				}
 				out = append(out, seriesView{
-					Legend:    target.Name + " " + iface.Name + " " + metric,
-					Target:    target.Name,
+					Legend:    target.ScheduleName() + " " + iface.Name + " " + metric,
+					Target:    target.ScheduleName(),
 					Metric:    metric,
 					Interface: iface.Name,
 					Role:      metric,
@@ -441,17 +441,20 @@ func errStatus(status string) error { return statusError("grafana: " + status) }
 func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 	var out []choiceView
 	for _, target := range cfg.Targets {
+		if kind == "uplink" && !target.Pinged() {
+			continue
+		}
 		if kind == "bandwidth" && target.SNMP == nil {
 			continue
 		}
-		ch := choiceView{Name: target.Name, Graph: target.Display == config.DisplayGraph}
+		ch := choiceView{Name: target.ScheduleName(), Graph: target.Display == config.DisplayGraph}
 		if kind == "uplink" {
 			on := map[string]bool{}
 			for _, metric := range target.UplinkMetrics {
 				on[metric] = true
 			}
 			for _, metric := range []string{config.UplinkMin, config.UplinkAvg, config.UplinkMax, config.UplinkLoss} {
-				ch.Boxes = append(ch.Boxes, boxView{Owner: target.Name, Value: metric, Label: metric, On: on[metric]})
+				ch.Boxes = append(ch.Boxes, boxView{Owner: target.ScheduleName(), Value: metric, Label: metric, On: on[metric]})
 			}
 		}
 		if kind == "bandwidth" && target.SNMP != nil {
@@ -463,7 +466,7 @@ func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 				for _, metric := range []string{config.IfaceIn, config.IfaceOut} {
 					value := iface.Name + "/" + metric
 					ch.Boxes = append(ch.Boxes, boxView{
-						Owner: target.Name,
+						Owner: target.ScheduleName(),
 						Value: value,
 						Label: iface.Name + " " + metric,
 						On:    on[value],
@@ -541,7 +544,7 @@ func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {
 	err := s.updateConfig(func(cfg *config.Config) error {
 		for i := range cfg.Targets {
 			t := &cfg.Targets[i]
-			mode := r.PostFormValue("mode." + t.Name)
+			mode := r.PostFormValue("mode." + t.ScheduleName())
 			if mode == "" {
 				continue
 			}
@@ -550,7 +553,7 @@ func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {
 			} else {
 				t.Display = config.DisplayStatus
 			}
-			picks := r.PostForm["pick."+t.Name]
+			picks := r.PostForm["pick."+t.ScheduleName()]
 			if kind == "uplink" {
 				t.UplinkMetrics = uplinkFromSelection(cfg, *t, picks)
 				continue

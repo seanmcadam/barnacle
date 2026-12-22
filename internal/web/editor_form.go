@@ -298,11 +298,11 @@ func replaceStarlink(cfg *config.Config, orig string, dish config.StarlinkDish) 
 
 func nameTaken(cfg *config.Config, name string) bool {
 	for _, target := range cfg.Targets {
-		if target.Name == name {
+		if target.ScheduleName() == name {
 			return true
 		}
 	}
-	for _, check := range cfg.Checks {
+	for _, check := range cfg.Checks() {
 		if check.Name == name {
 			return true
 		}
@@ -321,14 +321,14 @@ func applyTarget(cfg *config.Config, v url.Values) error {
 		return err
 	}
 	orig := strings.TrimSpace(v.Get("orig_name"))
-	stored := target.Name
+	stored := target.ScheduleName()
 	if orig != "" {
 		stored = orig
 		if findTarget(cfg, orig) == nil {
 			return fmt.Errorf("no target named %q", orig)
 		}
-		if target.Name != orig && findTarget(cfg, target.Name) != nil {
-			return fmt.Errorf("a target named %q already exists", target.Name)
+		if target.ScheduleName() != orig && findTarget(cfg, target.ScheduleName()) != nil {
+			return fmt.Errorf("a target named %q already exists", target.ScheduleName())
 		}
 	}
 	target.UplinkMetrics = finishUplinkStored(cfg, target, stored)
@@ -520,7 +520,7 @@ func copyUplink(metrics []string) []string {
 
 func findTarget(cfg *config.Config, name string) *config.Target {
 	for i := range cfg.Targets {
-		if cfg.Targets[i].Name == name {
+		if cfg.Targets[i].ScheduleName() == name {
 			return &cfg.Targets[i]
 		}
 	}
@@ -539,9 +539,12 @@ func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
 	if prev == nil {
 		return
 	}
-	// The target form has no parent field. Keep the configured upstream
-	// so a display edit does not drop the device hierarchy.
+	// The target form has no parent, ping, or check fields. Keep them so a
+	// display edit does not drop the device hierarchy or the checks that
+	// share this address.
 	dst.DependsOn = prev.DependsOn
+	dst.Ping = prev.Ping
+	dst.Checks = append([]config.Check(nil), prev.Checks...)
 	if dst.Unreachable == nil {
 		dst.Unreachable = prev.Unreachable
 	}
@@ -566,10 +569,17 @@ func upsertTarget(cfg *config.Config, target config.Target) error {
 		return errors.New("run preflight before saving an SSH monitor")
 	}
 	for i := range cfg.Targets {
-		if cfg.Targets[i].Name == target.Name {
-			cfg.Targets[i] = target
-			return prepareConfig(cfg)
+		if cfg.Targets[i].ScheduleName() != target.ScheduleName() {
+			continue
 		}
+		if target.Checks == nil {
+			target.Checks = cfg.Targets[i].Checks
+		}
+		if target.Ping == nil {
+			target.Ping = cfg.Targets[i].Ping
+		}
+		cfg.Targets[i] = target
+		return prepareConfig(cfg)
 	}
 	cfg.Targets = append(cfg.Targets, target)
 	return prepareConfig(cfg)
@@ -583,38 +593,46 @@ func replaceTarget(cfg *config.Config, orig string, target config.Target) error 
 		return errors.New("run preflight before saving an SSH monitor")
 	}
 	for i := range cfg.Targets {
-		if cfg.Targets[i].Name == orig {
-			cfg.Targets[i] = target
-			return prepareConfig(cfg)
+		if cfg.Targets[i].ScheduleName() != orig {
+			continue
 		}
+		if target.Checks == nil {
+			target.Checks = cfg.Targets[i].Checks
+		}
+		if target.Ping == nil {
+			target.Ping = cfg.Targets[i].Ping
+		}
+		cfg.Targets[i] = target
+		return prepareConfig(cfg)
 	}
 	return fmt.Errorf("no target named %q", orig)
 }
 
 func deleteTarget(cfg *config.Config, name string) error {
-	next := cfg.Targets[:0]
+	var moved []config.Check
+	next := make([]config.Target, 0, len(cfg.Targets))
 	for _, target := range cfg.Targets {
-		if target.Name != name {
-			next = append(next, target)
+		if target.ScheduleName() == name && target.Pinged() {
+			moved = append(moved, target.Checks...)
+			continue
 		}
+		next = append(next, target)
 	}
 	cfg.Targets = next
+	for _, check := range moved {
+		cfg.SetCheck(check)
+	}
 	return prepareConfig(cfg)
 }
 
 func applyCheck(cfg *config.Config, v url.Values) error {
 	name := strings.TrimSpace(v.Get("name"))
 	check := config.Check{Name: name}
-	index := -1
-	for i := range cfg.Checks {
-		if cfg.Checks[i].Name == name {
-			check = cfg.Checks[i]
-			index = i
-			break
-		}
+	if prev, ok := findCheck(cfg, name); ok {
+		check = prev
 	}
 	kind := strings.TrimSpace(v.Get("kind"))
-	if index >= 0 && formHas(v, "kind") && kind != check.Kind {
+	if _, exists := findCheck(cfg, name); exists && formHas(v, "kind") && kind != check.Kind {
 		// Drop fields that belong only to the previous kind. A DNS check
 		// cannot keep a URL, and an HTTP check cannot keep a query.
 		clearCheckKind(&check, check.Kind)
@@ -622,12 +640,19 @@ func applyCheck(cfg *config.Config, v url.Values) error {
 	if err := patchCheck(&check, v); err != nil {
 		return err
 	}
-	if index >= 0 {
-		cfg.Checks[index] = check
-	} else {
-		cfg.Checks = append(cfg.Checks, check)
-	}
+	cfg.SetCheck(check)
 	return prepareConfig(cfg)
+}
+
+func findCheck(cfg *config.Config, name string) (config.Check, bool) {
+	for _, target := range cfg.Targets {
+		for _, check := range target.Checks {
+			if check.Name == name {
+				return check, true
+			}
+		}
+	}
+	return config.Check{}, false
 }
 
 // patchCheck writes the fields that this submission includes.
@@ -757,13 +782,7 @@ func formHas(v url.Values, key string) bool {
 }
 
 func deleteCheck(cfg *config.Config, name string) error {
-	next := cfg.Checks[:0]
-	for _, check := range cfg.Checks {
-		if check.Name != name {
-			next = append(next, check)
-		}
-	}
-	cfg.Checks = next
+	cfg.RemoveCheck(name)
 	return prepareConfig(cfg)
 }
 

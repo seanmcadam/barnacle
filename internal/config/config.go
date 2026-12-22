@@ -16,9 +16,14 @@
 // is :8080. An empty graphRenderer is native. An empty retention keeps
 // raw metrics for 90 days and logs, traps, and alerts for 30 days. An
 // empty target display is
-// status, a bingo tile and not a home graph. Checks are DNS and HTTP
-// probes, each its own scheduler target. Host reads this machine when
-// it is enabled. This package does not open a store or run a collector.
+// status, a bingo tile and not a home graph. Each target is one monitored
+// unit. Ping, SNMP, SSH, and the DNS and HTTP checks for that address
+// live on the entry. A v0.2.0 file still has a top-level checks array;
+// Unmarshal folds those checks onto the matching entry and does not
+// rewrite the file. The next Save writes the per-IP shape. Host stats,
+// Starlink, syslog, and the trap listener stay top-level. homeGraphs,
+// when present, is the homepage graph groups. This package does not open
+// a store or run a collector.
 package config
 
 import (
@@ -212,18 +217,21 @@ type Config struct {
 	// operator turns it on. Inside a container, proc and sys point at the
 	// host bind mounts when those mounts are enabled.
 	Host Host `json:"host"`
-	// Checks are DNS and HTTP probes. Each one is its own scheduler target.
-	Checks []Check `json:"checks"`
-	// Targets are the devices to ping. Thresholds are per target.
+	// Targets are one monitored unit per address. Ping, SNMP, SSH, and
+	// the DNS and HTTP checks collected on that address live on the entry.
 	Targets []Target `json:"targets"`
 	// Starlink are dish gRPC collectors. Each dish is its own named target.
 	Starlink []StarlinkDish `json:"starlink"`
 	// Syslog receives RFC 3164 and RFC 5424. A missing enabled flag means on.
 	Syslog Syslog `json:"syslog"`
 	// Traps receives SNMP notifications. A missing enabled flag means on.
+	// This is the global listener. It is not per-target trap association.
 	Traps Traps `json:"traps"`
 	// Rules are log and trap alert rules. None are built in.
 	Rules []Rule `json:"rules"`
+	// HomeGraphs is the homepage graph groups. Nil means the block is
+	// absent, which is valid. The page that draws the groups is separate.
+	HomeGraphs *HomeGraphs `json:"homeGraphs,omitempty"`
 }
 
 // Retention is the store lifetime. Metrics covers raw samples and rollups.
@@ -316,15 +324,26 @@ type Ping struct {
 	Timeout string `json:"timeout"`
 }
 
-// Target is one device to ping. N and M are DownAfter and UpAfter.
+// Target is one monitored unit, identified by its address.
+// Name is an optional display name. When it is empty the address is
+// the name used by /device URLs, the scheduler, and logs.
+// N and M are DownAfter and UpAfter.
 // A nil threshold means that metric is not alerted.
 // Display is status or graph. A new device is status: a tile only.
 // UplinkMetrics lists min, avg, max, and loss. They are drawn on the
 // uplink graph only when Display is graph.
 // DependsOn names one upstream device by canonical IP. While that
-// device is down, this target is not checked.
+// device is down, this target is not checked. Empty means no parent
+// and is omitted from the file.
+// Ping nil or true means fping runs. False is a unit that is not pinged,
+// which is how a DNS or HTTP check with no ping target is stored.
+// Checks are the DNS and HTTP probes collected on this address.
+// SSH is agentless collection for this PC. Nil means the target is not
+// an SSH monitor. When ping runs, it stays the liveness check for SNMP
+// and SSH. HTTP and DNS checks are separate collectors and are not
+// gated by that ping.
 type Target struct {
-	Name          string     `json:"name"`
+	Name          string     `json:"name,omitempty"`
 	Address       string     `json:"address"`
 	DependsOn     string     `json:"dependsOn,omitempty"`
 	Display       string     `json:"display"`
@@ -335,9 +354,58 @@ type Target struct {
 	Unreachable   *Threshold `json:"unreachable,omitempty"`
 	UplinkMetrics []string   `json:"uplinkMetrics"`
 	SNMP          *SNMP      `json:"snmp,omitempty"`
-	// SSH is agentless collection for this PC. Nil means the target is not
-	// an SSH monitor. Ping stays the liveness check.
-	SSH *SSH `json:"ssh,omitempty"`
+	SSH           *SSH       `json:"ssh,omitempty"`
+	Ping          *bool      `json:"ping,omitempty"`
+	Checks        []Check    `json:"checks,omitempty"`
+}
+
+// ScheduleName is the name used for URLs, the scheduler, and logs.
+// A stored name wins. Otherwise it is the configured address, so an
+// unnamed target still has a stable id. It is not a DNS lookup.
+func (t Target) ScheduleName() string {
+	if name := strings.TrimSpace(t.Name); name != "" {
+		return name
+	}
+	return strings.TrimSpace(t.Address)
+}
+
+// Pinged reports whether fping runs for this unit.
+// A missing flag means yes, which is every v0.2.0 target.
+func (t Target) Pinged() bool {
+	return t.Ping == nil || *t.Ping
+}
+
+// HomeGraphs is the homepage graph-group block.
+// SelectedGroup is the saved default. Empty means no default. A visit
+// can still choose another group later; this file only stores the default.
+type HomeGraphs struct {
+	SelectedGroup string           `json:"selectedGroup,omitempty"`
+	Groups        []HomeGraphGroup `json:"groups"`
+}
+
+// HomeGraphGroup is one selectable set of homepage graphs.
+// ID is unique in the file. Order is the stored sort key and is not
+// required to be unique. Groups are also kept in file order.
+type HomeGraphGroup struct {
+	ID     string      `json:"id"`
+	Title  string      `json:"title"`
+	Order  int         `json:"order"`
+	Graphs []HomeGraph `json:"graphs"`
+}
+
+// HomeGraph is one panel in a homepage group.
+type HomeGraph struct {
+	Title  string       `json:"title"`
+	Series []HomeSeries `json:"series"`
+}
+
+// HomeSeries is one line on a homepage graph.
+// Target is a configured target's name, address, or canonical IP.
+// Interface is set for an interface series and omitted otherwise.
+type HomeSeries struct {
+	Target    string `json:"target"`
+	Metric    string `json:"metric"`
+	Interface string `json:"interface,omitempty"`
 }
 
 // SNMP is one agent. Bandwidth thresholds are octets per second.
@@ -576,7 +644,6 @@ func Default() Config {
 			Sys:   DefaultSysPath,
 			Disks: []string{"/"},
 		},
-		Checks:   []Check{},
 		Targets:  []Target{},
 		Starlink: []StarlinkDish{},
 		Syslog: Syslog{
@@ -636,18 +703,41 @@ func (c Config) Ephemeral() bool {
 	return c.StoragePath == ""
 }
 
+// Checks is every DNS and HTTP check, in target order.
+// The returned slice is a copy of the check values. Nested pointers
+// inside a check are still shared with the config.
+func (c Config) Checks() []Check {
+	n := 0
+	for _, target := range c.Targets {
+		n += len(target.Checks)
+	}
+	if n == 0 {
+		return nil
+	}
+	out := make([]Check, 0, n)
+	for _, target := range c.Targets {
+		out = append(out, target.Checks...)
+	}
+	return out
+}
+
 // Monitors is the bingo-board order: ping targets, then service checks,
 // then the host when host collection is enabled.
+// A unit that is not pinged does not get a ping tile. Its checks still do.
+// An unnamed target's tile and /device path use the address.
 func (c Config) Monitors() []Monitor {
-	out := make([]Monitor, 0, len(c.Targets)+len(c.Checks)+1)
+	out := make([]Monitor, 0, len(c.Targets)+1)
 	for _, target := range c.Targets {
+		if !target.Pinged() {
+			continue
+		}
 		display := target.Display
 		if display == "" {
 			display = DisplayStatus
 		}
-		out = append(out, Monitor{Name: target.Name, Display: display, Kind: KindPing, Address: target.Address, DependsOn: target.DependsOn})
+		out = append(out, Monitor{Name: target.ScheduleName(), Display: display, Kind: KindPing, Address: target.Address, DependsOn: target.DependsOn})
 	}
-	for _, check := range c.Checks {
+	for _, check := range c.Checks() {
 		display := check.Display
 		if display == "" {
 			display = DisplayStatus
@@ -779,10 +869,12 @@ func MarshalBundle(b Bundle) ([]byte, error) {
 }
 
 // Unmarshal decodes pretty or compact JSON.
-// Unknown fields are rejected. The result is normalized the same way Default is.
+// Unknown fields are rejected. A v0.2.0 top-level checks array is folded
+// onto the per-IP targets. The result is normalized the same way Default is.
+// Unmarshal does not write the file.
 func Unmarshal(data []byte) (Config, error) {
-	var cfg Config
-	if err := decodeObject(data, &cfg); err != nil {
+	cfg, err := decodeConfig(data)
+	if err != nil {
 		return Config{}, err
 	}
 	cfg.prepare()
@@ -793,10 +885,10 @@ func Unmarshal(data []byte) (Config, error) {
 }
 
 // UnmarshalBundle decodes a config document that may include an encrypted
-// keys envelope.
+// keys envelope. A legacy checks array is folded the same way as Unmarshal.
 func UnmarshalBundle(data []byte) (Bundle, error) {
-	var b Bundle
-	if err := decodeObject(data, &b); err != nil {
+	b, err := decodeBundle(data)
+	if err != nil {
 		return Bundle{}, err
 	}
 	b.prepare()
@@ -835,12 +927,12 @@ func (c Config) clone() Config {
 	c.KeyStore.Keys = slices.Clone(c.KeyStore.Keys)
 	c.Auth.Users = slices.Clone(c.Auth.Users)
 	c.Host.Disks = slices.Clone(c.Host.Disks)
-	c.Checks = cloneChecks(c.Checks)
 	c.Targets = cloneTargets(c.Targets)
 	c.Starlink = slices.Clone(c.Starlink)
 	c.Rules = cloneRules(c.Rules)
 	c.Syslog.Enabled = clonePtr(c.Syslog.Enabled)
 	c.Traps.Enabled = clonePtr(c.Traps.Enabled)
+	c.HomeGraphs = cloneHomeGraphs(c.HomeGraphs)
 	return c
 }
 
@@ -879,7 +971,37 @@ func cloneTargets(in []Target) []Target {
 		target.UplinkMetrics = slices.Clone(target.UplinkMetrics)
 		target.SNMP = cloneSNMP(target.SNMP)
 		target.SSH = cloneSSH(target.SSH)
+		target.Ping = clonePtr(target.Ping)
+		target.Checks = cloneChecks(target.Checks)
 		out[i] = target
+	}
+	return out
+}
+
+func cloneHomeGraphs(in *HomeGraphs) *HomeGraphs {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	if in.Groups == nil {
+		return &out
+	}
+	out.Groups = make([]HomeGraphGroup, len(in.Groups))
+	for i, group := range in.Groups {
+		group.Graphs = cloneHomeGraphsPanels(group.Graphs)
+		out.Groups[i] = group
+	}
+	return &out
+}
+
+func cloneHomeGraphsPanels(in []HomeGraph) []HomeGraph {
+	if in == nil {
+		return nil
+	}
+	out := make([]HomeGraph, len(in))
+	for i, graph := range in {
+		graph.Series = slices.Clone(graph.Series)
+		out[i] = graph
 	}
 	return out
 }
@@ -1033,9 +1155,6 @@ func (c *Config) prepare() {
 		c.Targets = []Target{}
 	}
 	c.Host.prepare()
-	if c.Checks == nil {
-		c.Checks = []Check{}
-	}
 	if c.Starlink == nil {
 		c.Starlink = []StarlinkDish{}
 	}
@@ -1044,9 +1163,7 @@ func (c *Config) prepare() {
 	if c.Rules == nil {
 		c.Rules = []Rule{}
 	}
-	for i := range c.Checks {
-		c.Checks[i].prepare()
-	}
+	c.prepareHomeGraphs()
 	for i := range c.Targets {
 		t := &c.Targets[i]
 		if t.DownAfter == 0 {
@@ -1076,6 +1193,9 @@ func (c *Config) prepare() {
 		}
 		if t.SSH != nil {
 			t.SSH.prepare()
+		}
+		for j := range t.Checks {
+			t.Checks[j].prepare()
 		}
 	}
 	for i := range c.Starlink {
@@ -1206,19 +1326,40 @@ func (c Config) validate() error {
 		return err
 	}
 	seenTarget := make(map[string]struct{}, len(c.Targets))
+	seenIP := make(map[string]string, len(c.Targets))
 	for _, target := range c.Targets {
-		if err := validTargetName(target.Name); err != nil {
-			return err
+		label := target.ScheduleName()
+		if target.Name != "" {
+			if err := validTargetName(target.Name); err != nil {
+				return err
+			}
 		}
-		if _, ok := seenTarget[target.Name]; ok {
-			return fmt.Errorf("config: duplicate target %q", target.Name)
+		if label == "" {
+			return errors.New("config: target has no name or address")
 		}
-		seenTarget[target.Name] = struct{}{}
+		// A unit that is not pinged is not a monitor. Its schedule name is
+		// the address, and a check on that unit may use the same text.
+		// The check name is what /device, the scheduler, and logs use.
+		if target.Pinged() {
+			if _, ok := seenTarget[label]; ok {
+				return fmt.Errorf("config: duplicate target %q", label)
+			}
+			seenTarget[label] = struct{}{}
+		}
 		if err := validAddress(target.Address); err != nil {
 			return err
 		}
+		if ip, err := model.CanonicalIP(strings.TrimSpace(target.Address)); err == nil {
+			if prev, ok := seenIP[ip]; ok {
+				return fmt.Errorf("config: duplicate address %s on %q and %q", ip, prev, label)
+			}
+			seenIP[ip] = label
+		}
+		if !target.Pinged() && target.SNMP == nil && target.SSH == nil && len(target.Checks) == 0 {
+			return fmt.Errorf("config: target %s has nothing to collect", label)
+		}
 		if target.DownAfter < 1 || target.UpAfter < 1 {
-			return fmt.Errorf("config: target %s downAfter %d upAfter %d", target.Name, target.DownAfter, target.UpAfter)
+			return fmt.Errorf("config: target %s downAfter %d upAfter %d", label, target.DownAfter, target.UpAfter)
 		}
 		if err := validThreshold("latency", target.Latency); err != nil {
 			return err
@@ -1236,12 +1377,24 @@ func (c Config) validate() error {
 			return err
 		}
 		if target.SNMP != nil {
-			if err := target.SNMP.validate(target.Name); err != nil {
+			if err := target.SNMP.validate(label); err != nil {
 				return err
 			}
 		}
 		if target.SSH != nil {
-			if err := target.SSH.validate(target.Name, seen); err != nil {
+			if err := target.SSH.validate(label, seen); err != nil {
+				return err
+			}
+		}
+		for _, check := range target.Checks {
+			if err := validTargetName(check.Name); err != nil {
+				return err
+			}
+			if _, ok := seenTarget[check.Name]; ok {
+				return fmt.Errorf("config: duplicate target %q", check.Name)
+			}
+			seenTarget[check.Name] = struct{}{}
+			if err := check.validate(); err != nil {
 				return err
 			}
 		}
@@ -1251,18 +1404,6 @@ func (c Config) validate() error {
 	}
 	if err := c.Host.validate(); err != nil {
 		return err
-	}
-	for _, check := range c.Checks {
-		if err := validTargetName(check.Name); err != nil {
-			return err
-		}
-		if _, ok := seenTarget[check.Name]; ok {
-			return fmt.Errorf("config: duplicate target %q", check.Name)
-		}
-		seenTarget[check.Name] = struct{}{}
-		if err := check.validate(); err != nil {
-			return err
-		}
 	}
 	for _, dish := range c.Starlink {
 		if err := validTargetName(dish.Name); err != nil {
@@ -1303,7 +1444,91 @@ func (c Config) validate() error {
 		}
 		seenRule[rule.Name] = struct{}{}
 	}
+	if err := c.HomeGraphs.validate(c.Targets); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (c *Config) prepareHomeGraphs() {
+	if c.HomeGraphs == nil {
+		return
+	}
+	if c.HomeGraphs.Groups == nil {
+		c.HomeGraphs.Groups = []HomeGraphGroup{}
+	}
+	for i := range c.HomeGraphs.Groups {
+		group := &c.HomeGraphs.Groups[i]
+		if group.Graphs == nil {
+			group.Graphs = []HomeGraph{}
+		}
+		for j := range group.Graphs {
+			if group.Graphs[j].Series == nil {
+				group.Graphs[j].Series = []HomeSeries{}
+			}
+		}
+	}
+}
+
+func (h *HomeGraphs) validate(targets []Target) error {
+	if h == nil {
+		return nil
+	}
+	ids := make(map[string]struct{}, len(h.Groups))
+	for _, group := range h.Groups {
+		if err := validToken("homeGraphs group id", group.ID, 64); err != nil {
+			return err
+		}
+		if _, ok := ids[group.ID]; ok {
+			return fmt.Errorf("config: duplicate homeGraphs group %q", group.ID)
+		}
+		ids[group.ID] = struct{}{}
+		for _, graph := range group.Graphs {
+			for _, series := range graph.Series {
+				if series.Metric == "" || len(series.Metric) > 128 || strings.ContainsAny(series.Metric, " \r\n\x00") {
+					return fmt.Errorf("config: homeGraphs series metric %q", series.Metric)
+				}
+				if !seriesTargetKnown(targets, series.Target) {
+					return fmt.Errorf("config: homeGraphs series target %q is not configured", series.Target)
+				}
+				if series.Interface != "" {
+					if err := validIface(series.Interface); err != nil {
+						return fmt.Errorf("config: homeGraphs %w", err)
+					}
+				}
+			}
+		}
+	}
+	if h.SelectedGroup == "" {
+		return nil
+	}
+	if _, ok := ids[h.SelectedGroup]; !ok {
+		return fmt.Errorf("config: homeGraphs selectedGroup %q is not a group", h.SelectedGroup)
+	}
+	return nil
+}
+
+func seriesTargetKnown(targets []Target, ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false
+	}
+	want := ""
+	if ip, err := model.CanonicalIP(ref); err == nil {
+		want = ip
+	}
+	for _, target := range targets {
+		if target.ScheduleName() == ref || target.Name == ref || strings.TrimSpace(target.Address) == ref {
+			return true
+		}
+		if want == "" {
+			continue
+		}
+		if ip, err := model.CanonicalIP(strings.TrimSpace(target.Address)); err == nil && ip == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Syslog) prepare() {
@@ -1551,7 +1776,7 @@ func (c Config) Parents() map[string]string {
 		if !found || parent == "" {
 			continue
 		}
-		out[target.Name] = parent
+		out[target.ScheduleName()] = parent
 	}
 	return out
 }
@@ -1577,15 +1802,18 @@ func (c Config) targetIPs() (map[string]string, map[string]struct{}) {
 	byIP := make(map[string]string, len(c.Targets))
 	dup := map[string]struct{}{}
 	for _, target := range c.Targets {
+		if !target.Pinged() {
+			continue
+		}
 		ip, err := model.CanonicalIP(target.Address)
 		if err != nil {
 			continue
 		}
-		if prev, ok := byIP[ip]; ok && prev != target.Name {
+		if prev, ok := byIP[ip]; ok && prev != target.ScheduleName() {
 			dup[ip] = struct{}{}
 			continue
 		}
-		byIP[ip] = target.Name
+		byIP[ip] = target.ScheduleName()
 	}
 	return byIP, dup
 }
@@ -1605,16 +1833,16 @@ func (c Config) validateDependsOn() error {
 		}
 		ip, err := model.CanonicalIP(raw)
 		if err != nil {
-			return fmt.Errorf("config: target %s dependsOn %q is not an IP", target.Name, raw)
+			return fmt.Errorf("config: target %s dependsOn %q is not an IP", target.ScheduleName(), raw)
 		}
 		if _, bad := dup[ip]; bad {
-			return fmt.Errorf("config: target %s dependsOn %q matches more than one target", target.Name, ip)
+			return fmt.Errorf("config: target %s dependsOn %q matches more than one target", target.ScheduleName(), ip)
 		}
 		parent, ok := byIP[ip]
 		if !ok {
-			return fmt.Errorf("config: target %s dependsOn %q is not a configured target", target.Name, ip)
+			return fmt.Errorf("config: target %s dependsOn %q is not a configured target", target.ScheduleName(), ip)
 		}
-		parentOf[target.Name] = parent
+		parentOf[target.ScheduleName()] = parent
 	}
 	for start := range parentOf {
 		seen := map[string]struct{}{}

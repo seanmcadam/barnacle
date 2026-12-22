@@ -79,10 +79,8 @@ func TestDetailAndReport(t *testing.T) {
 func TestCheckDetailSections(t *testing.T) {
 	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
 	f := newFixture(t, now)
-	f.cfg.Checks = []config.Check{
-		{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.test", Type: "A", Timeout: "5s"},
-		{Name: "wiki", Kind: config.KindHTTP, URL: "https://192.0.2.80/", Timeout: "5s", Status: []int{200}},
-	}
+	f.cfg.SetCheck(config.Check{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.test", Type: "A", Timeout: "5s"})
+	f.cfg.SetCheck(config.Check{Name: "wiki", Kind: config.KindHTTP, URL: "https://192.0.2.80/", Timeout: "5s", Status: []int{200}})
 	f.cfg.Host.Enabled = true
 	err := f.store.AppendSamples(context.Background(), []model.Sample{
 		{Series: model.Series{Name: model.MetricDNSLookup, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.53"}}}, Time: now, Value: 4.5},
