@@ -139,7 +139,8 @@ printf '%s\n' "$host" | grep -q 'memory total bytes'
 compose stop barnacle
 dump="$(compose run --rm -T --no-deps barnacle dump)"
 printf '%s\n' "$dump"
-printf '%s\n' "$dump" | grep -F 'device target=127.0.0.11 state=up'
+printf '%s\n' "$dump" | grep -F 'device target=127.0.0.11 check=resolver state=up'
+printf '%s\n' "$dump" | grep -F 'device target=127.0.0.11 check=resolver-miss state=up'
 printf '%s\n' "$dump" | grep -F 'device target=127.0.0.1 state=up'
 # The dump prints the sample time between the target and the value.
 http_ip="$(printf '%s\n' "$dump" | sed -n 's/.*sample series=http_ok target=\([0-9.]*\) .*/\1/p' | head -n 1)"
@@ -147,8 +148,8 @@ if [ -z "$http_ip" ]; then
   echo "web check has no http_ok sample" >&2
   exit 1
 fi
-printf '%s\n' "$dump" | grep -F "device target=${http_ip} state=up"
-printf '%s\n' "$dump" | grep -F "device target=${http_ip} check=web state="
+printf '%s\n' "$dump" | grep -F "device target=${http_ip} check=web state=up"
+printf '%s\n' "$dump" | grep -F "device target=${http_ip} check=web-missing state=up"
 printf '%s\n' "$dump" | grep -E "sample series=http_ok target=${http_ip} check=web .* value=1$"
 printf '%s\n' "$dump" | grep -E "sample series=http_ok target=${http_ip} check=web-missing .* value=0$"
 printf '%s\n' "$dump" | grep -E 'sample series=dns_ok target=127\.0\.0\.11 check=resolver .* value=1$'
