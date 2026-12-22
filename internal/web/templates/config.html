@@ -86,20 +86,40 @@
 
 <section>
 <h2>Targets</h2>
-{{range .Config.Targets}}{{if .Pinged}}
+<p>Each address is one entry. Ping, SNMP, SSH, and the DNS and HTTP checks collected there are edited together. An entry with no name is identified by its address.</p>
+{{range .Targets}}
+{{$row := .}}
+<div class="target-row">
 <form method="post" action="/config/target/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="name" value="{{.ScheduleName}}">
-<p>{{.ScheduleName}} {{.Address}} {{.Display}}{{range $i, $m := .UplinkMetrics}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.ScheduleName}}">Edit</a> <button type="submit">Delete</button></p>
+<input type="hidden" name="name" value="{{.Key}}">
+<p>{{.Label}} {{.Address}} {{.Display}}{{if .Pinged}} ping{{else}} no ping{{end}}{{if .DependsOn}} depends on {{.DependsOn}}{{end}}{{range $i, $m := .Uplink}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.EditQuery}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
-{{end}}{{end}}
+{{range .Checks}}
+<form method="post" action="/config/check/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<p class="nested-check">{{.Name}} {{.Kind}}{{if .URL}} {{.URL}}{{end}}{{if .Server}} {{.Server}}{{end}} <a href="/config?edit={{$row.EditQuery}}&amp;check={{.Name}}">Edit check</a> <button type="submit">Delete check</button></p>
+</form>
+{{end}}
+</div>
+{{end}}
 <h3>Add or replace a target</h3>
 {{if .Form.OrigName}}<p>Replacing {{.Form.OrigName}}.</p>{{end}}
 <form method="post" action="/config/target">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="pingSet" value="1">
+<input type="hidden" name="snmpSet" value="1">
+<input type="hidden" name="sshSet" value="1">
 {{if .Form.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.OrigName}}">{{end}}
 <label>Name <input name="name" value="{{.Form.Name}}"></label>
 <label>Address <input name="address" value="{{.Form.Address}}" required></label>
+<label>Depends on
+<select name="dependsOn">
+{{range .Form.Parents}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+</label>
+<label><input type="checkbox" name="ping" value="1"{{if .Form.Ping}} checked{{end}}> Ping</label>
 <label>Display
 <select name="display">
 <option value="status"{{if ne .Form.Display "graph"}} selected{{end}}>status</option>
@@ -119,50 +139,104 @@
 <label>Latency critical <input name="latencyCritical" value="{{.Form.LatencyCritical}}"></label>
 <label>Loss warn <input name="lossWarn" value="{{.Form.LossWarn}}"></label>
 <label>Loss critical <input name="lossCritical" value="{{.Form.LossCritical}}"></label>
+<label>Unreachable warn <input name="unreachableWarn" value="{{.Form.UnreachableWarn}}"></label>
+<label>Unreachable critical <input name="unreachableCritical" value="{{.Form.UnreachableCritical}}"></label>
 <fieldset>
 <legend>SNMP</legend>
-<label><input type="checkbox" name="snmp" value="1"> Enable</label>
+<label><input type="checkbox" name="snmp" value="1"{{if .Form.SNMPOn}} checked{{end}}> Enable</label>
 <label>Version
-<select name="snmpVersion"><option value=""></option><option value="2c">2c</option><option value="3">3</option></select>
+<select name="snmpVersion"><option value=""></option><option value="2c"{{if eq .Form.SNMPVersion "2c"}} selected{{end}}>2c</option><option value="3"{{if eq .Form.SNMPVersion "3"}} selected{{end}}>3</option></select>
 </label>
-<label>Community <input name="community"></label>
-<label>Port <input name="snmpPort" inputmode="numeric"></label>
-<label>User <input name="snmpUser"></label>
-<label>Auth protocol <input name="authProtocol"></label>
-<label>Auth password <input name="authPass" type="password"></label>
-<label>Priv protocol <input name="privProtocol"></label>
-<label>Priv password <input name="privPass" type="password"></label>
-<label>Interface <input name="iface" value="eth0"></label>
-<label><input type="checkbox" name="ifaceMetric" value="in"> in</label>
-<label><input type="checkbox" name="ifaceMetric" value="out"> out</label>
+<label>Community <input name="community" value="{{.Form.Community}}"></label>
+<label>Port <input name="snmpPort" value="{{.Form.SNMPPort}}" inputmode="numeric"></label>
+<label>User <input name="snmpUser" value="{{.Form.SNMPUser}}"></label>
+<label>Auth protocol <input name="authProtocol" value="{{.Form.AuthProtocol}}"></label>
+<label>Auth password <input name="authPass" type="password" placeholder="leave blank to keep"></label>
+<label>Priv protocol <input name="privProtocol" value="{{.Form.PrivProtocol}}"></label>
+<label>Priv password <input name="privPass" type="password" placeholder="leave blank to keep"></label>
+<label>Timeout <input name="snmpTimeout" value="{{.Form.SNMPTimeout}}"></label>
+<label>Retries <input name="snmpRetries" value="{{.Form.SNMPRetries}}" inputmode="numeric"></label>
+{{range .Form.Interfaces}}
+<p>
+<label>Interface <input name="iface" value="{{.Name}}"></label>
+<input type="hidden" name="ifaceIndex" value="{{.Index}}">
+<label><input type="checkbox" name="ifaceIn" value="{{.Name}}"{{if .In}} checked{{end}}> in</label>
+<label><input type="checkbox" name="ifaceOut" value="{{.Name}}"{{if .Out}} checked{{end}}> out</label>
+<label>Bandwidth warn <input name="bandwidthWarn" value="{{.BWWarn}}"></label>
+<label>Bandwidth critical <input name="bandwidthCritical" value="{{.BWCritical}}"></label>
+<label>Errors warn <input name="errorsWarn" value="{{.ErrWarn}}"></label>
+<label>Errors critical <input name="errorsCritical" value="{{.ErrCritical}}"></label>
+</p>
+{{end}}
 </fieldset>
 <fieldset>
 <legend>SSH</legend>
 <p><a href="/preflight">Run preflight</a> before saving a new SSH monitor. A fail is not saved. <a href="/preflight">Install key</a> uses a one-time password and then runs preflight again.</p>
-<label><input type="checkbox" name="ssh" value="1"> Enable</label>
-<label>User <input name="sshUser"></label>
-<label>Port <input name="sshPort" inputmode="numeric"></label>
+<label><input type="checkbox" name="ssh" value="1"{{if .Form.SSHOn}} checked{{end}}> Enable</label>
+<label>User <input name="sshUser" value="{{.Form.SSHUser}}"></label>
+<label>Port <input name="sshPort" value="{{.Form.SSHPort}}" inputmode="numeric"></label>
 <label>Key
 <select name="keyId">
 <option value=""></option>
-{{range .Keys}}<option value="{{.}}">{{.}}</option>{{end}}
+{{range .Keys}}<option value="{{.}}"{{if eq $.Form.KeyID .}} selected{{end}}>{{.}}</option>{{end}}
 </select>
 </label>
 <label>Profile
 <select name="profile">
-<option value="linux">linux</option>
-<option value="macos">macos</option>
-<option value="windows">windows</option>
+<option value="linux"{{if eq .Form.Profile "linux"}} selected{{end}}>linux</option>
+<option value="macos"{{if eq .Form.Profile "macos"}} selected{{end}}>macos</option>
+<option value="windows"{{if eq .Form.Profile "windows"}} selected{{end}}>windows</option>
 </select>
 </label>
-<label>Host key pin <input name="hostKey"></label>
-<label>From <input name="from"></label>
-<label><input type="checkbox" name="warnAck" value="1"> Acknowledge warnings</label>
-<label><input type="checkbox" name="smart" value="1"> SMART</label>
-<label>SMART interval <input name="smartInterval" placeholder="1h"></label>
+<label>Host key pin <input name="hostKey" value="{{.Form.HostKey}}"></label>
+<label>Timeout <input name="sshTimeout" value="{{.Form.SSHTimeout}}"></label>
+<label>From <input name="from" value="{{.Form.From}}"></label>
+<label><input type="checkbox" name="warnAck" value="1"{{if .Form.WarnAck}} checked{{end}}> Acknowledge warnings</label>
+<label><input type="checkbox" name="smart" value="1"{{if .Form.SMART}} checked{{end}}> SMART</label>
+<label>SMART interval <input name="smartInterval" value="{{.Form.SmartInterval}}" placeholder="1h"></label>
+<label>Temperature warn <input name="temperatureWarn" value="{{.Form.TempWarn}}"></label>
+<label>Temperature critical <input name="temperatureCritical" value="{{.Form.TempCritical}}"></label>
 </fieldset>
 <button type="submit">Save target</button>
 </form>
+{{if .Form.OrigName}}
+<h3>Checks on {{.Form.OrigName}}</h3>
+{{range .Form.Checks}}
+<form method="post" action="/config/check/delete">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="name" value="{{.Name}}">
+<p>{{.Name}} {{.Kind}} <button type="submit">Delete check</button></p>
+</form>
+{{end}}
+<form method="post" action="/config/check">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Form.CheckForm.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.CheckForm.OrigName}}">{{end}}
+<label>Name <input name="name" value="{{.Form.CheckForm.Name}}" required></label>
+<label>Kind
+<select name="kind"><option value="dns"{{if eq .Form.CheckForm.Kind "dns"}} selected{{end}}>dns</option><option value="http"{{if eq .Form.CheckForm.Kind "http"}} selected{{end}}>http</option></select>
+</label>
+<label>Server <input name="server" value="{{.Form.CheckForm.Server}}"></label>
+<label>Query <input name="query" value="{{.Form.CheckForm.Query}}"></label>
+<label>Type <input name="type" value="{{.Form.CheckForm.Type}}" placeholder="A"></label>
+<label>Expected <input name="expected" value="{{.Form.CheckForm.Expected}}"></label>
+<label>URL <input name="url" value="{{.Form.CheckForm.URL}}"></label>
+<label>Method <input name="method" value="{{.Form.CheckForm.Method}}" placeholder="GET"></label>
+<label>Status <input name="status" value="{{.Form.CheckForm.Status}}" placeholder="200"></label>
+<label>Timeout <input name="timeout" value="{{.Form.CheckForm.Timeout}}" placeholder="5s"></label>
+<label>Down after <input name="downAfter" value="{{.Form.CheckForm.DownAfter}}" inputmode="numeric"></label>
+<label>Up after <input name="upAfter" value="{{.Form.CheckForm.UpAfter}}" inputmode="numeric"></label>
+<label><input type="checkbox" name="liveness" value="1"{{if .Form.CheckForm.Liveness}} checked{{end}}> Liveness</label>
+<label><input type="checkbox" name="follow" value="1"{{if .Form.CheckForm.Follow}} checked{{end}}> Follow redirects</label>
+<label><input type="checkbox" name="skipVerify" value="1"{{if .Form.CheckForm.SkipVerify}} checked{{end}}> Skip TLS verify</label>
+<label>Match kind <input name="matchKind" value="{{.Form.CheckForm.MatchKind}}" placeholder="substring"></label>
+<label>Match expression <input name="matchExpr" value="{{.Form.CheckForm.MatchExpr}}"></label>
+<label>Slow warn <input name="slowWarn" value="{{.Form.CheckForm.SlowWarn}}"></label>
+<label>Slow critical <input name="slowCritical" value="{{.Form.CheckForm.SlowCritical}}"></label>
+<label>Cert warn days <input name="certWarn" value="{{.Form.CheckForm.CertWarn}}"></label>
+<label>Cert critical days <input name="certCritical" value="{{.Form.CheckForm.CertCritical}}"></label>
+<button type="submit">Save check</button>
+</form>
+{{end}}
 </section>
 
 <section>
@@ -200,30 +274,42 @@
 
 <section>
 <h2>Checks</h2>
+<p>A DNS or HTTP check is stored on the entry with the same address. A check whose address is not already a target becomes its own entry and is not pinged.</p>
 {{range .Config.Checks}}
 <form method="post" action="/config/check/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="name" value="{{.Name}}">
-<p>{{.Name}} {{.Kind}} <button type="submit">Delete</button></p>
+<p>{{.Name}} {{.Kind}} <a href="/config?check={{.Name}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
 {{end}}
 <form method="post" action="/config/check">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>Name <input name="name" required></label>
+{{if .Form.CheckForm.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.CheckForm.OrigName}}">{{end}}
+<label>Name <input name="name" value="{{.Form.CheckForm.Name}}" required></label>
 <label>Kind
-<select name="kind"><option value="dns">dns</option><option value="http">http</option></select>
+<select name="kind"><option value="dns"{{if ne .Form.CheckForm.Kind "http"}} selected{{end}}>dns</option><option value="http"{{if eq .Form.CheckForm.Kind "http"}} selected{{end}}>http</option></select>
 </label>
-<label>Server <input name="server"></label>
-<label>Query <input name="query"></label>
-<label>Type <input name="type" placeholder="A"></label>
-<label>URL <input name="url"></label>
-<label>Method <input name="method" placeholder="GET"></label>
-<label>Status <input name="status" placeholder="200"></label>
-<label><input type="checkbox" name="liveness" value="1"> Liveness</label>
-<label><input type="checkbox" name="skipVerify" value="1"> Skip TLS verify</label>
-<label>Match kind <input name="matchKind" placeholder="substring"></label>
-<label>Match expression <input name="matchExpr"></label>
+<label>Server <input name="server" value="{{.Form.CheckForm.Server}}"></label>
+<label>Query <input name="query" value="{{.Form.CheckForm.Query}}"></label>
+<label>Type <input name="type" value="{{.Form.CheckForm.Type}}" placeholder="A"></label>
+<label>URL <input name="url" value="{{.Form.CheckForm.URL}}"></label>
+<label>Method <input name="method" value="{{.Form.CheckForm.Method}}" placeholder="GET"></label>
+<label>Status <input name="status" value="{{.Form.CheckForm.Status}}" placeholder="200"></label>
+<label><input type="checkbox" name="liveness" value="1"{{if .Form.CheckForm.Liveness}} checked{{end}}> Liveness</label>
+<label><input type="checkbox" name="skipVerify" value="1"{{if .Form.CheckForm.SkipVerify}} checked{{end}}> Skip TLS verify</label>
+<label>Match kind <input name="matchKind" value="{{.Form.CheckForm.MatchKind}}" placeholder="substring"></label>
+<label>Match expression <input name="matchExpr" value="{{.Form.CheckForm.MatchExpr}}"></label>
 <button type="submit">Save check</button>
+</form>
+</section>
+
+<section>
+<h2>Homepage graphs</h2>
+<p>Groups, titles, order, and series are edited as JSON. Saving a target leaves this block unchanged. An empty field removes the block.</p>
+<form method="post" action="/config/homegraphs">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>homeGraphs <textarea name="homeGraphs" rows="12">{{.HomeGraphsJSON}}</textarea></label>
+<button type="submit">Save homepage graphs</button>
 </form>
 </section>
 

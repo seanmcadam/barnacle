@@ -8,6 +8,7 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -334,6 +336,11 @@ func applyTarget(cfg *config.Config, v url.Values) error {
 	target.UplinkMetrics = finishUplinkStored(cfg, target, stored)
 	keepMonitorSections(&target, cfg, v)
 	if orig != "" {
+		if prev := findTarget(cfg, orig); prev != nil {
+			if err := guardTargetChange(*cfg, *prev, &target); err != nil {
+				return err
+			}
+		}
 		return replaceTarget(cfg, orig, target)
 	}
 	return upsertTarget(cfg, target)
@@ -341,8 +348,15 @@ func applyTarget(cfg *config.Config, v url.Values) error {
 
 func targetFromForm(v url.Values) (config.Target, error) {
 	target := config.Target{
-		Name:    strings.TrimSpace(v.Get("name")),
-		Address: strings.TrimSpace(v.Get("address")),
+		Name:      strings.TrimSpace(v.Get("name")),
+		Address:   strings.TrimSpace(v.Get("address")),
+		DependsOn: strings.TrimSpace(v.Get("dependsOn")),
+	}
+	if formHas(v, "pingSet") {
+		on := flagOn(v.Get("ping"))
+		if !on {
+			target.Ping = boolPtr(false)
+		}
 	}
 	if display := strings.TrimSpace(v.Get("display")); display != "" {
 		target.Display = display
@@ -398,7 +412,7 @@ func targetFromForm(v url.Values) (config.Target, error) {
 		if timeout := strings.TrimSpace(v.Get("sshTimeout")); timeout != "" {
 			sshCfg.Timeout = timeout
 		}
-		if sshCfg.HostKey == "" {
+		if sshCfg.HostKey == "" && strings.TrimSpace(v.Get("orig_name")) == "" {
 			return config.Target{}, errors.New("run preflight before saving an SSH monitor")
 		}
 		if flagOn(v.Get("smart")) {
@@ -440,13 +454,23 @@ func snmpFromForm(v url.Values) (*config.SNMP, error) {
 	} else if retries > 0 {
 		snmp.Retries = retries
 	}
-	metrics := append([]string(nil), v["ifaceMetric"]...)
+	shared := append([]string(nil), v["ifaceMetric"]...)
 	for i, name := range v["iface"] {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
 		}
-		iface := config.Interface{Name: name, Metrics: append([]string(nil), metrics...)}
+		metrics := append([]string(nil), shared...)
+		if formHas(v, "ifaceIn") || formHas(v, "ifaceOut") {
+			metrics = nil
+			if containsName(v["ifaceIn"], name) {
+				metrics = append(metrics, config.IfaceIn)
+			}
+			if containsName(v["ifaceOut"], name) {
+				metrics = append(metrics, config.IfaceOut)
+			}
+		}
+		iface := config.Interface{Name: name, Metrics: metrics}
 		if i < len(v["ifaceIndex"]) {
 			n, err := optInt(v["ifaceIndex"][i])
 			if err != nil {
@@ -528,10 +552,10 @@ func findTarget(cfg *config.Config, name string) *config.Target {
 }
 
 // keepMonitorSections leaves sections the target form did not edit.
-// Unreachable has no fields. SNMP and SSH are replaced only when that
-// section is enabled, so editing uplink metrics does not drop them.
+// SNMP and SSH are replaced only when that section is enabled, so editing
+// uplink metrics does not drop them. Nested checks always stay on the entry.
 func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
-	name := dst.Name
+	name := dst.ScheduleName()
 	if orig := strings.TrimSpace(v.Get("orig_name")); orig != "" {
 		name = orig
 	}
@@ -539,28 +563,106 @@ func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
 	if prev == nil {
 		return
 	}
-	// The target form has no parent, ping, or check fields. Keep them so a
-	// display edit does not drop the device hierarchy or the checks that
-	// share this address.
-	dst.DependsOn = prev.DependsOn
-	dst.Ping = prev.Ping
+	if !formHas(v, "dependsOn") {
+		dst.DependsOn = prev.DependsOn
+	}
+	if !formHas(v, "pingSet") {
+		dst.Ping = prev.Ping
+	}
 	dst.Checks = append([]config.Check(nil), prev.Checks...)
-	if dst.Unreachable == nil {
+	if dst.Unreachable == nil && !formHas(v, "unreachableWarn") && !formHas(v, "unreachableCritical") {
 		dst.Unreachable = prev.Unreachable
 	}
 	if !formSNMP(v) {
 		dst.SNMP = prev.SNMP
+	} else if dst.SNMP != nil && prev.SNMP != nil {
+		keepSNMPSecrets(dst.SNMP, prev.SNMP, v)
 	}
 	if !formSSH(v) {
 		dst.SSH = prev.SSH
+	} else if dst.SSH != nil && prev.SSH != nil {
+		keepSSHFields(dst.SSH, prev.SSH, v)
+	}
+}
+
+func keepSNMPSecrets(dst, prev *config.SNMP, v url.Values) {
+	if dst.Community == "" {
+		dst.Community = prev.Community
+	}
+	if dst.AuthPass == "" {
+		dst.AuthPass = prev.AuthPass
+	}
+	if dst.PrivPass == "" {
+		dst.PrivPass = prev.PrivPass
+	}
+	if dst.Timeout == "" {
+		dst.Timeout = prev.Timeout
+	}
+	if dst.Retries == 0 {
+		dst.Retries = prev.Retries
+	}
+	if dst.Port == 0 {
+		dst.Port = prev.Port
+	}
+	if dst.Version == "" {
+		dst.Version = prev.Version
+	}
+	prevByName := map[string]config.Interface{}
+	for _, iface := range prev.Interfaces {
+		prevByName[iface.Name] = iface
+	}
+	for i := range dst.Interfaces {
+		old, ok := prevByName[dst.Interfaces[i].Name]
+		if !ok {
+			continue
+		}
+		if len(dst.Interfaces[i].Metrics) == 0 && !formHas(v, "ifaceMetric") && !formHas(v, "ifaceIn") && !formHas(v, "ifaceOut") {
+			dst.Interfaces[i].Metrics = append([]string(nil), old.Metrics...)
+		}
+		if dst.Interfaces[i].Index == 0 {
+			dst.Interfaces[i].Index = old.Index
+		}
+		if dst.Interfaces[i].Bandwidth == nil && !formHas(v, "bandwidthWarn") {
+			dst.Interfaces[i].Bandwidth = old.Bandwidth
+		}
+		if dst.Interfaces[i].Errors == nil && !formHas(v, "errorsWarn") {
+			dst.Interfaces[i].Errors = old.Errors
+		}
+	}
+}
+
+func keepSSHFields(dst, prev *config.SSH, v url.Values) {
+	if dst.Timeout == "" {
+		dst.Timeout = prev.Timeout
+	}
+	if dst.Port == 0 {
+		dst.Port = prev.Port
+	}
+	if dst.HostKey == "" {
+		dst.HostKey = prev.HostKey
+	}
+	if dst.SMART == nil && prev.SMART != nil && !formHas(v, "smart") {
+		dst.SMART = prev.SMART
+	}
+	if dst.SMART != nil && prev.SMART != nil && dst.SMART.Temperature == nil && !formHas(v, "temperatureWarn") {
+		dst.SMART.Temperature = prev.SMART.Temperature
+	}
+	if dst.SMART != nil && dst.SMART.Interval == "" && prev.SMART != nil {
+		dst.SMART.Interval = prev.SMART.Interval
 	}
 }
 
 func formSNMP(v url.Values) bool {
+	if formHas(v, "snmpSet") {
+		return flagOn(v.Get("snmp"))
+	}
 	return flagOn(v.Get("snmp")) || strings.TrimSpace(v.Get("snmpVersion")) != ""
 }
 
 func formSSH(v url.Values) bool {
+	if formHas(v, "sshSet") {
+		return flagOn(v.Get("ssh"))
+	}
 	return flagOn(v.Get("ssh")) || strings.TrimSpace(v.Get("sshUser")) != ""
 }
 
@@ -574,9 +676,6 @@ func upsertTarget(cfg *config.Config, target config.Target) error {
 		}
 		if target.Checks == nil {
 			target.Checks = cfg.Targets[i].Checks
-		}
-		if target.Ping == nil {
-			target.Ping = cfg.Targets[i].Ping
 		}
 		cfg.Targets[i] = target
 		return prepareConfig(cfg)
@@ -599,9 +698,6 @@ func replaceTarget(cfg *config.Config, orig string, target config.Target) error 
 		if target.Checks == nil {
 			target.Checks = cfg.Targets[i].Checks
 		}
-		if target.Ping == nil {
-			target.Ping = cfg.Targets[i].Ping
-		}
 		cfg.Targets[i] = target
 		return prepareConfig(cfg)
 	}
@@ -609,30 +705,38 @@ func replaceTarget(cfg *config.Config, orig string, target config.Target) error 
 }
 
 func deleteTarget(cfg *config.Config, name string) error {
-	var moved []config.Check
+	name = strings.TrimSpace(name)
+	prev := findTarget(cfg, name)
+	if prev == nil {
+		return fmt.Errorf("no target named %q", name)
+	}
+	if err := guardTargetRemoval(*cfg, *prev); err != nil {
+		return err
+	}
 	next := make([]config.Target, 0, len(cfg.Targets))
 	for _, target := range cfg.Targets {
-		if target.ScheduleName() == name && target.Pinged() {
-			moved = append(moved, target.Checks...)
+		if target.ScheduleName() == name {
 			continue
 		}
 		next = append(next, target)
 	}
 	cfg.Targets = next
-	for _, check := range moved {
-		cfg.SetCheck(check)
-	}
 	return prepareConfig(cfg)
 }
 
 func applyCheck(cfg *config.Config, v url.Values) error {
 	name := strings.TrimSpace(v.Get("name"))
+	orig := strings.TrimSpace(v.Get("orig_name"))
+	if orig == "" {
+		orig = name
+	}
 	check := config.Check{Name: name}
-	if prev, ok := findCheck(cfg, name); ok {
+	if prev, ok := findCheck(cfg, orig); ok {
 		check = prev
+		check.Name = name
 	}
 	kind := strings.TrimSpace(v.Get("kind"))
-	if _, exists := findCheck(cfg, name); exists && formHas(v, "kind") && kind != check.Kind {
+	if _, exists := findCheck(cfg, orig); exists && formHas(v, "kind") && kind != check.Kind {
 		// Drop fields that belong only to the previous kind. A DNS check
 		// cannot keep a URL, and an HTTP check cannot keep a query.
 		clearCheckKind(&check, check.Kind)
@@ -640,8 +744,30 @@ func applyCheck(cfg *config.Config, v url.Values) error {
 	if err := patchCheck(&check, v); err != nil {
 		return err
 	}
+	if orig != "" && orig != name {
+		if _, taken := findCheck(cfg, name); taken {
+			return fmt.Errorf("a target named %q already exists", name)
+		}
+		if err := renameCheck(cfg, orig, check); err != nil {
+			return err
+		}
+		return prepareConfig(cfg)
+	}
 	cfg.SetCheck(check)
 	return prepareConfig(cfg)
+}
+
+func renameCheck(cfg *config.Config, orig string, check config.Check) error {
+	for i := range cfg.Targets {
+		for j := range cfg.Targets[i].Checks {
+			if cfg.Targets[i].Checks[j].Name != orig {
+				continue
+			}
+			cfg.Targets[i].Checks[j] = check
+			return nil
+		}
+	}
+	return fmt.Errorf("no check named %q", orig)
 }
 
 func findCheck(cfg *config.Config, name string) (config.Check, bool) {
@@ -781,8 +907,50 @@ func formHas(v url.Values, key string) bool {
 	return ok
 }
 
+func containsName(values []string, name string) bool {
+	for _, value := range values {
+		if strings.TrimSpace(value) == name {
+			return true
+		}
+	}
+	return false
+}
+
 func deleteCheck(cfg *config.Config, name string) error {
+	name = strings.TrimSpace(name)
+	var owner *config.Target
+	for i := range cfg.Targets {
+		for _, item := range cfg.Targets[i].Checks {
+			if item.Name == name {
+				copied := cfg.Targets[i]
+				owner = &copied
+			}
+		}
+	}
+	if owner == nil {
+		return fmt.Errorf("no check named %q", name)
+	}
+	idle := !owner.Pinged() && owner.SNMP == nil && owner.SSH == nil && len(owner.Checks) == 1
+	if idle {
+		if err := guardTargetRemoval(*cfg, *owner); err != nil {
+			return err
+		}
+	}
 	cfg.RemoveCheck(name)
+	return prepareConfig(cfg)
+}
+
+func applyHomeGraphs(cfg *config.Config, v url.Values) error {
+	raw := strings.TrimSpace(v.Get("homeGraphs"))
+	if raw == "" {
+		cfg.HomeGraphs = nil
+		return prepareConfig(cfg)
+	}
+	var graphs config.HomeGraphs
+	if err := json.Unmarshal([]byte(raw), &graphs); err != nil {
+		return fmt.Errorf("config: homeGraphs: %w", err)
+	}
+	cfg.HomeGraphs = &graphs
 	return prepareConfig(cfg)
 }
 
@@ -875,4 +1043,120 @@ func certPair(v url.Values) (float64, float64, bool, error) {
 		return 0, 0, false, fmt.Errorf("config: certDays critical")
 	}
 	return w, c, true, nil
+}
+
+func canonicalAddressIP(address string) (string, error) {
+	return model.CanonicalIP(strings.TrimSpace(address))
+}
+
+func guardTargetChange(cfg config.Config, prev config.Target, next *config.Target) error {
+	if next == nil {
+		return guardTargetRemoval(cfg, prev)
+	}
+	oldIP, oldOK := canonicalIP(prev.Address)
+	newIP, newOK := canonicalIP(next.Address)
+	nameChanged := prev.ScheduleName() != next.ScheduleName()
+	addrChanged := strings.TrimSpace(prev.Address) != strings.TrimSpace(next.Address)
+	pingOff := prev.Pinged() && !next.Pinged()
+	if !nameChanged && !addrChanged && !pingOff {
+		return nil
+	}
+	if (addrChanged || pingOff) && oldOK {
+		if refs := dependRefs(cfg, prev.ScheduleName(), oldIP); len(refs) > 0 {
+			return fmt.Errorf("cannot change %s: %s depend on %s", prev.ScheduleName(), strings.Join(refs, ", "), oldIP)
+		}
+	}
+	if nameChanged || addrChanged {
+		if refs := homeGraphRefs(cfg, prev); len(refs) > 0 && !stillReferenced(cfg, prev, *next, refs) {
+			return fmt.Errorf("cannot change %s: homeGraphs still references %s", prev.ScheduleName(), strings.Join(refs, ", "))
+		}
+	}
+	_ = newIP
+	_ = newOK
+	return nil
+}
+
+func guardTargetRemoval(cfg config.Config, prev config.Target) error {
+	if ip, ok := canonicalIP(prev.Address); ok {
+		if refs := dependRefs(cfg, prev.ScheduleName(), ip); len(refs) > 0 {
+			return fmt.Errorf("cannot delete %s: %s depend on %s", prev.ScheduleName(), strings.Join(refs, ", "), ip)
+		}
+	}
+	if refs := homeGraphRefs(cfg, prev); len(refs) > 0 {
+		return fmt.Errorf("cannot delete %s: homeGraphs still references %s", prev.ScheduleName(), strings.Join(refs, ", "))
+	}
+	return nil
+}
+
+func dependRefs(cfg config.Config, self, ip string) []string {
+	var refs []string
+	for _, target := range cfg.Targets {
+		if target.ScheduleName() == self {
+			continue
+		}
+		parent, ok := canonicalIP(target.DependsOn)
+		if ok && parent == ip {
+			refs = append(refs, target.ScheduleName())
+		}
+	}
+	return refs
+}
+
+func homeGraphRefs(cfg config.Config, target config.Target) []string {
+	if cfg.HomeGraphs == nil {
+		return nil
+	}
+	var refs []string
+	for _, group := range cfg.HomeGraphs.Groups {
+		for _, graph := range group.Graphs {
+			for _, series := range graph.Series {
+				if seriesMatches(target, series.Target) {
+					label := group.ID + "/" + graph.Title + " " + series.Target
+					refs = append(refs, label)
+				}
+			}
+		}
+	}
+	return refs
+}
+
+func stillReferenced(cfg config.Config, prev, next config.Target, refs []string) bool {
+	_ = refs
+	if cfg.HomeGraphs == nil {
+		return true
+	}
+	for _, group := range cfg.HomeGraphs.Groups {
+		for _, graph := range group.Graphs {
+			for _, series := range graph.Series {
+				if seriesMatches(prev, series.Target) && !seriesMatches(next, series.Target) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func seriesMatches(target config.Target, ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return false
+	}
+	if target.ScheduleName() == ref || target.Name == ref || strings.TrimSpace(target.Address) == ref {
+		return true
+	}
+	want, err := model.CanonicalIP(ref)
+	if err != nil {
+		return false
+	}
+	got, ok := canonicalIP(target.Address)
+	return ok && got == want
+}
+
+func canonicalIP(address string) (string, bool) {
+	ip, err := model.CanonicalIP(strings.TrimSpace(address))
+	if err != nil {
+		return "", false
+	}
+	return ip, true
 }

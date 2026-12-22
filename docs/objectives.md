@@ -763,13 +763,25 @@ per-IP entry. A save still round-trips pretty JSON.
 `internal/web/edit.go`, `internal/probe/merge.go`,
 `internal/config/named.go`, `scripts/dev.sh`, `integration/editor.sh`.
 
-**Depends on.** O2-1.
+**Depends on.** O2-1. Settled here: `/config` edits one entry per
+address, including check-only and unnamed entries. `dependsOn` is a
+form field and can be cleared. `homeGraphs` stays JSON on the config
+page, and also round-trips through download, named configs, and
+upload. Probe apply merges into the existing address and does not
+overwrite settings already saved. A named `v0.2.0` file loads and is
+not rewritten until an explicit save.
 
 **Verification.**
 
 - `editor: download matches MarshalIndent of the saved config`
 - `editor: a ping, SNMP, SSH, and web check on one IP stay on that entry`
 - `editor: homepage graph groups round-trip through save and download`
+- `editor: check-only units are listed and ping can be turned on`
+- `editor: unnamed entries can be edited and deleted`
+- `editor: dependsOn can be set and cleared`
+- `editor: deleting a referenced entry names the references`
+- `probe: applying the same suggestions twice does not duplicate or overwrite`
+- `named: a v0.2.0 file loads and is not rewritten until save`
 - `integration/editor.sh` and `scripts/dev.sh config new`
 
 #### O2-3 Homepage traffic-light overview

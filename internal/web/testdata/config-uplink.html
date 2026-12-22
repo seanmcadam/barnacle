@@ -1,24 +1,42 @@
 <h2>Targets</h2>
+<p>Each address is one entry. Ping, SNMP, SSH, and the DNS and HTTP checks collected there are edited together. An entry with no name is identified by its address.</p>
 
+
+<div class="target-row">
 <form method="post" action="/config/target/delete">
 <input type="hidden" name="csrf" value="csrf">
 <input type="hidden" name="name" value="gw">
-<p>gw 192.0.2.1 graph avg, loss <a href="/config?edit=gw">Edit</a> <button type="submit">Delete</button></p>
+<p>gw 192.0.2.1 graph ping avg, loss <a href="/config?edit=gw">Edit</a> <button type="submit">Delete</button></p>
 </form>
 
+</div>
+
+
+<div class="target-row">
 <form method="post" action="/config/target/delete">
 <input type="hidden" name="csrf" value="csrf">
 <input type="hidden" name="name" value="dish">
-<p>dish 192.168.100.1 status min, max <a href="/config?edit=dish">Edit</a> <button type="submit">Delete</button></p>
+<p>dish 192.168.100.1 status ping min, max <a href="/config?edit=dish">Edit</a> <button type="submit">Delete</button></p>
 </form>
+
+</div>
 
 <h3>Add or replace a target</h3>
 <p>Replacing gw.</p>
 <form method="post" action="/config/target">
 <input type="hidden" name="csrf" value="csrf">
+<input type="hidden" name="pingSet" value="1">
+<input type="hidden" name="snmpSet" value="1">
+<input type="hidden" name="sshSet" value="1">
 <input type="hidden" name="orig_name" value="gw">
 <label>Name <input name="name" value="gw"></label>
 <label>Address <input name="address" value="192.0.2.1" required></label>
+<label>Depends on
+<select name="dependsOn">
+<option value="" selected>none</option><option value="192.168.100.1">dish (192.168.100.1)</option>
+</select>
+</label>
+<label><input type="checkbox" name="ping" value="1" checked> Ping</label>
 <label>Display
 <select name="display">
 <option value="status">status</option>
@@ -44,29 +62,42 @@
 <label>Latency critical <input name="latencyCritical" value="200"></label>
 <label>Loss warn <input name="lossWarn" value=""></label>
 <label>Loss critical <input name="lossCritical" value=""></label>
+<label>Unreachable warn <input name="unreachableWarn" value=""></label>
+<label>Unreachable critical <input name="unreachableCritical" value=""></label>
 <fieldset>
 <legend>SNMP</legend>
 <label><input type="checkbox" name="snmp" value="1"> Enable</label>
 <label>Version
 <select name="snmpVersion"><option value=""></option><option value="2c">2c</option><option value="3">3</option></select>
 </label>
-<label>Community <input name="community"></label>
-<label>Port <input name="snmpPort" inputmode="numeric"></label>
-<label>User <input name="snmpUser"></label>
-<label>Auth protocol <input name="authProtocol"></label>
-<label>Auth password <input name="authPass" type="password"></label>
-<label>Priv protocol <input name="privProtocol"></label>
-<label>Priv password <input name="privPass" type="password"></label>
+<label>Community <input name="community" value=""></label>
+<label>Port <input name="snmpPort" value="" inputmode="numeric"></label>
+<label>User <input name="snmpUser" value=""></label>
+<label>Auth protocol <input name="authProtocol" value=""></label>
+<label>Auth password <input name="authPass" type="password" placeholder="leave blank to keep"></label>
+<label>Priv protocol <input name="privProtocol" value=""></label>
+<label>Priv password <input name="privPass" type="password" placeholder="leave blank to keep"></label>
+<label>Timeout <input name="snmpTimeout" value=""></label>
+<label>Retries <input name="snmpRetries" value="" inputmode="numeric"></label>
+
+<p>
 <label>Interface <input name="iface" value="eth0"></label>
-<label><input type="checkbox" name="ifaceMetric" value="in"> in</label>
-<label><input type="checkbox" name="ifaceMetric" value="out"> out</label>
+<input type="hidden" name="ifaceIndex" value="">
+<label><input type="checkbox" name="ifaceIn" value="eth0"> in</label>
+<label><input type="checkbox" name="ifaceOut" value="eth0"> out</label>
+<label>Bandwidth warn <input name="bandwidthWarn" value=""></label>
+<label>Bandwidth critical <input name="bandwidthCritical" value=""></label>
+<label>Errors warn <input name="errorsWarn" value=""></label>
+<label>Errors critical <input name="errorsCritical" value=""></label>
+</p>
+
 </fieldset>
 <fieldset>
 <legend>SSH</legend>
 <p><a href="/preflight">Run preflight</a> before saving a new SSH monitor. A fail is not saved. <a href="/preflight">Install key</a> uses a one-time password and then runs preflight again.</p>
 <label><input type="checkbox" name="ssh" value="1"> Enable</label>
-<label>User <input name="sshUser"></label>
-<label>Port <input name="sshPort" inputmode="numeric"></label>
+<label>User <input name="sshUser" value=""></label>
+<label>Port <input name="sshPort" value="" inputmode="numeric"></label>
 <label>Key
 <select name="keyId">
 <option value=""></option>
@@ -75,17 +106,52 @@
 </label>
 <label>Profile
 <select name="profile">
-<option value="linux">linux</option>
+<option value="linux" selected>linux</option>
 <option value="macos">macos</option>
 <option value="windows">windows</option>
 </select>
 </label>
-<label>Host key pin <input name="hostKey"></label>
-<label>From <input name="from"></label>
+<label>Host key pin <input name="hostKey" value=""></label>
+<label>Timeout <input name="sshTimeout" value=""></label>
+<label>From <input name="from" value=""></label>
 <label><input type="checkbox" name="warnAck" value="1"> Acknowledge warnings</label>
 <label><input type="checkbox" name="smart" value="1"> SMART</label>
-<label>SMART interval <input name="smartInterval" placeholder="1h"></label>
+<label>SMART interval <input name="smartInterval" value="" placeholder="1h"></label>
+<label>Temperature warn <input name="temperatureWarn" value=""></label>
+<label>Temperature critical <input name="temperatureCritical" value=""></label>
 </fieldset>
 <button type="submit">Save target</button>
 </form>
+
+<h3>Checks on gw</h3>
+
+<form method="post" action="/config/check">
+<input type="hidden" name="csrf" value="csrf">
+
+<label>Name <input name="name" value="" required></label>
+<label>Kind
+<select name="kind"><option value="dns">dns</option><option value="http" selected>http</option></select>
+</label>
+<label>Server <input name="server" value="192.0.2.1"></label>
+<label>Query <input name="query" value=""></label>
+<label>Type <input name="type" value="" placeholder="A"></label>
+<label>Expected <input name="expected" value=""></label>
+<label>URL <input name="url" value="https://192.0.2.1/"></label>
+<label>Method <input name="method" value="" placeholder="GET"></label>
+<label>Status <input name="status" value="" placeholder="200"></label>
+<label>Timeout <input name="timeout" value="" placeholder="5s"></label>
+<label>Down after <input name="downAfter" value="" inputmode="numeric"></label>
+<label>Up after <input name="upAfter" value="" inputmode="numeric"></label>
+<label><input type="checkbox" name="liveness" value="1"> Liveness</label>
+<label><input type="checkbox" name="follow" value="1"> Follow redirects</label>
+<label><input type="checkbox" name="skipVerify" value="1"> Skip TLS verify</label>
+<label>Match kind <input name="matchKind" value="" placeholder="substring"></label>
+<label>Match expression <input name="matchExpr" value=""></label>
+<label>Slow warn <input name="slowWarn" value=""></label>
+<label>Slow critical <input name="slowCritical" value=""></label>
+<label>Cert warn days <input name="certWarn" value=""></label>
+<label>Cert critical days <input name="certCritical" value=""></label>
+<button type="submit">Save check</button>
+</form>
+
 </section>

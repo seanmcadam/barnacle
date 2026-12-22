@@ -501,10 +501,10 @@ func TestEditorUplink(t *testing.T) {
 		h, _ := editorHandler(t, cfg)
 		plain := string(readBody(t, editorGet(t, h, "/config")))
 		blank := between(plain, "<h2>Targets</h2>", "</section>")
-		if !strings.Contains(blank, "gw 192.0.2.1 graph avg, loss") || !strings.Contains(blank, "dish 192.168.100.1 status min, max") {
+		if !strings.Contains(blank, "gw 192.0.2.1 graph ping") || !strings.Contains(blank, "avg, loss") || !strings.Contains(blank, "dish 192.168.100.1 status ping") || !strings.Contains(blank, "min, max") {
 			t.Fatalf("list\n%s", blank)
 		}
-		if strings.Count(blank, `name="uplink"`) != 4 || strings.Contains(blank, "checked>") {
+		if strings.Count(blank, `name="uplink"`) != 4 || strings.Contains(blank, `name="uplink" value="min" checked`) {
 			t.Fatalf("blank form\n%s", blank)
 		}
 		if strings.Contains(blank, `name="orig_name"`) {
