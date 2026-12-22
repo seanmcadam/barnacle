@@ -143,7 +143,7 @@ func (s *Server) ifaceHasSamples(ctx context.Context, key, iface string, start, 
 
 func ifaceMetric(name string) bool {
 	switch name {
-	case model.MetricIfInOctets, model.MetricIfOutOctets, model.MetricIfInErrors, model.MetricIfOutErrors:
+	case model.MetricIfInOctets, model.MetricIfOutOctets, model.MetricIfInErrors, model.MetricIfOutErrors, model.MetricSNMPOK:
 		return true
 	default:
 		return false

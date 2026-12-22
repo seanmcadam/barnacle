@@ -170,55 +170,31 @@ func (s *Server) allLinks(ctx context.Context) ([]namedLink, error) {
 }
 
 func (s *Server) linkState(ctx context.Context, target string) (string, error) {
+	return s.linkStateAt(ctx, target, s.now())
+}
+
+func (s *Server) linkStateAt(ctx context.Context, target string, now time.Time) (string, error) {
 	outages, err := s.store.ListOutages(ctx, target)
 	if err != nil {
 		return "", err
 	}
+	open := false
 	for _, outage := range outages {
 		if outage.End.IsZero() {
-			return "down", nil
+			open = true
+			break
 		}
 	}
 	key, iface, ok := model.SplitLinkTarget(target)
 	if !ok {
-		return "no data", nil
+		return model.InterfaceState(open, false, 0), nil
 	}
-	recorded, err := s.ifaceRecorded(ctx, key, iface)
+	window := s.interval() * freshIntervals
+	sample, fresh, err := s.latestIfaceSample(ctx, key, iface, model.MetricSNMPOK, now.Add(-window), now.Add(time.Second))
 	if err != nil {
 		return "", err
 	}
-	if !recorded {
-		return "no data", nil
-	}
-	return "up", nil
-}
-
-// ifaceRecorded reports whether the store still holds an SNMP sample for
-// this target and interface. A series index row with no remaining samples
-// is not evidence: retention keeps the index after the samples expire.
-func (s *Server) ifaceRecorded(ctx context.Context, key, iface string) (bool, error) {
-	if key == "" || iface == "" {
-		return false, nil
-	}
-	for _, metric := range []string{
-		model.MetricIfInOctets,
-		model.MetricIfOutOctets,
-		model.MetricIfInErrors,
-		model.MetricIfOutErrors,
-	} {
-		series := model.Series{Name: metric, Labels: []model.Label{
-			{Name: model.LabelTarget, Value: key},
-			{Name: model.LabelInterface, Value: iface},
-		}}
-		_, ok, err := s.store.LatestSample(ctx, series, time.Time{})
-		if err != nil {
-			return false, err
-		}
-		if ok {
-			return true, nil
-		}
-	}
-	return false, nil
+	return model.InterfaceState(open, fresh, sample.Value), nil
 }
 
 func tailLogs(events []model.LogEvent, n int) []model.LogEvent {

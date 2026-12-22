@@ -463,7 +463,7 @@ func metricUnit(metric string) string {
 	case model.MetricHostTemp:
 		return "celsius"
 	case model.MetricPingUnreachable, model.MetricProbeFail, model.MetricDNSOK,
-		model.MetricHTTPOK, model.MetricHTTPCertValid:
+		model.MetricHTTPOK, model.MetricHTTPCertValid, model.MetricSNMPOK:
 		return "state"
 	case model.MetricHTTPStatus:
 		return "status"

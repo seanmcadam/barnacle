@@ -70,6 +70,7 @@ func TestTargetPageSections(t *testing.T) {
 		f.sample(t, "switch", now, 0)
 		err := f.store.AppendSamples(context.Background(), []model.Sample{
 			{Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now, Value: 99},
+			{Series: model.Series{Name: model.MetricSNMPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}, {Name: model.LabelInterface, Value: "eth0"}}}, Time: now, Value: 1},
 			{Series: model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}, {Name: model.LabelCheck, Value: "admin"}}}, Time: now, Value: 1},
 			{Series: model.Series{Name: model.MetricHTTPStatus, Labels: []model.Label{{Name: model.LabelTarget, Value: "192.0.2.20"}, {Name: model.LabelCheck, Value: "admin"}}}, Time: now, Value: 200},
 		})

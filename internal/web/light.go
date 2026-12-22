@@ -23,12 +23,15 @@ const (
 
 // lightCheck is one web, DNS, or SNMP result already read for a target.
 // Known is false when that check has no fresh sample yet.
+// Detail, when set, is the visible reason instead of the generic
+// "<name> <kind> failing" text.
 type lightCheck struct {
-	Name  string
-	Kind  string
-	Known bool
-	Stale bool
-	Fail  bool
+	Name   string
+	Kind   string
+	Known  bool
+	Stale  bool
+	Fail   bool
+	Detail string
 }
 
 // lightInput is the stored state decideLight needs. The homepage fills
@@ -175,6 +178,9 @@ func failedCheckDetails(checks []lightCheck) []string {
 }
 
 func checkDetail(check lightCheck) string {
+	if detail := strings.TrimSpace(check.Detail); detail != "" {
+		return detail
+	}
 	name := strings.TrimSpace(check.Name)
 	kind := strings.TrimSpace(check.Kind)
 	switch {

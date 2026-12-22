@@ -320,6 +320,7 @@ func appendIfaceSamples(t *testing.T, f *fixture, key, iface string, at time.Tim
 		{Series: ifaceSeriesID(model.MetricIfOutOctets, key, iface), Time: at, Value: 1024},
 		{Series: ifaceSeriesID(model.MetricIfInErrors, key, iface), Time: at, Value: 0.2},
 		{Series: ifaceSeriesID(model.MetricIfOutErrors, key, iface), Time: at, Value: 0.1},
+		{Series: ifaceSeriesID(model.MetricSNMPOK, key, iface), Time: at, Value: 1},
 	})
 	if err != nil {
 		t.Fatal(err)

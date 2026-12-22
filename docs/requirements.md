@@ -231,6 +231,19 @@ the true min and max over the range, from the rollup min and max (3.5).
 
 **6.3** SNMP interface errors in and out.
 
+**6.3.1** Each attempted SNMP poll records `snmp_ok` per configured
+interface, labeled `{target="<canonical-ip>", interface="<name>"}`.
+The value is 1 when that interface was read and 0 when it was not.
+A dial, timeout, authentication, or address-resolve failure writes 0
+for every configured interface when a canonical identity is known.
+The last good IP is kept, as the other collectors do. An interface
+name that does not resolve, or a failed read for one interface,
+writes 0 for that interface only. The first successful counter read
+writes 1 even though it emits no rate. Context cancellation writes
+nothing. A poll timeout is a failure, not a cancellation. SNMP
+failure does not change ping liveness, target outages, or dependency
+gating.
+
 **6.4** HTTP/HTTPS check metrics: total response time; the DNS, connect,
 TLS, and time-to-first-byte breakdown from `net/http/httptrace`; status
 code; pass or fail. HTTPS also records days of certificate life remaining
@@ -371,7 +384,13 @@ Light rules for a pinged target:
   latency never turns the light yellow. Latency at or above critical
   is still yellow on the light.
 - Yellow: the target is reachable and a web, DNS, or SNMP check is
-  failing.
+  failing. A current failed SNMP result names the interface or says
+  SNMP is not answering. SNMP that is configured and has never
+  succeeded does not leave the target green once a poll has failed.
+  Before any SNMP poll has completed, a reachable pinged target stays
+  green, matching a DNS or HTTP check with no sample yet. Skipped
+  SNMP, from a failed ping or a down upstream, does not change the
+  light.
 - Yellow: any other existing warn condition on a reachable target,
   including a missed ping that has not reached downAfter, packet loss,
   flapping, SSH, SMART, or interface errors.
@@ -450,11 +469,17 @@ DNS checks are not gated by ping or upstream state.
 
 Downtime, outages, and alerts for that IP stay on the page. Those
 lists are newest first and bounded. Interface state stays on the
-page when SNMP is configured and SNMP is not skipped. A configured
-interface with no SNMP sample still in the store shows no data, not
-up. An open outage still shows down. When SNMP is skipped, Interfaces
-shows the same skipped message and does not present stored interface
-state as current. Each configured interface
+page when SNMP is configured and SNMP is not skipped. The target
+page, interface page, logs page, and `barnacle dump` use one rule:
+a fresh `snmp_ok` of 0 is "not answering"; otherwise an open link
+outage is down; a fresh `snmp_ok` of 1 is up; a stale or missing
+result is no data. Old octet or error samples are not evidence of
+up. Freshness is the same three-interval window the lights use.
+`linkDown` and `linkUp` traps still open and close link outages.
+An open outage recorded before SNMP stopped answering is not shown
+as confirmed down while `snmp_ok` is a fresh 0. When SNMP is skipped,
+Interfaces shows the same skipped message and does not present stored
+interface state as current. Each configured interface
 still links to its page. Stored traps and outage or alert history
 still show. The page works at phone width: long trap or interface
 text wraps, and the state does not depend on color alone.
@@ -473,9 +498,8 @@ time range is 1d, 7d, 30d, or 1y, default 1d. The native renderer
 reads `/api/v1/query_range`. Grafana is not used on this page. The
 header shows the same light and reason as the target page, and the
 page links back to that target. When SNMP is not skipped, the page
-also shows that interface's state: down for an open outage, up when
-a sample is still stored and no outage is open, and no data when the
-store holds no sample for it. An unknown target or an interface
+also shows that interface's state with the same rule as the target
+page: not answering, down, up, or no data. An unknown target or an interface
 that is not configured under that target's SNMP returns 404. The
 page does not depend on the target display setting or the homepage
 graph metrics. No samples in the chosen range says so. When SNMP is

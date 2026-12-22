@@ -372,7 +372,8 @@ That probe walks `fping`, a fixed port list, SNMP identity and
 interface tables, SSH banner and OS detection, HTTP/HTTPS, DNS, and
 Starlink, then offers suggested monitors as checkboxes. Scheduled
 SNMP polling stores `ifHCInOctets`, `ifHCOutOctets`, `ifInErrors`,
-and `ifOutErrors` as rates (requirements 6.2, 6.3, 7.1). Objective 3
+and `ifOutErrors` as rates, and `snmp_ok` for each configured
+interface (requirements 6.2, 6.3, 6.3.1, 7.1). Objective 3
 puts that scan on the target unit, records the discovered
 capabilities on that IP's config entry, and graphs per-interface
 bandwidth and errors on a target subpage. Scan scope, the port list,
@@ -479,8 +480,9 @@ Series identity uses the IP as the `target` label value:
   Two checks on one IP therefore keep separate series, outages, and alerts.
 - SNMP poll and on-demand query: the existing rate names
   (`if_in_octets_per_second`, `if_out_octets_per_second`,
-  `if_in_errors_per_second`, `if_out_errors_per_second`) with
-  `{target="192.0.2.1", interface="eth0"}`. On-demand interface
+  `if_in_errors_per_second`, `if_out_errors_per_second`) and
+  `snmp_ok` with `{target="192.0.2.1", interface="eth0"}`.
+  `snmp_ok` is 1 when that interface was read and 0 when it was not. On-demand interface
   samples use those same series unless a later decision gives them
   their own metric names. Samples from SSH, HTTP/HTTPS, and
   device-specific checks discovered by the scan use the same
@@ -841,6 +843,7 @@ Settled for this slice:
 - `home: the tile label is the display name, and the link uses the IP`
 - `home: no threshold set, latency never turns the light yellow`
 - `home: a failing web, DNS, or SNMP check on a reachable target is yellow`
+- `home: a failed SNMP poll on a reachable target is yellow on both pages`
 - `home: gated stays neutral with the upstream reason`
 - `home: no data or stale is never green`
 - `home: a check-only entry uses its checks`
@@ -876,9 +879,12 @@ Settled for this slice:
 - Traps show when the global listener is on and the target has
   SNMP or stored traps from its IP. The source index is `0x0e`.
 - Downtime, outages, alerts, and interface state stay on the page.
-  When SNMP is skipped, Interfaces shows the same skip message and
-  does not present stored interface state as current. Host stats
-  and Starlink pages are unchanged. Per-interface graphs are O2-5.
+  Interface state follows `snmp_ok`: fresh 1 is up, fresh 0 is not
+  answering, and a stale or missing result is no data. An open link
+  outage is down unless SNMP is currently failing. When SNMP is
+  skipped, Interfaces shows the same skip message and does not
+  present stored interface state as current. Host stats and
+  Starlink pages are unchanged. Per-interface graphs are O2-5.
   `homeGraphs` rendering is O2-6.
 
 **Verification.**

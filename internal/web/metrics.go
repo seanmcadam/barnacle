@@ -108,7 +108,7 @@ func metricFamily(name string) (string, bool) {
 		return "Host", true
 	case strings.HasPrefix(name, "smart_"):
 		return "SMART", true
-	case strings.HasPrefix(name, "if_"):
+	case strings.HasPrefix(name, "if_"), name == model.MetricSNMPOK:
 		return "SNMP", true
 	case strings.HasPrefix(name, "starlink_"):
 		return "Starlink", true
@@ -153,7 +153,7 @@ func metricLabel(series model.Series) string {
 
 func formatMetric(name string, value float64) string {
 	switch name {
-	case model.MetricHTTPOK, model.MetricDNSOK, model.MetricSmartHealthOK, model.MetricSmartSelfTestOK:
+	case model.MetricHTTPOK, model.MetricDNSOK, model.MetricSNMPOK, model.MetricSmartHealthOK, model.MetricSmartSelfTestOK:
 		if value >= 1 {
 			return "pass"
 		}
@@ -223,6 +223,7 @@ var metricTitles = map[string]string{
 	model.MetricIfOutOctets: "out octets/s",
 	model.MetricIfInErrors:  "in errors/s",
 	model.MetricIfOutErrors: "out errors/s",
+	model.MetricSNMPOK:      "snmp",
 
 	model.MetricSmartHealthOK:             "smart health",
 	model.MetricSmartTemperatureC:         "smart temperature celsius",
