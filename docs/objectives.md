@@ -11,8 +11,9 @@ each Starlink dish have their own entries. Config uniqueness, series
 labels, outages, and `/device/<name>` pages all use that name. A
 target's `address` may already be an IP or a hostname. Series still
 carry `target="<name>"`. The home page starts with one traffic light per target, then the
-status bar, host and Starlink tiles, and the uplink and interface
-graphs (requirement 8.10). Light colors follow the rules settled in
+status bar, host and Starlink tiles, and the homepage graphs
+(requirement 8.10). With no `homeGraphs` groups those graphs are the
+uplink and interface graphs. Light colors follow the rules settled in
 O2-3. Detail pages and alerts still use warn and critical (8.11).
 
 Which of the three objectives lands in which of the two releases is
@@ -116,8 +117,9 @@ Webpage display:
 
 The homepage starts with one traffic light per target. The status
 bar sits below those lights. Host stats and Starlink dishes stay
-tiles. The existing uplink and interface graphs stay below the
-status bar until selectable `homeGraphs` rendering lands in O2-6.
+tiles. When `homeGraphs` has no groups, the existing uplink and
+interface graphs stay below the status bar. When groups are
+configured, the selected group replaces those graphs.
 
 Graph configuration lives in the pretty-printed JSON config file:
 which graphs and groups exist, which target series and metrics they
@@ -254,8 +256,9 @@ Settled homepage graph-group config. An absent `homeGraphs` block is
 valid. Group `id` values are unique. `selectedGroup`, when set, names
 an existing group and is the saved default. A series `target` is a
 configured target's name, address, or canonical IP. `interface` is
-omitted when the series is not an interface series. Whether a visit
-can change the group without rewriting this file is still open.
+omitted when the series is not an interface series. `selectedGroup`
+is the saved default. A visit may choose another group in the URL
+query `group`. That pick is not written to config or the store.
 
 ```json
 {
@@ -334,8 +337,8 @@ The illustrative sketch that this block replaced:
 ```
 
 The sketch above is the earlier illustration. The settled block uses
-the same names. `selectedGroup` is the saved default. Whether a visit
-can change the group without rewriting config is open.
+the same names. `selectedGroup` is the saved default. A visit chooses
+another group with `?group=<id>` and does not rewrite config.
 
 ## Objective 3 — Query targets on demand (with per-interface graphing)
 
@@ -923,9 +926,38 @@ graph plots.
 `internal/web/templates/home.html`, `internal/web/static/graph.js`,
 `internal/config`.
 
-**Depends on.** O2-1, O2-3. Whether group selection is per-visit UI
-state or a saved default. Multi-target overlay versus per-target
-panels. Time-window selector. Native versus Grafana renderer.
+**Depends on.** O2-1, O2-3.
+
+Settled for this slice:
+
+- `selectedGroup` is the saved default. A visit chooses another
+  group with `?group=<id>`. That pick is not written to config or
+  the store. Changing the group keeps the time range, and changing
+  the range keeps the group.
+- Each configured graph is one panel. Its series overlay, and the
+  legend names the target display name (the address when unnamed),
+  the interface when the series has one, and the metric. One panel
+  per target is done by configuring separate graphs.
+- Time ranges are 1d, 7d, 30d, and 1y, default 1d, the same choices
+  as the interface page.
+- These graphs use the native renderer only and read
+  `/api/v1/query_range`. Grafana is not used for them.
+- With no groups configured, the homepage keeps the existing uplink
+  and interface graphs. With groups configured, the selected group
+  replaces them.
+- Graphs sit below the traffic lights. Lights, the status bar, and
+  host and Starlink tiles stay as they are. Groups follow `order`,
+  then file order. Graphs follow file order. Titles come from config.
+- An unknown `group` query falls back to the default group and says
+  so. An unset `selectedGroup` uses the first ordered group. A graph
+  with no samples in the range says so. A series with no data does
+  not hide the others in its panel.
+- Series with different units are drawn as separate charts in the
+  same panel, each with its own unit label. They are not overlaid
+  on one axis.
+- Titles and names are escaped. The page works at phone width.
+  Series are named in the legend and marked with a stroke style, so
+  they do not depend on color alone.
 
 **Verification.**
 
@@ -1161,14 +1193,21 @@ These are undecided. Later work can settle them from this list.
   `selectedGroup`, `groups`, `id`, `title`, `order`, `graphs`,
   `series`, `target`, `metric`, and optional `interface`.
 - Whether homepage graph-group selection is per-visit UI state or
-  a saved default in config.
+  a saved default in config. Settled in O2-6: `selectedGroup` is
+  the saved default. A visit chooses another group with `?group=`
+  and does not rewrite config.
 - Whether a homepage graph overlays several targets or draws one
-  panel per target.
+  panel per target. Settled in O2-6: each configured graph is one
+  panel with its series overlaid. One panel per target is a config
+  choice.
 - Homepage graph time-window selector, and the default range.
+  Settled in O2-6: 1d, 7d, 30d, and 1y, default 1d.
 - How homepage and subpage sections are chosen from each target's
   configured capabilities. Settled for the target page in O2-4:
   config keys choose ping, SNMP, traps, SSH, SMART, and each named
-  check. Homepage `homeGraphs` rendering is still O2-6.
+  check. Homepage graphs are O2-6: configured `homeGraphs` groups
+  replace the uplink and interface graphs; with no groups, those
+  graphs stay.
 - Target subpage URLs once identity is the IP, and which collected
   series, traps, outages, and alerts appear on that page. Settled
   in O2-4: `/device/<canonical-ip>` is canonical, `/device/<name>`

@@ -55,7 +55,12 @@ it is down. Latency at or above that target's warn threshold, a
 failing nested check, or another warn condition on a reachable
 target is yellow. Host stats and Starlink dishes stay tiles. A
 light opens the target page. Each configured SNMP interface on that
-page links to its bandwidth and error graphs.
+page links to its bandwidth and error graphs. With no `homeGraphs`
+groups, the homepage still shows the uplink and interface graphs.
+With groups configured, the selected group replaces those graphs.
+`selectedGroup` is the default. A visit can open `/?group=<id>`
+without rewriting the file. The settled block is the `homeGraphs`
+example under Objective 2 in [objectives.md](objectives.md).
 
 `barnacle check` validates one file and does not create it, open the
 store, or start collectors. `scripts/dev.sh` runs that command in the

@@ -136,3 +136,68 @@ if printf '%s\n' "$resolver" | grep -q 'id="section-ping"'; then
   printf '%s\n' "$resolver" >&2
   exit 1
 fi
+
+# With no homeGraphs groups, the homepage keeps the uplink and
+# bandwidth graphs. Saving groups replaces those graphs. A visit
+# group stays in the URL and is not written back to config.
+cookie="$(mktemp)"
+cfgpage="$(curl -fsS -c "$cookie" -b "$cookie" "http://${addr}/config")"
+csrf="$(printf '%s\n' "$cfgpage" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -n 1)"
+if [ -z "$csrf" ]; then
+  echo "config page had no csrf token" >&2
+  rm -f "$cookie"
+  exit 1
+fi
+graphs='{"selectedGroup":"latency","groups":[{"id":"latency","title":"Latency","order":1,"graphs":[{"title":"Answer latency","series":[{"target":"up","metric":"ping_rtt_avg_ms"}]}]},{"id":"loss","title":"Loss","order":2,"graphs":[{"title":"Answer loss","series":[{"target":"up","metric":"ping_loss_percent"}]}]}]}'
+curl -fsS -c "$cookie" -b "$cookie" -X POST "http://${addr}/config/homegraphs" \
+  --data-urlencode "csrf=${csrf}" \
+  --data-urlencode "homeGraphs=${graphs}" >/dev/null
+
+grouped=""
+i=0
+while [ "$i" -lt 40 ]; do
+  grouped="$(curl -fsS "http://${addr}/")"
+  if printf '%s\n' "$grouped" | grep -q 'id="home-graphs"' \
+    && printf '%s\n' "$grouped" | grep -q 'Answer latency' \
+    && printf '%s\n' "$grouped" | grep -q 'data-chart'; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+need "$grouped" 'id="home-graphs"' 'homepage graph groups'
+need "$grouped" 'Answer latency' 'selected group title'
+need "$grouped" 'up ping_rtt_avg_ms' 'group series legend'
+need "$grouped" 'data-renderer="native"' 'native group renderer'
+need "$grouped" 'id="lights"' 'lights stay above groups'
+if printf '%s\n' "$grouped" | grep -q 'id="uplink"'; then
+  echo "legacy uplink graph stayed after homeGraphs were saved" >&2
+  printf '%s\n' "$grouped" >&2
+  rm -f "$cookie"
+  exit 1
+fi
+lights_at="$(printf '%s\n' "$grouped" | grep -n 'id="lights"' | head -n 1 | cut -d: -f1)"
+graphs_at="$(printf '%s\n' "$grouped" | grep -n 'id="home-graphs"' | head -n 1 | cut -d: -f1)"
+if [ -z "$lights_at" ] || [ -z "$graphs_at" ] || [ "$lights_at" -ge "$graphs_at" ]; then
+  echo "graph groups are not below the lights" >&2
+  printf '%s\n' "$grouped" >&2
+  rm -f "$cookie"
+  exit 1
+fi
+
+other="$(curl -fsS "http://${addr}/?group=loss&range=7d")"
+need "$other" 'Answer loss' 'visit group title'
+need "$other" 'id="home-range">7d' 'visit group kept the range'
+saved="$(curl -fsS -H 'X-Barnacle-Request: 1' "http://${addr}/api/config")"
+need "$saved" '"selectedGroup": "latency"' 'visit did not rewrite selectedGroup'
+if printf '%s\n' "$saved" | grep -q '"selectedGroup": "loss"'; then
+  echo "visit group was written to config" >&2
+  printf '%s\n' "$saved" >&2
+  rm -f "$cookie"
+  exit 1
+fi
+
+unknown="$(curl -fsS "http://${addr}/?group=missing")"
+need "$unknown" 'Unknown graph group missing' 'unknown group note'
+need "$unknown" 'Answer latency' 'unknown group fallback'
+rm -f "$cookie"

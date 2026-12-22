@@ -31,6 +31,14 @@
     return { stroke: "#1d4ed8", width: 2, fill: "rgba(0,0,0,0)" };
   }
 
+  var dashFor = [
+    undefined,
+    [7, 4],
+    [2, 3],
+    [8, 3, 2, 3]
+  ];
+  var strokeFor = ["#1d4ed8", "#0f766e", "#9a3412", "#7c3aed", "#b45309", "#0e7490"];
+
   function draw(el) {
     var spec;
     try {
@@ -52,6 +60,8 @@
           values = body.data.result[0].values || [];
         }
         return { series: s, values: values };
+      }).catch(function () {
+        return { series: s, values: [] };
       });
     });
     Promise.all(jobs).then(function (rows) {
@@ -66,18 +76,27 @@
         });
       });
       times.sort(function (a, b) { return a - b; });
+      if (!times.length) {
+        el.textContent = "No samples in this range.";
+        return;
+      }
       var data = [times];
       var series = [{}];
       var loss = false;
       var mins = {};
       var maxs = {};
-      rows.forEach(function (row) {
+      rows.forEach(function (row, i) {
         var byT = {};
         row.values.forEach(function (pt) { byT[pt[0]] = num(pt[1]); });
         data.push(times.map(function (t) {
           return Object.prototype.hasOwnProperty.call(byT, t) ? byT[t] : null;
         }));
         var style = styleFor(row.series.role);
+        if (spec.dashes) {
+          style.stroke = strokeFor[i % strokeFor.length];
+          style.dash = dashFor[i % dashFor.length];
+          style.fill = "rgba(0,0,0,0)";
+        }
         style.label = row.series.label;
         style.spanGaps = spec.spanGaps !== false;
         series.push(style);
@@ -93,7 +112,7 @@
         }
       });
       var width = el.clientWidth || 640;
-      if (width < 280) {
+      if (width < 1) {
         width = 280;
       }
       var yLabel = spec.yLabel || (spec.kind === "bandwidth" ? "octets/s" : "ms");

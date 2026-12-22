@@ -77,6 +77,7 @@ type chartSpec struct {
 	Series   []chartSeries `json:"series"`
 	YLabel   string        `json:"yLabel,omitempty"`
 	SpanGaps *bool         `json:"spanGaps,omitempty"`
+	Dashes   bool          `json:"dashes,omitempty"`
 }
 
 type chartSeries struct {
