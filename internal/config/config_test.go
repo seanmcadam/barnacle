@@ -397,7 +397,7 @@ func TestIntegrationConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Notifier != NotifierNull || cfg.Auth.Mode != AuthNone || cfg.Listen != DefaultListen || cfg.Interval != "1s" || len(cfg.Targets) != 3 {
+	if cfg.Notifier != NotifierNull || cfg.Auth.Mode != AuthNone || cfg.Listen != DefaultListen || cfg.Interval != "1s" || len(cfg.Targets) != 5 {
 		t.Fatalf("config = %+v", cfg)
 	}
 	if cfg.GraphRenderer != RendererNative {
@@ -415,11 +415,14 @@ func TestIntegrationConfig(t *testing.T) {
 	if cfg.StoragePath != "/data" || cfg.Ping.Count != 1 || cfg.Ping.Timeout != "200ms" {
 		t.Fatalf("ping = %+v storage %s", cfg.Ping, cfg.StoragePath)
 	}
-	if !cfg.Host.Enabled || cfg.Host.Proc != "/proc" || len(cfg.Checks) != 2 {
-		t.Fatalf("host = %+v checks = %+v", cfg.Host, cfg.Checks)
+	if !cfg.Host.Enabled || cfg.Host.Proc != "/proc" || len(cfg.Checks()) != 2 {
+		t.Fatalf("host = %+v checks = %+v", cfg.Host, cfg.Checks())
 	}
-	if cfg.Checks[0].Kind != KindDNS || cfg.Checks[0].Server != "127.0.0.11" || cfg.Checks[0].Query != "web" || cfg.Checks[1].Kind != KindHTTP || !cfg.Checks[1].Liveness {
-		t.Fatalf("checks = %+v", cfg.Checks)
+	if cfg.Checks()[0].Kind != KindDNS || cfg.Checks()[0].Server != "127.0.0.11" || cfg.Checks()[0].Query != "web" || cfg.Checks()[1].Kind != KindHTTP || !cfg.Checks()[1].Liveness {
+		t.Fatalf("checks = %+v", cfg.Checks())
+	}
+	if cfg.Targets[3].Pinged() || cfg.Targets[4].Pinged() {
+		t.Fatalf("standalone checks were pinged: %+v %+v", cfg.Targets[3].Ping, cfg.Targets[4].Ping)
 	}
 }
 
@@ -544,7 +547,7 @@ func TestTargetRejects(t *testing.T) {
 		`{"ping":{"count":101,"period":"200ms","timeout":"500ms"}}`,
 		`{"ping":{"count":-1,"period":"200ms","timeout":"500ms"}}`,
 		`{"targets":[{"name":"a","address":"192.0.2.1","downAfter":1,"upAfter":1},{"name":"a","address":"192.0.2.2","downAfter":1,"upAfter":1}]}`,
-		`{"targets":[{"name":"","address":"192.0.2.1"}]}`,
+		`{"targets":[{"name":"","address":""}]}`,
 		`{"targets":[{"name":"a","address":"-bad"}]}`,
 		`{"targets":[{"name":"a","address":"192.0.2.1","latency":{"warn":10,"critical":1}}]}`,
 	}
@@ -745,8 +748,8 @@ func TestValidateAndMarshalLeaveCallerUnchanged(t *testing.T) {
 		if sw.SSH == nil || sw.SSH.Port != DefaultSSHPort || sw.SSH.Timeout != DefaultSSHTimeout || sw.SSH.SMART == nil || sw.SSH.SMART.Interval != DefaultSMARTInterval {
 			t.Fatalf("ssh = %#v", sw.SSH)
 		}
-		if loaded.Checks[0].Display != DisplayStatus || loaded.Checks[0].Method != DefaultHTTPMethod || len(loaded.Checks[0].Status) != 1 || loaded.Checks[0].Status[0] != 200 {
-			t.Fatalf("check = %#v", loaded.Checks[0])
+		if loaded.Checks()[0].Display != DisplayStatus || loaded.Checks()[0].Method != DefaultHTTPMethod || len(loaded.Checks()[0].Status) != 1 || loaded.Checks()[0].Status[0] != 200 {
+			t.Fatalf("check = %#v", loaded.Checks()[0])
 		}
 		bundle, err := MarshalBundle(Bundle{Config: cfg})
 		if err != nil {
@@ -780,11 +783,6 @@ func TestValidateAndMarshalLeaveCallerUnchanged(t *testing.T) {
 func callerOwnedConfig() Config {
 	cfg := Default()
 	cfg.KeyStore.Keys = []KeyRef{{ID: "edge"}}
-	cfg.Checks = []Check{{
-		Name: "web",
-		Kind: KindHTTP,
-		URL:  "https://example.com/health",
-	}}
 	cfg.Targets = []Target{
 		{
 			Name:    "gw",
@@ -807,6 +805,11 @@ func callerOwnedConfig() Config {
 			},
 		},
 	}
+	cfg.SetCheck(Check{
+		Name: "web",
+		Kind: KindHTTP,
+		URL:  "https://example.com/health",
+	})
 	return cfg
 }
 
@@ -826,7 +829,7 @@ func assertCallerUntouched(t *testing.T, cfg Config, snmp *SNMP, sshCfg *SSH, sm
 	if sshCfg.Port != 0 || sshCfg.Timeout != "" || smart.Interval != "" {
 		t.Fatalf("ssh defaults written: %#v smart %#v", sshCfg, smart)
 	}
-	check := cfg.Checks[0]
+	check := cfg.Checks()[0]
 	if check.Display != "" || check.Status != nil || check.Method != "" || check.Timeout != "" || check.DownAfter != 0 || check.UpAfter != 0 {
 		t.Fatalf("check defaults written: %#v", check)
 	}
@@ -1121,7 +1124,7 @@ func TestDependsOn(t *testing.T) {
 }
 `
 		_, err := Unmarshal([]byte(body))
-		if err == nil || !strings.Contains(err.Error(), "matches more than one target") {
+		if err == nil || !strings.Contains(err.Error(), `duplicate address 192.0.2.1 on "gw-a" and "gw-b"`) {
 			t.Fatalf("error %v", err)
 		}
 	})

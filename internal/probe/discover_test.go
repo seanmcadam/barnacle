@@ -242,8 +242,8 @@ func TestProbeIPv6HTTPURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(next.Checks) != 2 || next.Checks[0].URL != "http://[2001:db8::1]/" || next.Checks[1].URL != "http://[2001:db8::1]:8080/" {
-		t.Fatalf("checks %+v", next.Checks)
+	if len(next.Checks()) != 2 || next.Checks()[0].URL != "http://[2001:db8::1]/" || next.Checks()[1].URL != "http://[2001:db8::1]:8080/" {
+		t.Fatalf("checks %+v", next.Checks())
 	}
 }
 

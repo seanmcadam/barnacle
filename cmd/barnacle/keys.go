@@ -51,7 +51,7 @@ func openRuntimeKeys(cfg config.Config, path string, logger *log.Logger) (keysto
 			logger.Printf("ssh key %s not loaded", target.SSH.KeyID)
 		}
 		slots.Put(ssh.Slot{
-			Target: target.Name,
+			Target: target.ScheduleName(),
 			KeyID:  target.SSH.KeyID,
 			Signer: signer,
 			Pinned: target.SSH.HostKey,

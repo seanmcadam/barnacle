@@ -289,7 +289,7 @@ func (s *Server) removeKey(id string) error {
 	cfg := s.config()
 	for _, target := range cfg.Targets {
 		if target.SSH != nil && target.SSH.KeyID == id {
-			return errors.New("web: key is used by " + target.Name)
+			return errors.New("web: key is used by " + target.ScheduleName())
 		}
 	}
 	// Drop the id from the config before deleting the key file. updateConfig

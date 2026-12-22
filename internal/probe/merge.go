@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/preflight"
 )
 
@@ -33,7 +34,7 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 	th := setOf(thresholds)
 	byName := map[string]int{}
 	for i, target := range next.Targets {
-		byName[target.Name] = i
+		byName[target.ScheduleName()] = i
 	}
 	for _, sug := range suggestions {
 		if _, ok := want[sug.ID]; !ok {
@@ -65,8 +66,12 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 			mergeTarget(&next.Targets[idx], target)
 			continue
 		}
+		if idx, ok := targetByAddress(&next, target.Address); ok {
+			mergeTarget(&next.Targets[idx], target)
+			continue
+		}
 		next.Targets = append(next.Targets, target)
-		byName[target.Name] = len(next.Targets) - 1
+		byName[target.ScheduleName()] = len(next.Targets) - 1
 	}
 	// Marshal fills defaults on a detached copy, so a failure leaves both
 	// cfg and this local next untouched. Unmarshal returns that prepared
@@ -97,18 +102,44 @@ func setOf(values []string) map[string]struct{} {
 }
 
 func addCheck(cfg *config.Config, check config.Check) error {
-	for _, existing := range cfg.Checks {
+	for _, existing := range cfg.Checks() {
 		if existing.Name == check.Name {
 			return fmt.Errorf("probe: check %s already exists", check.Name)
 		}
 	}
 	for _, target := range cfg.Targets {
-		if target.Name == check.Name {
+		if target.ScheduleName() == check.Name {
 			return fmt.Errorf("probe: check %s already exists", check.Name)
 		}
 	}
-	cfg.Checks = append(cfg.Checks, check)
+	cfg.SetCheck(check)
 	return nil
+}
+
+// targetByAddress finds a unit with the same literal address.
+// Hostnames are not resolved. The first match is the one probe settings
+// fold into, so a second suggestion does not create a second unit.
+func targetByAddress(cfg *config.Config, address string) (int, bool) {
+	for i, target := range cfg.Targets {
+		if sameLiteral(target.Address, address) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func sameLiteral(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	ai, aerr := model.CanonicalIP(a)
+	bi, berr := model.CanonicalIP(b)
+	return aerr == nil && berr == nil && ai == bi
 }
 
 // ApplyDisplay copies suggestions. An id mapped to graph sets that

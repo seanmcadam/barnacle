@@ -223,7 +223,7 @@ func (s *Server) blankPreflight() preflightPage {
 func (s *Server) saveSSH(form preflightForm, pin string) error {
 	return s.updateConfig(func(cfg *config.Config) error {
 		for i := range cfg.Targets {
-			if cfg.Targets[i].Name != form.Name {
+			if cfg.Targets[i].ScheduleName() != form.Name {
 				continue
 			}
 			cfg.Targets[i].Address = form.Address

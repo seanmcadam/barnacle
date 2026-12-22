@@ -37,6 +37,18 @@ copies of the active file are kept in `config/history/` (twenty files).
 Restore one from the editor. `dev.sh restart` still reloads the process
 after you replace the active file by hand.
 
+Each target is one entry, keyed by its address. Ping, SNMP, SSH, and
+the DNS and HTTP checks for that address live on the entry. `name` is
+optional; when it is missing, the address is the name used by
+`/device` URLs, the scheduler, and logs. `dependsOn` is one canonical
+IP and is omitted when there is no parent. A unit that is not pinged
+stores `"ping": false`. Homepage graph groups live in `homeGraphs`.
+Host stats, Starlink, syslog, retention, and the trap listener stay
+top-level. A `v0.2.0` file with separate `targets` and `checks` still
+loads. Loading does not rewrite the file. The next save writes the
+per-IP shape. Two entries with the same canonical IP are rejected.
+Hostnames are not looked up while the file is loaded.
+
 `barnacle check` validates one file and does not create it, open the
 store, or start collectors. `scripts/dev.sh` runs that command in the
 image built from this tree, so the check matches the binary that will

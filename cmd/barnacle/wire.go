@@ -74,23 +74,28 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 	if err != nil {
 		return 0, nil, nil, nil, err
 	}
-	cols := make([]collect.Collector, 0, len(cfg.Targets)+len(cfg.Checks)+len(cfg.Starlink)+1)
-	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(cfg.Checks)+len(cfg.Starlink)+1)
+	checks := cfg.Checks()
+	cols := make([]collect.Collector, 0, len(cfg.Targets)+len(checks)+len(cfg.Starlink)+1)
+	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(checks)+len(cfg.Starlink)+1)
 	parents := cfg.Parents()
 	for _, target := range cfg.Targets {
-		pingCol, err := ping.New(ping.Options{
-			Name:    target.Name,
-			Address: target.Address,
-			Count:   count,
-			Period:  period,
-			Timeout: timeout,
-			Pinger:  pinger,
-			Clock:   clk,
-		})
-		if err != nil {
-			return 0, nil, nil, nil, err
+		name := target.ScheduleName()
+		var parts []collect.Collector
+		if target.Pinged() {
+			pingCol, err := ping.New(ping.Options{
+				Name:    name,
+				Address: target.Address,
+				Count:   count,
+				Period:  period,
+				Timeout: timeout,
+				Pinger:  pinger,
+				Clock:   clk,
+			})
+			if err != nil {
+				return 0, nil, nil, nil, err
+			}
+			parts = append(parts, pingCol)
 		}
-		parts := []collect.Collector{pingCol}
 		if target.SNMP != nil {
 			snmpCol, err := snmpCollector(target, dialer, clk)
 			if err != nil {
@@ -112,19 +117,22 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 				parts = append(parts, smartCol)
 			}
 		}
-		col := joinCollectors(target.Name, parts...)
+		if len(parts) == 0 {
+			continue
+		}
+		col := joinCollectors(name, parts...)
 		if target.SSH != nil {
 			copied := target
-			col = &recheck{name: target.Name, inner: col, log: logger, run: func(ctx context.Context) {
+			col = &recheck{name: name, inner: col, log: logger, run: func(ctx context.Context) {
 				runPreflight(ctx, logger, copied, slots, runner)
 			}}
 		}
 		cols = append(cols, col)
 		policy := policyFor(target)
-		policy.Parent = parents[target.Name]
-		policies[target.Name] = policy
+		policy.Parent = parents[name]
+		policies[name] = policy
 	}
-	for _, check := range cfg.Checks {
+	for _, check := range checks {
 		col, err := checkCollector(check, clk)
 		if err != nil {
 			return 0, nil, nil, nil, err
@@ -167,8 +175,12 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 //
 // When the gate succeeds, including a reachable burst with partial loss,
 // the remaining parts run in the order they were joined: SNMP, then SSH,
-// then SMART. Every target is pinged. There is no opt-out for a target
-// that blocks ICMP, so a failed ping skips its later checks.
+// then SMART. A unit with ping omitted or true is pinged. There is no
+// opt-out for a target that blocks ICMP, so a failed ping skips its later
+// SNMP and SSH checks. HTTP and DNS checks are not parts of this join.
+// They keep their own collectors and still run when ping fails. A unit
+// stored with ping false has no ping part; its SNMP or SSH, if any, run
+// without that gate.
 func joinCollectors(name string, parts ...collect.Collector) collect.Collector {
 	if len(parts) == 1 {
 		return parts[0]
@@ -251,14 +263,14 @@ func runPreflight(ctx context.Context, logger *log.Logger, target config.Target,
 	if target.SSH == nil || slots == nil || runner == nil || logger == nil {
 		return
 	}
-	slot, ok := slots.Get(target.Name)
+	slot, ok := slots.Get(target.ScheduleName())
 	if !ok || slot.Signer == nil {
-		logger.Printf("preflight %s: key is not loaded", target.Name)
+		logger.Printf("preflight %s: key is not loaded", target.ScheduleName())
 		return
 	}
 	pub, err := sshPublic(slot.Signer)
 	if err != nil {
-		logger.Printf("preflight %s: %v", target.Name, err)
+		logger.Printf("preflight %s: %v", target.ScheduleName(), err)
 		return
 	}
 	report, err := preflight.Run(ctx, runner, preflight.Request{
@@ -274,12 +286,12 @@ func runPreflight(ctx context.Context, logger *log.Logger, target config.Target,
 		Timeout: 15 * time.Second,
 	})
 	if err != nil {
-		logger.Printf("preflight %s: %v", target.Name, err)
+		logger.Printf("preflight %s: %v", target.ScheduleName(), err)
 		return
 	}
 	for _, check := range report.Checks {
 		if check.Status == preflight.StatusFail || check.Status == preflight.StatusWarn {
-			logger.Printf("preflight %s %s %s: %s", target.Name, check.Name, check.Status, check.Detail)
+			logger.Printf("preflight %s %s %s: %s", target.ScheduleName(), check.Name, check.Status, check.Detail)
 		}
 	}
 }
@@ -294,7 +306,7 @@ func sshCollector(target config.Target, slots *ssh.Slots, runner ssh.Runner, clk
 		return nil, err
 	}
 	return ssh.New(ssh.Options{
-		Name: target.Name, Address: target.Address, Port: target.SSH.Port,
+		Name: target.ScheduleName(), Address: target.Address, Port: target.SSH.Port,
 		User: target.SSH.User, Profile: target.SSH.Profile, Timeout: timeout,
 		Slots: slots, Runner: runner, Clock: clk,
 	})
@@ -314,7 +326,7 @@ func smartCollector(target config.Target, slots *ssh.Slots, runner ssh.Runner, c
 		temp = &alert.Threshold{Warn: target.SSH.SMART.Temperature.Warn, Critical: target.SSH.SMART.Temperature.Critical}
 	}
 	return smart.New(smart.Options{
-		Name: target.Name, Address: target.Address, Port: target.SSH.Port,
+		Name: target.ScheduleName(), Address: target.Address, Port: target.SSH.Port,
 		User: target.SSH.User, Profile: target.SSH.Profile, Timeout: timeout,
 		Interval: interval, Temperature: temp, Slots: slots, Runner: runner, Clock: clk,
 	})
@@ -330,7 +342,7 @@ func snmpCollector(target config.Target, dialer snmp.Dialer, clk clock.Clock) (*
 		ifaces[i] = snmp.Iface{Name: iface.Name, Index: iface.Index}
 	}
 	return snmp.New(snmp.Options{
-		Name: target.Name,
+		Name: target.ScheduleName(),
 		Target: snmp.Target{
 			Address:      target.Address,
 			Port:         uint16(target.SNMP.Port),
@@ -628,7 +640,7 @@ func trapDevices(cfg config.Config) []trap.Device {
 		if target.SNMP == nil {
 			continue
 		}
-		dev := trap.Device{Name: target.Name, Address: target.Address}
+		dev := trap.Device{Name: target.ScheduleName(), Address: target.Address}
 		for _, iface := range target.SNMP.Interfaces {
 			dev.Ifaces = append(dev.Ifaces, trap.Iface{Name: iface.Name, Index: iface.Index})
 		}

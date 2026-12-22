@@ -86,19 +86,19 @@
 
 <section>
 <h2>Targets</h2>
-{{range .Config.Targets}}
+{{range .Config.Targets}}{{if .Pinged}}
 <form method="post" action="/config/target/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="name" value="{{.Name}}">
-<p>{{.Name}} {{.Address}} {{.Display}}{{range $i, $m := .UplinkMetrics}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.Name}}">Edit</a> <button type="submit">Delete</button></p>
+<input type="hidden" name="name" value="{{.ScheduleName}}">
+<p>{{.ScheduleName}} {{.Address}} {{.Display}}{{range $i, $m := .UplinkMetrics}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.ScheduleName}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
-{{end}}
+{{end}}{{end}}
 <h3>Add or replace a target</h3>
-{{if .Form.Name}}<p>Replacing {{.Form.Name}}.</p>{{end}}
+{{if .Form.OrigName}}<p>Replacing {{.Form.OrigName}}.</p>{{end}}
 <form method="post" action="/config/target">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Form.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.OrigName}}">{{end}}
-<label>Name <input name="name" value="{{.Form.Name}}" required></label>
+<label>Name <input name="name" value="{{.Form.Name}}"></label>
 <label>Address <input name="address" value="{{.Form.Address}}" required></label>
 <label>Display
 <select name="display">
