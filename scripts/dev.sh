@@ -1292,18 +1292,75 @@ add_snmp() {
   add_target "$name" "$addr" "$snmp"
 }
 
+check_address() {
+  # $1 is one compact check object. Prints the DNS server or HTTP host.
+  printf '%s\n' "$1" | awk '
+    {
+      if (match($0, /"server":"[^"]*"/)) {
+        s = substr($0, RSTART, RLENGTH)
+        sub(/^"server":"/, "", s)
+        sub(/"$/, "", s)
+        print s
+        exit
+      }
+      if (match($0, /"url":"[^"]*"/)) {
+        s = substr($0, RSTART, RLENGTH)
+        sub(/^"url":"/, "", s)
+        sub(/"$/, "", s)
+        sub(/^https?:\/\//, "", s)
+        sub(/\/.*$/, "", s)
+        sub(/\?.*$/, "", s)
+        if (s ~ /^\[/) {
+          sub(/^\[/, "", s)
+          sub(/\].*$/, "", s)
+        } else {
+          sub(/:.*$/, "", s)
+        }
+        print s
+      }
+    }
+  '
+}
+
+checks_for() {
+  want=$1
+  out=
+  if [ -f "$work/checks" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] || continue
+      addr=$(check_address "$line")
+      if [ "$addr" = "$want" ]; then
+        if [ -z "$out" ]; then
+          out=$line
+        else
+          out="${out},${line}"
+        fi
+        printf '%s\n' "$line" >> "$work/checks.used"
+      fi
+    done < "$work/checks"
+  fi
+  printf '%s' "$out"
+}
+
 emit_targets() {
   out=
+  : > "$work/checks.used"
   if [ -f "$work/targets" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       [ -n "$line" ] || continue
       split_target "$line"
+      nested=$(checks_for "$a")
       if [ -n "$s" ]; then
-        obj=$(printf '{"name":"%s","address":"%s","snmp":%s}' \
+        obj=$(printf '{"name":"%s","address":"%s","snmp":%s' \
           "$(json_quote "$n")" "$(json_quote "$a")" "$s")
       else
-        obj=$(printf '{"name":"%s","address":"%s"}' \
+        obj=$(printf '{"name":"%s","address":"%s"' \
           "$(json_quote "$n")" "$(json_quote "$a")")
+      fi
+      if [ -n "$nested" ]; then
+        obj=$(printf '%s,"checks":[%s]}' "$obj" "$nested")
+      else
+        obj="${obj}}"
       fi
       if [ -z "$out" ]; then
         out=$obj
@@ -1311,6 +1368,23 @@ emit_targets() {
         out="${out},${obj}"
       fi
     done < "$work/targets"
+  fi
+  if [ -f "$work/checks" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] || continue
+      if [ -f "$work/checks.used" ] && grep -F -x -q -- "$line" "$work/checks.used"; then
+        continue
+      fi
+      addr=$(check_address "$line")
+      extra=$(checks_for "$addr")
+      obj=$(printf '{"address":"%s","ping":false,"checks":[%s]}' \
+        "$(json_quote "$addr")" "$extra")
+      if [ -z "$out" ]; then
+        out=$obj
+      else
+        out="${out},${obj}"
+      fi
+    done < "$work/checks"
   fi
   printf '%s' "$out"
 }
@@ -1447,8 +1521,8 @@ config_new() {
   if [ "$with_host" = 1 ]; then
     host_frag='"host":{"enabled":true,"proc":"/host/proc","sys":"/host/sys"},'
   fi
-  printf '{"storagePath":"/data",%s"checks":[%s],"targets":[%s]}\n' \
-    "$host_frag" "$(join_lines "$work/checks")" "$(emit_targets)" \
+  printf '{"storagePath":"/data",%s"targets":[%s]}\n' \
+    "$host_frag" "$(emit_targets)" \
     > "$work/raw.json"
   ensure_dirs
   require_image

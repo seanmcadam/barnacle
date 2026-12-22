@@ -53,22 +53,24 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 			if _, ok := th[sug.ThresholdID()]; ok {
 				applyCheckThreshold(&check)
 			}
-			if err := addCheck(&next, check); err != nil {
-				return config.Config{}, err
-			}
+			addCheck(&next, check)
 			continue
 		}
 		target := sug.Target
+		wantThreshold := false
 		if _, ok := th[sug.ThresholdID()]; ok {
-			applyTargetThreshold(&target, sug.Kind)
+			wantThreshold = true
 		}
 		if idx, ok := byName[target.Name]; ok {
-			mergeTarget(&next.Targets[idx], target)
+			mergeTarget(&next.Targets[idx], target, sug.Kind, wantThreshold)
 			continue
 		}
 		if idx, ok := targetByAddress(&next, target.Address); ok {
-			mergeTarget(&next.Targets[idx], target)
+			mergeTarget(&next.Targets[idx], target, sug.Kind, wantThreshold)
 			continue
+		}
+		if wantThreshold {
+			applyTargetThreshold(&target, sug.Kind)
 		}
 		next.Targets = append(next.Targets, target)
 		byName[target.ScheduleName()] = len(next.Targets) - 1
@@ -101,19 +103,33 @@ func setOf(values []string) map[string]struct{} {
 	return out
 }
 
-func addCheck(cfg *config.Config, check config.Check) error {
-	for _, existing := range cfg.Checks() {
-		if existing.Name == check.Name {
-			return fmt.Errorf("probe: check %s already exists", check.Name)
-		}
-	}
-	for _, target := range cfg.Targets {
-		if target.ScheduleName() == check.Name {
-			return fmt.Errorf("probe: check %s already exists", check.Name)
-		}
+func addCheck(cfg *config.Config, check config.Check) {
+	if checkAlreadyPresent(cfg, check) {
+		return
 	}
 	cfg.SetCheck(check)
-	return nil
+}
+
+func checkAlreadyPresent(cfg *config.Config, check config.Check) bool {
+	for _, existing := range cfg.Checks() {
+		if existing.Name == check.Name {
+			return true
+		}
+		if existing.Kind != check.Kind {
+			continue
+		}
+		switch check.Kind {
+		case config.KindHTTP:
+			if existing.URL != "" && existing.URL == check.URL {
+				return true
+			}
+		case config.KindDNS:
+			if existing.Server == check.Server && existing.Query == check.Query && existing.Type == check.Type {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // targetByAddress finds a unit with the same literal address.
@@ -163,27 +179,49 @@ func ApplyDisplay(suggestions []Suggestion, display map[string]string) []Suggest
 	return out
 }
 
-func mergeTarget(dst *config.Target, src config.Target) {
+func mergeTarget(dst *config.Target, src config.Target, kind string, wantThreshold bool) {
 	if dst.Address == "" {
 		dst.Address = src.Address
 	}
-	if src.Display == config.DisplayGraph {
+	if dst.Name == "" && src.Name != "" && src.Name != dst.Address {
+		dst.Name = src.Name
+	}
+	if src.Pinged() && !dst.Pinged() && (kind == "ping" || kind == "snmp" || kind == "ssh" || kind == "starlink") {
+		dst.Ping = nil
+	}
+	if src.Display == config.DisplayGraph && dst.Display != config.DisplayGraph {
 		dst.Display = config.DisplayGraph
 	}
 	if len(dst.UplinkMetrics) == 0 && len(src.UplinkMetrics) > 0 {
 		dst.UplinkMetrics = append([]string(nil), src.UplinkMetrics...)
 	}
-	if src.Latency != nil {
-		dst.Latency = src.Latency
+	if wantThreshold {
+		if dst.Latency == nil {
+			applyTargetThreshold(dst, kind)
+		} else if kind == "snmp" {
+			applyMissingSNMPThreshold(dst)
+		}
 	}
-	if src.Loss != nil {
-		dst.Loss = src.Loss
-	}
-	if src.SNMP != nil {
-		dst.SNMP = src.SNMP
+	if src.SNMP != nil && dst.SNMP == nil {
+		copied := *src.SNMP
+		dst.SNMP = &copied
+		if wantThreshold {
+			applyTargetThreshold(dst, "snmp")
+		}
 	}
 	if src.SSH != nil {
 		mergeSSH(dst, src.SSH)
+	}
+}
+
+func applyMissingSNMPThreshold(target *config.Target) {
+	if target.SNMP == nil {
+		return
+	}
+	for i := range target.SNMP.Interfaces {
+		if target.SNMP.Interfaces[i].Bandwidth == nil {
+			target.SNMP.Interfaces[i].Bandwidth = &config.Threshold{Warn: bwWarn, Critical: bwCrit}
+		}
 	}
 }
 

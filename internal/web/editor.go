@@ -23,20 +23,22 @@ import (
 const maxUpload = 1 << 20
 
 type configView struct {
-	Title        string
-	Error        string
-	Notice       string
-	Restart      []string
-	CSRF         string
-	Warning      string
-	SyslogOn     bool
-	TrapsOn      bool
-	Config       config.Config
-	History      []config.Revision
-	Named        []string
-	Keys         []string
-	Form         targetForm
-	StarlinkForm starlinkForm
+	Title          string
+	Error          string
+	Notice         string
+	Restart        []string
+	CSRF           string
+	Warning        string
+	SyslogOn       bool
+	TrapsOn        bool
+	Config         config.Config
+	History        []config.Revision
+	Named          []string
+	Keys           []string
+	Targets        []targetRow
+	Form           targetForm
+	StarlinkForm   starlinkForm
+	HomeGraphsJSON string
 }
 
 type starlinkForm struct {
@@ -53,20 +55,107 @@ type starlinkForm struct {
 	MapInterval     string
 }
 
-// targetForm is the add-or-replace target form. Uplink follows
+// targetForm is the add-or-replace form for one address. Uplink follows
 // config.UplinkMin, UplinkAvg, UplinkMax, and UplinkLoss.
 type targetForm struct {
-	Name            string
-	OrigName        string
-	Address         string
-	Display         string
-	DownAfter       string
-	UpAfter         string
-	LatencyWarn     string
-	LatencyCritical string
-	LossWarn        string
-	LossCritical    string
-	Uplink          []boxView
+	Name                string
+	OrigName            string
+	Address             string
+	DependsOn           string
+	Display             string
+	DownAfter           string
+	UpAfter             string
+	LatencyWarn         string
+	LatencyCritical     string
+	LossWarn            string
+	LossCritical        string
+	UnreachableWarn     string
+	UnreachableCritical string
+	Uplink              []boxView
+	Ping                bool
+	Parents             []parentOption
+	SNMPOn              bool
+	SNMPVersion         string
+	Community           string
+	SNMPPort            string
+	SNMPUser            string
+	AuthProtocol        string
+	PrivProtocol        string
+	SNMPTimeout         string
+	SNMPRetries         string
+	Interfaces          []ifaceForm
+	SSHOn               bool
+	SSHUser             string
+	SSHPort             string
+	KeyID               string
+	Profile             string
+	HostKey             string
+	From                string
+	SSHTimeout          string
+	WarnAck             bool
+	SMART               bool
+	SmartInterval       string
+	TempWarn            string
+	TempCritical        string
+	Checks              []config.Check
+	CheckForm           checkForm
+}
+
+type parentOption struct {
+	Value string
+	Label string
+	On    bool
+}
+
+type ifaceForm struct {
+	Name        string
+	Index       string
+	In          bool
+	Out         bool
+	BWWarn      string
+	BWCritical  string
+	ErrWarn     string
+	ErrCritical string
+}
+
+type checkForm struct {
+	OrigName     string
+	Name         string
+	Kind         string
+	Server       string
+	Query        string
+	Type         string
+	Expected     string
+	URL          string
+	Method       string
+	Status       string
+	Display      string
+	Timeout      string
+	DownAfter    string
+	UpAfter      string
+	Liveness     bool
+	Follow       bool
+	SkipVerify   bool
+	MatchKind    string
+	MatchExpr    string
+	SlowWarn     string
+	SlowCritical string
+	CertWarn     string
+	CertCritical string
+}
+
+// targetRow is one address on the config page. Key is the schedule name,
+// which is the address when the entry has no name.
+type targetRow struct {
+	Key       string
+	EditQuery string
+	Label     string
+	Address   string
+	Display   string
+	DependsOn string
+	Pinged    bool
+	Uplink    []string
+	Checks    []config.Check
 }
 
 type saveBody struct {
@@ -110,8 +199,10 @@ func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText stri
 	for _, key := range cfg.KeyStore.Keys {
 		view.Keys = append(view.Keys, key.ID)
 	}
-	view.Form = targetFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("edit")))
+	view.Targets = targetRows(cfg)
+	view.Form = targetFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("edit")), strings.TrimSpace(r.URL.Query().Get("check")))
 	view.StarlinkForm = starlinkFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("starlink")))
+	view.HomeGraphsJSON = homeGraphsJSON(cfg.HomeGraphs)
 	return view
 }
 
@@ -134,27 +225,181 @@ func starlinkFormFrom(cfg config.Config, name string) starlinkForm {
 	return form
 }
 
-func targetFormFrom(cfg config.Config, name string) targetForm {
-	form := targetForm{Uplink: uplinkBoxes(nil)}
+func targetRows(cfg config.Config) []targetRow {
+	out := make([]targetRow, 0, len(cfg.Targets))
+	for _, target := range cfg.Targets {
+		key := target.ScheduleName()
+		label := strings.TrimSpace(target.Name)
+		if label == "" {
+			label = target.Address
+		}
+		out = append(out, targetRow{
+			Key: key, EditQuery: url.QueryEscape(key), Label: label,
+			Address: target.Address, Display: target.Display, DependsOn: target.DependsOn,
+			Pinged: target.Pinged(), Uplink: target.UplinkMetrics, Checks: target.Checks,
+		})
+	}
+	return out
+}
+
+func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
+	form := targetForm{
+		Uplink:     uplinkBoxes(nil),
+		Ping:       true,
+		Parents:    parentOptions(cfg, "", ""),
+		Interfaces: []ifaceForm{{Name: "eth0"}},
+		Profile:    config.ProfileLinux,
+		CheckForm:  checkForm{Kind: config.KindDNS},
+	}
 	if name == "" {
+		if checkName != "" {
+			form.CheckForm = checkFormFrom(cfg, checkName)
+		}
 		return form
 	}
 	for _, target := range cfg.Targets {
-		if target.Name != name {
+		if target.ScheduleName() != name {
 			continue
 		}
 		form.Name = target.Name
 		form.OrigName = target.ScheduleName()
 		form.Address = target.Address
+		form.DependsOn = target.DependsOn
 		form.Display = target.Display
 		form.DownAfter = strconv.Itoa(target.DownAfter)
 		form.UpAfter = strconv.Itoa(target.UpAfter)
 		form.LatencyWarn, form.LatencyCritical = formatThreshold(target.Latency)
 		form.LossWarn, form.LossCritical = formatThreshold(target.Loss)
+		form.UnreachableWarn, form.UnreachableCritical = formatThreshold(target.Unreachable)
 		form.Uplink = uplinkBoxes(target.UplinkMetrics)
+		form.Ping = target.Pinged()
+		form.Parents = parentOptions(cfg, target.ScheduleName(), target.DependsOn)
+		form.Checks = target.Checks
+		form.CheckForm = checkForm{Kind: config.KindHTTP, Server: target.Address, URL: "https://" + target.Address + "/"}
+		if target.SNMP != nil {
+			form.SNMPOn = true
+			form.SNMPVersion = target.SNMP.Version
+			form.Community = target.SNMP.Community
+			form.SNMPPort = strconv.Itoa(target.SNMP.Port)
+			form.SNMPUser = target.SNMP.User
+			form.AuthProtocol = target.SNMP.AuthProtocol
+			form.PrivProtocol = target.SNMP.PrivProtocol
+			form.SNMPTimeout = target.SNMP.Timeout
+			form.SNMPRetries = strconv.Itoa(target.SNMP.Retries)
+			form.Interfaces = ifaceForms(target.SNMP.Interfaces)
+		}
+		if target.SSH != nil {
+			form.SSHOn = true
+			form.SSHUser = target.SSH.User
+			form.SSHPort = strconv.Itoa(target.SSH.Port)
+			form.KeyID = target.SSH.KeyID
+			form.Profile = target.SSH.Profile
+			form.HostKey = target.SSH.HostKey
+			form.From = target.SSH.From
+			form.SSHTimeout = target.SSH.Timeout
+			form.WarnAck = target.SSH.WarnAck
+			if target.SSH.SMART != nil {
+				form.SMART = target.SSH.SMART.Enabled
+				form.SmartInterval = target.SSH.SMART.Interval
+				form.TempWarn, form.TempCritical = formatThreshold(target.SSH.SMART.Temperature)
+			}
+		}
+		if checkName != "" {
+			form.CheckForm = checkFormFrom(cfg, checkName)
+		}
 		return form
 	}
+	if checkName != "" {
+		form.CheckForm = checkFormFrom(cfg, checkName)
+	}
 	return form
+}
+
+func ifaceForms(ifaces []config.Interface) []ifaceForm {
+	out := make([]ifaceForm, 0, len(ifaces)+1)
+	for _, iface := range ifaces {
+		row := ifaceForm{Name: iface.Name}
+		if iface.Index != 0 {
+			row.Index = strconv.Itoa(iface.Index)
+		}
+		for _, metric := range iface.Metrics {
+			if metric == config.IfaceIn {
+				row.In = true
+			}
+			if metric == config.IfaceOut {
+				row.Out = true
+			}
+		}
+		row.BWWarn, row.BWCritical = formatThreshold(iface.Bandwidth)
+		row.ErrWarn, row.ErrCritical = formatThreshold(iface.Errors)
+		out = append(out, row)
+	}
+	out = append(out, ifaceForm{})
+	return out
+}
+
+func checkFormFrom(cfg config.Config, name string) checkForm {
+	form := checkForm{Kind: config.KindDNS}
+	check, ok := findCheck(&cfg, name)
+	if !ok {
+		return form
+	}
+	form = checkForm{
+		OrigName: check.Name, Name: check.Name, Kind: check.Kind,
+		Server: check.Server, Query: check.Query, Type: check.Type, Expected: check.Expected,
+		URL: check.URL, Method: check.Method, Display: check.Display,
+		Timeout: check.Timeout, DownAfter: strconv.Itoa(check.DownAfter), UpAfter: strconv.Itoa(check.UpAfter),
+		Liveness: check.Liveness, Follow: check.FollowRedirects, SkipVerify: check.SkipVerify,
+	}
+	if len(check.Status) > 0 {
+		parts := make([]string, len(check.Status))
+		for i, code := range check.Status {
+			parts[i] = strconv.Itoa(code)
+		}
+		form.Status = strings.Join(parts, ",")
+	}
+	if check.Match != nil {
+		form.MatchKind = check.Match.Kind
+		form.MatchExpr = check.Match.Expr
+	}
+	form.SlowWarn, form.SlowCritical = formatThreshold(check.Slow)
+	if check.CertDays != nil {
+		form.CertWarn = strconv.FormatFloat(check.CertDays.Warn, 'f', -1, 64)
+		form.CertCritical = strconv.FormatFloat(check.CertDays.Critical, 'f', -1, 64)
+	}
+	return form
+}
+
+func parentOptions(cfg config.Config, self, current string) []parentOption {
+	out := []parentOption{{Value: "", Label: "none", On: current == ""}}
+	seen := map[string]bool{}
+	for _, target := range cfg.Targets {
+		if !target.Pinged() || target.ScheduleName() == self {
+			continue
+		}
+		ip, err := canonicalAddressIP(target.Address)
+		if err != nil || seen[ip] {
+			continue
+		}
+		seen[ip] = true
+		label := target.ScheduleName() + " (" + ip + ")"
+		out = append(out, parentOption{Value: ip, Label: label, On: current == ip})
+	}
+	if current != "" && !seen[current] {
+		out = append(out, parentOption{Value: current, Label: current, On: true})
+	}
+	return out
+}
+
+func homeGraphsJSON(graphs *config.HomeGraphs) string {
+	if graphs == nil {
+		return ""
+	}
+	data, err := json.MarshalIndent(graphs, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 func uplinkBoxes(selected []string) []boxView {
@@ -196,6 +441,10 @@ func (s *Server) configTraps(w http.ResponseWriter, r *http.Request) {
 	s.postSection(w, r, applyTraps)
 }
 
+func (s *Server) configHomeGraphs(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyHomeGraphs)
+}
+
 func (s *Server) configRule(w http.ResponseWriter, r *http.Request) {
 	s.postSection(w, r, applyRule)
 }
@@ -216,6 +465,12 @@ func (s *Server) configTarget(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		note, err := s.commit(r.Context(), func(cfg *config.Config) error {
+			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && target.Ping == nil {
+				target.Ping = prev.Ping
+			}
+			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && target.Checks == nil {
+				target.Checks = prev.Checks
+			}
 			return upsertTarget(cfg, target)
 		})
 		writeSave(w, note, err)

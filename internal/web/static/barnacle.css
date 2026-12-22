@@ -112,3 +112,12 @@ section.keybox { margin: 1rem 0; padding: 0.75rem 1rem; background: #fff; border
 form.selection { padding: 0.75rem 1rem 1.5rem; }
 form.selection fieldset { margin: 0.5rem 0; border: 1px solid var(--line); }
 p.note { margin: 0.5rem 1rem 0; }
+form.target-row, p.nested-check { overflow-wrap: anywhere; }
+p.nested-check { margin: 0.15rem 0 0.15rem 1rem; }
+textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+@media (max-width: 40rem) {
+  main.page section { padding: 0.6rem 0.7rem; }
+  form label { margin: 0.4rem 0; }
+  input, select, textarea, button { width: 100%; }
+  input[type="checkbox"] { width: auto; }
+}

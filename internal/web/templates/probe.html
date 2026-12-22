@@ -22,6 +22,7 @@
 </table>
 {{if .Report.Suggestions}}
 <h2>Suggestions</h2>
+<p>Checked items are merged into the existing entry for that address. A second apply does not duplicate them, and settings already saved are kept.</p>
 <form method="post" action="/probe/apply">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="token" value="{{$.Token}}">
@@ -31,7 +32,7 @@
 <legend>{{.Title}}</legend>
 <p>{{.Detail}}</p>
 {{if .Blocked}}<p class="error">{{.Blocked}}</p>{{end}}
-<label><input type="checkbox" name="suggestion" value="{{.ID}}" {{if .Blocked}}disabled{{end}}> Add</label>
+<label><input type="checkbox" name="suggestion" value="{{.ID}}" {{if .Blocked}}disabled{{end}}> Merge into this address</label>
 {{if not .Check}}
 <label>Display
 <select name="display.{{.ID}}">

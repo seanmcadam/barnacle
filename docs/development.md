@@ -132,27 +132,40 @@ scripts/dev.sh config import lan-backup lan.json
 
 `save` stores the active file under that name and overwrites it.
 `restore` validates the named file, makes it active, and restarts when
-the container is up. `import` only stores a named file. `export` writes
-one JSON file, or `-` for stdout. `config check` validates the active
-file, or a path you pass.
+the container is up. A named `v0.2.0` file still loads. Listing or
+restoring a name does not rewrite that named file. The next save of
+the active config, or `config save`, writes the per-IP shape. `import`
+only stores a named file. `export` writes one JSON file, or `-` for
+stdout. `config check` validates the active file, or a path you pass.
+`config new` writes one entry per address, with DNS and HTTP checks
+nested on the matching target. A check whose address is not a ping
+target becomes its own entry with `"ping": false`.
 
 ## Config editor
 
 Open `http://127.0.0.1:8080/config` (the same listen address as the rest
-of the UI). The page edits targets, SSH, SNMP, checks, host stats,
-syslog, traps, rules, the notifier, and the other sections. Save uses
-the same validation as `barnacle check`, then replaces the active file
+of the UI). The page lists one entry per address, including units that
+are not pinged and entries with no name. Editing an entry shows the
+optional name, address, parent (`dependsOn`), ping on or off, display,
+thresholds, SNMP and interfaces, SSH, and the DNS and HTTP checks on
+that address. An unnamed entry is edited and deleted by its address.
+Homepage graph groups are edited as JSON on the same page. A save still
+writes pretty-printed JSON. Deleting or re-addressing an entry that
+another target depends on, or that a `homeGraphs` series names, is
+refused and the error names those references. Save uses the same
+validation as `barnacle check`, then replaces the active file
 by writing a temporary file in the config directory and renaming it. A
 bind mount of the file alone, rather than the directory, still fails
 with the directory-mount error. Each different save keeps the previous
 bytes in `config/history/`. The page lists those revisions and can make
 one active again. Twenty revisions are kept.
 
-"Save active as name" writes `configs/<name>.json`. That is the directory
-`scripts/dev.sh config list` reads, mounted at `/configs` in the dev
-container. Restoring a name from the editor makes it the active file
-and applies it without restarting the container. `dev.sh config restore`
-still restarts.
+"Save active as name" writes `configs/<name>.json` in the per-IP shape.
+That is the directory `scripts/dev.sh config list` reads, mounted at
+`/configs` in the dev container. Restoring a name from the editor loads
+a current or `v0.2.0` file, makes it the active file, and applies it
+without restarting the container. The named file itself is left as it
+was until it is saved again. `dev.sh config restore` still restarts.
 
 Targets, checks, host stats, the ping burst, the poll interval, alert
 rules, and trap credentials apply on the next poll or the next packet.
@@ -168,10 +181,12 @@ need a host-key pin from `/preflight` before they can be saved. A
 preflight failure is not saved.
 
 `/probe` runs the discovery steps against a host or IP before anything
-is written. Checked suggestions are merged into the config. A second
-probe of the same host inside ten seconds is refused. A target
-suggestion, including Starlink, has a Display choice. Graph saves avg
-and loss on that target.
+is written. Checked suggestions are merged into the existing entry for
+that address, or into one new entry when none exists. Settings already
+saved on that entry are kept, and applying the same suggestions again
+does not duplicate them. A second probe of the same host inside ten
+seconds is refused. A target suggestion, including Starlink, has a
+Display choice. Graph saves avg and loss on that target.
 
 On the preflight page, Install key asks for a login user and a password.
 Those fields start empty. The password is used for one SSH session and
