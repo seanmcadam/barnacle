@@ -118,6 +118,10 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 			}
 		}
 		if len(parts) == 0 {
+			if ip := collect.LiteralIdentity(target.Address); ip != "" {
+				cols = append(cols, checkParentFor(target, ip))
+				policies[target.ScheduleName()] = collect.Policy{DownAfter: 1, UpAfter: 1}
+			}
 			continue
 		}
 		col := joinCollectors(name, parts...)
@@ -443,8 +447,8 @@ func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, err
 	switch check.Kind {
 	case config.KindDNS:
 		return dns.New(dns.Options{
-			Name:     check.CollectorName(),
-			Check:    check.Identity(),
+			Name:     check.Name,
+			Check:    check.Name,
 			Server:   check.Server,
 			Query:    check.Query,
 			Type:     check.Type,
@@ -460,8 +464,8 @@ func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, err
 			expr = check.Match.Expr
 		}
 		return httpcheck.New(httpcheck.Options{
-			Name:            check.CollectorName(),
-			Check:           check.Identity(),
+			Name:            check.Name,
+			Check:           check.Name,
 			URL:             check.URL,
 			Method:          check.Method,
 			Status:          check.Status,
@@ -487,7 +491,7 @@ func policyForCheck(check config.Check) collect.Policy {
 	id := monitorIdentity(host)
 	labels := []model.Label{
 		{Name: model.LabelTarget, Value: id},
-		{Name: model.LabelCheck, Value: check.Identity()},
+		{Name: model.LabelCheck, Value: check.Name},
 	}
 	if !check.Liveness {
 		policy.Metrics = append(policy.Metrics, collect.Metric{

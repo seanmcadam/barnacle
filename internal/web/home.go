@@ -196,10 +196,49 @@ func (s *Server) latestCheckSample(ctx context.Context, target, check, series st
 }
 
 func checkDisplayName(check config.Check) string {
-	if name := strings.TrimSpace(check.Name); name != "" {
-		return name
+	return strings.TrimSpace(check.Name)
+}
+
+func (s *Server) latestMonitorSample(ctx context.Context, monitor config.Monitor, key string, start, end time.Time) (model.Sample, bool, error) {
+	if monitor.Check == "" {
+		return s.latestSample(ctx, key, failSeries(monitor.Kind), start, end)
 	}
-	return check.Identity()
+	device, check, ok := model.SplitCheckTarget(key)
+	if !ok {
+		device, check = key, monitor.Check
+	}
+	return s.latestCheckSample(ctx, device, check, model.MetricProbeFail, start, end)
+}
+
+func findTargetByKey(s *Server, monitor config.Monitor) (config.Target, bool) {
+	ip := s.pageKey(monitor.Address)
+	for _, target := range s.config().Targets {
+		if s.pageKey(target.Address) == ip && ip != "" {
+			return target, true
+		}
+	}
+	return config.Target{}, false
+}
+
+func (s *Server) targetOpenOutage(ctx context.Context, target config.Target, key string) (time.Time, error) {
+	if key == "" {
+		return time.Time{}, nil
+	}
+	outages, err := s.store.ListOutages(ctx, key)
+	if err != nil {
+		return time.Time{}, err
+	}
+	start, _ := openOutageStart(outages)
+	for _, check := range target.Checks {
+		rows, err := s.store.ListOutages(ctx, model.CheckTarget(key, check.Name))
+		if err != nil {
+			return time.Time{}, err
+		}
+		if open, ok := openOutageStart(rows); ok && (start.IsZero() || open.Before(start)) {
+			start = open
+		}
+	}
+	return start, nil
 }
 
 // loadStatus is the status line without the bingo board. It still
@@ -247,7 +286,11 @@ func (s *Server) homeLights(ctx context.Context, cfg config.Config, now, sampleS
 			if err != nil {
 				return nil, nil, false, err
 			}
-			if start, ok := openOutageStart(outages); ok {
+			start, err := s.targetOpenOutage(ctx, target, key)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			if !start.IsZero() {
 				down[key] = start
 			}
 			if target.DependsOn != "" {
@@ -427,7 +470,7 @@ func (s *Server) targetChecks(ctx context.Context, target config.Target, key str
 			series = model.MetricDNSOK
 			failAt = 0
 		}
-		id := check.Identity()
+		id := check.Name
 		sample, ok, err := s.latestCheckSample(ctx, key, id, series, start, end)
 		if err != nil {
 			return nil, false, err
@@ -615,16 +658,29 @@ func (s *Server) gateInfo(ctx context.Context, monitors []config.Monitor) (gateI
 	down := make(map[string]time.Time)
 	depends := make(map[string]string)
 	for _, monitor := range monitors {
-		key := s.monitorKey(monitor)
+		key := s.pageKey(monitor.Address)
+		if monitor.Kind == config.KindHost {
+			key = s.monitorKey(monitor)
+		}
 		if key == "" {
 			continue
 		}
-		outages, err := s.store.ListOutages(ctx, key)
-		if err != nil {
-			return gateInfo{}, err
-		}
-		if start, ok := openOutageStart(outages); ok {
-			down[key] = start
+		if target, ok := findTargetByKey(s, monitor); ok {
+			start, err := s.targetOpenOutage(ctx, target, key)
+			if err != nil {
+				return gateInfo{}, err
+			}
+			if !start.IsZero() {
+				down[key] = start
+			}
+		} else {
+			outages, err := s.store.ListOutages(ctx, key)
+			if err != nil {
+				return gateInfo{}, err
+			}
+			if start, ok := openOutageStart(outages); ok {
+				down[key] = start
+			}
 		}
 		if monitor.DependsOn != "" {
 			depends[key] = monitor.DependsOn

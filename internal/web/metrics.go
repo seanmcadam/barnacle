@@ -143,7 +143,7 @@ func metricLabel(series model.Series) string {
 		title = series.Name
 	}
 	for _, label := range series.CanonicalLabels() {
-		if label.Name == model.LabelTarget {
+		if label.Name == model.LabelTarget || label.Name == model.LabelCheck {
 			continue
 		}
 		title += " " + label.Value

@@ -15,22 +15,22 @@ import (
 func TestCheckIdentity(t *testing.T) {
 	t.Run("config: a named check uses its configured name", func(t *testing.T) {
 		check := Check{Name: "admin", Kind: KindHTTP, URL: "https://192.0.2.1/admin"}
-		if check.Identity() != "admin" {
-			t.Fatalf("identity %q", check.Identity())
+		if check.Name != "admin" {
+			t.Fatalf("name %q", check.Name)
 		}
 	})
-	t.Run("config: unnamed checks use fields that do not depend on list position", func(t *testing.T) {
-		httpCheck := Check{Kind: KindHTTP, URL: "https://192.0.2.1/admin"}
-		if httpCheck.Identity() != "https://192.0.2.1/admin" {
-			t.Fatalf("http identity %q", httpCheck.Identity())
+	t.Run("config: an unnamed check is rejected", func(t *testing.T) {
+		cfg := Default()
+		cfg.Targets = []Target{{
+			Name: "gw", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+			Checks: []Check{{Kind: KindHTTP, URL: "https://192.0.2.1/admin", Timeout: "5s"}},
+		}}
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("unnamed check was accepted")
 		}
-		dnsCheck := Check{Kind: KindDNS, Query: "example.com", Type: "AAAA", Expected: "2001:db8::1"}
-		if dnsCheck.Identity() != "example.com AAAA 2001:db8::1" {
-			t.Fatalf("dns identity %q", dnsCheck.Identity())
-		}
-		plain := Check{Kind: KindDNS, Query: "example.com"}
-		if plain.Identity() != "example.com A" {
-			t.Fatalf("default dns identity %q", plain.Identity())
+		raw := []byte(`{"targets":[{"address":"192.0.2.1","checks":[{"kind":"http","url":"https://192.0.2.1/admin"}]}]}`)
+		if _, err := Unmarshal(raw); err == nil {
+			t.Fatal("unnamed check loaded")
 		}
 	})
 	t.Run("config: two checks of the same kind on one target cannot share an identity", func(t *testing.T) {
@@ -38,34 +38,22 @@ func TestCheckIdentity(t *testing.T) {
 		cfg.Targets = []Target{{
 			Name: "gw", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
 			Checks: []Check{
-				{Kind: KindHTTP, URL: "https://192.0.2.1/admin", Timeout: "5s"},
-				{Kind: KindHTTP, URL: "https://192.0.2.1/admin", Timeout: "5s"},
+				{Name: "admin", Kind: KindHTTP, URL: "https://192.0.2.1/admin", Timeout: "5s"},
+				{Name: "admin", Kind: KindHTTP, URL: "https://192.0.2.1/docs", Timeout: "5s"},
 			},
 		}}
 		err := cfg.Validate()
-		if err == nil || !strings.Contains(err.Error(), "share identity") {
+		if err == nil || !strings.Contains(err.Error(), "duplicate target") {
 			t.Fatalf("error %v", err)
 		}
 	})
-	t.Run("config: unnamed checks load", func(t *testing.T) {
-		raw := []byte(`{
-  "targets": [
-    {
-      "address": "192.0.2.1",
-      "checks": [
-        {"kind": "http", "url": "https://192.0.2.1/admin"},
-        {"kind": "http", "url": "https://192.0.2.1/docs"}
-      ]
-    }
-  ]
-}
-`)
-		cfg, err := Unmarshal(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Targets[0].Checks[0].Identity() == cfg.Targets[0].Checks[1].Identity() {
-			t.Fatalf("identities collided: %+v", cfg.Targets[0].Checks)
+	t.Run("config: dependsOn a check-only IP stays rejected", func(t *testing.T) {
+		raw := []byte(`{"targets":[
+      {"address":"192.0.2.53","ping":false,"checks":[{"name":"resolver","kind":"dns","server":"192.0.2.53","query":"example.com","liveness":true}]},
+      {"name":"camera","address":"192.0.2.10","dependsOn":"192.0.2.53"}
+    ]}`)
+		if _, err := Unmarshal(raw); err == nil || !strings.Contains(err.Error(), "not a configured target") {
+			t.Fatalf("error %v", err)
 		}
 	})
 }
@@ -121,6 +109,29 @@ func TestHomeGraphsCheckField(t *testing.T) {
 		raw, err := Marshal(cfg)
 		if err == nil {
 			t.Fatalf("marshal accepted ambiguous series\n%s", raw)
+		}
+	})
+	t.Run("config: a saved homeGraphs check metric with no matching check still loads", func(t *testing.T) {
+		raw := []byte(`{
+  "targets": [{"name": "gw", "address": "192.0.2.1"}],
+  "homeGraphs": {
+    "groups": [{
+      "id": "checks",
+      "title": "Checks",
+      "graphs": [{"title": "HTTP", "series": [{"target": "gw", "metric": "http_ok"}]}]
+    }]
+  }
+}
+`)
+		if _, err := Unmarshal(raw); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Unmarshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("validate accepted a check metric with no matching check")
 		}
 	})
 	t.Run("config: an already saved ambiguous homeGraphs series still loads", func(t *testing.T) {

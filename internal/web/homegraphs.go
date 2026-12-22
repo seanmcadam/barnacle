@@ -217,7 +217,7 @@ func (s *Server) homeGraphPanel(ctx context.Context, cfg config.Config, graph co
 			Iface:  series.Interface,
 			Check:  series.Check,
 		})
-		if series.Check == "" && (strings.Contains(series.Legend, "needs check") || strings.Contains(series.Legend, "is not a matching check")) {
+		if series.Check == "" && (strings.Contains(series.Legend, "needs check") || strings.Contains(series.Legend, "is not a matching check") || strings.Contains(series.Legend, "no matching check")) {
 			notes = append(notes, series.Legend)
 			continue
 		}
@@ -298,12 +298,15 @@ func resolveHomeCheck(target config.Target, found bool, item config.HomeSeries) 
 	want := strings.TrimSpace(item.Check)
 	matches := homeMatchingChecks(target, item.Metric)
 	if len(matches) == 0 && want == "" {
+		if homeCheckMetric(item.Metric) {
+			return "", "homeGraphs series " + item.Metric + " on " + item.Target + " has no matching check"
+		}
 		return "", ""
 	}
 	if want != "" {
 		for _, candidate := range matches {
-			if candidate.Identity() == want || strings.TrimSpace(candidate.Name) == want {
-				return candidate.Identity(), ""
+			if strings.TrimSpace(candidate.Name) == want {
+				return candidate.Name, ""
 			}
 		}
 		return "", "homeGraphs check " + want + " is not a matching check on " + item.Target
@@ -312,14 +315,18 @@ func resolveHomeCheck(target config.Target, found bool, item config.HomeSeries) 
 	case 0:
 		return "", ""
 	case 1:
-		return matches[0].Identity(), ""
+		return matches[0].Name, ""
 	default:
 		choices := make([]string, 0, len(matches))
 		for _, candidate := range matches {
-			choices = append(choices, candidate.Identity())
+			choices = append(choices, candidate.Name)
 		}
 		return "", "homeGraphs series " + item.Metric + " on " + item.Target + " needs check; choices: " + strings.Join(choices, ", ")
 	}
+}
+
+func homeCheckMetric(metric string) bool {
+	return strings.HasPrefix(metric, "dns_") || strings.HasPrefix(metric, "http_") || metric == model.MetricProbeFail
 }
 
 func homeMatchingChecks(target config.Target, metric string) []config.Check {

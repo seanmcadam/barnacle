@@ -196,7 +196,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, alertRow{
 			When:    when,
-			Target:  al.Target,
+			Target:  model.DisplayTarget(al.Target),
 			Name:    al.Name,
 			State:   string(al.State),
 			Message: al.Message,
@@ -299,7 +299,7 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		return detailView{}, err
 	}
 	window := s.interval() * freshIntervals
-	sample, fresh, err := s.latestSample(ctx, key, failSeries(monitor.Kind), now.Add(-window), now.Add(time.Second))
+	sample, fresh, err := s.latestMonitorSample(ctx, monitor, key, now.Add(-window), now.Add(time.Second))
 	if err != nil {
 		return detailView{}, err
 	}

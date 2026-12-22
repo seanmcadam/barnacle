@@ -376,6 +376,17 @@ func SplitCheckTarget(target string) (device, check string, ok bool) {
 	return device, check, true
 }
 
+// DisplayTarget is the user-visible form of an outage or alert target.
+// A check key is shown as the IP and the check name. Other keys are
+// returned unchanged.
+func DisplayTarget(target string) string {
+	device, check, ok := SplitCheckTarget(target)
+	if !ok {
+		return target
+	}
+	return device + " " + check
+}
+
 // CheckOutageField is the second outage-key field for one check.
 // Device outages use an empty field. Interface outages use the
 // interface name. Check outages use this prefix so a check identity

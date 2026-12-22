@@ -32,7 +32,7 @@ func (n Notifier) Notify(ctx context.Context, alert model.Alert) error {
 		return nil
 	}
 	if n.Debug && n.Log != nil {
-		n.Log.Printf("alert target=%s name=%s state=%s message=%s", alert.Target, alert.Name, alert.State, alert.Message)
+		n.Log.Printf("alert target=%s name=%s state=%s message=%s", model.DisplayTarget(alert.Target), alert.Name, alert.State, alert.Message)
 	}
 	return nil
 }

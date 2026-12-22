@@ -38,6 +38,15 @@ func TestNotify(t *testing.T) {
 		if !strings.Contains(buf.String(), "target=pi") || !strings.Contains(buf.String(), "state=warn") {
 			t.Fatalf("debug log %q", buf.String())
 		}
+		checkAlert := alert
+		checkAlert.Target = model.CheckTarget("192.0.2.1", "admin")
+		buf.Reset()
+		if err := n.Notify(context.Background(), checkAlert); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(buf.String(), "\x1e") || !strings.Contains(buf.String(), "192.0.2.1") || !strings.Contains(buf.String(), "admin") {
+			t.Fatalf("check alert log %q", buf.String())
+		}
 		var silent bytes.Buffer
 		quiet := Notifier{Debug: false, Log: log.New(&silent, "", 0)}
 		if err := quiet.Notify(context.Background(), alert); err != nil {

@@ -764,6 +764,57 @@ func TestDeviceReachability(t *testing.T) {
 	})
 }
 
+func TestSchedulerCheckOnlyParent(t *testing.T) {
+	ctx := context.Background()
+	when := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+	off := false
+
+	run := func(t *testing.T, checks []config.Check) {
+		t.Helper()
+		store := openGateStore(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: model.CheckTarget("192.0.2.53", "resolver"), Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.Interval = "30s"
+		cfg.Ping.Count = 1
+		cfg.Ping.Period = "50ms"
+		cfg.Ping.Timeout = "200ms"
+		cfg.Targets = []config.Target{
+			{Name: "edge", Address: "192.0.2.53", Ping: &off, DownAfter: 1, UpAfter: 1, Checks: checks},
+			{Name: "camera", Address: "192.0.2.10", DownAfter: 1, UpAfter: 1},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Targets[1].DependsOn = "192.0.2.53"
+		pinger := &addressPing{out: map[string][]byte{"192.0.2.10": pingLine("192.0.2.10", true)}}
+		sched, err := buildSchedulerWith(cfg, store, clock.NewFake(when), nil, pinger, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.10") != 0 {
+			t.Fatalf("downstream pinged while check-only liveness was down: %v", pinger.got)
+		}
+	}
+
+	t.Run("scheduler: one check-only liveness check down skips the dependent", func(t *testing.T) {
+		run(t, []config.Check{{
+			Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com",
+			Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "200ms",
+		}})
+	})
+	t.Run("scheduler: several checks still skip the dependent when a liveness check is down", func(t *testing.T) {
+		run(t, []config.Check{
+			{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com", Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "200ms"},
+			{Name: "admin", Kind: config.KindDNS, Server: "192.0.2.53", Query: "admin.example", Liveness: false, DownAfter: 1, UpAfter: 1, Timeout: "200ms"},
+		})
+	})
+}
+
 func (d *gateDialer) Dial(ctx context.Context, target snmp.Target) (snmp.Client, error) {
 	d.calls.Add(1)
 	timer := time.NewTimer(d.delay)

@@ -97,26 +97,17 @@ type Collector struct {
 
 var _ collect.Collector = (*Collector)(nil)
 
-// New returns a collector. Server and query are required. Name is the
-// scheduler name. Check is the series label; empty uses Name, then the query.
+// New returns a collector. Name, server, and query are required.
+// Check is the series label; empty uses Name.
 func New(opt Options) (*Collector, error) {
-	if opt.Server == "" || opt.Query == "" {
-		return nil, errors.New("dns: server and query are required")
+	if opt.Name == "" || opt.Server == "" || opt.Query == "" {
+		return nil, errors.New("dns: name, server, and query are required")
 	}
 	check := strings.TrimSpace(opt.Check)
 	if check == "" {
-		check = strings.TrimSpace(opt.Name)
+		check = opt.Name
 	}
-	if check == "" {
-		check = strings.TrimSpace(opt.Query)
-	}
-	name := strings.TrimSpace(opt.Name)
-	if name == "" {
-		name = check
-	}
-	if name == "" {
-		return nil, errors.New("dns: name, server, and query are required")
-	}
+	name := opt.Name
 	qtype := strings.ToUpper(opt.Type)
 	if qtype == "" {
 		qtype = TypeA

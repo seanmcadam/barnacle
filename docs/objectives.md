@@ -475,10 +475,8 @@ Series identity uses the IP as the `target` label value:
 - `fping`: `ping_rtt_min_ms`, `ping_rtt_avg_ms`, `ping_rtt_max_ms`,
   `ping_loss_percent`, and `ping_unreachable` with
   `{target="192.0.2.1"}`.
-- DNS and HTTP checks add `check="<identity>"`. The identity is the
-  configured check name. An unnamed check uses a deterministic value
-  from its fields, not list position. Two checks on one IP therefore
-  keep separate series, outages, and alerts.
+- DNS and HTTP checks add `check="<name>"`. The name is required.
+  Two checks on one IP therefore keep separate series, outages, and alerts.
 - SNMP poll and on-demand query: the existing rate names
   (`if_in_octets_per_second`, `if_out_octets_per_second`,
   `if_in_errors_per_second`, `if_out_errors_per_second`) with

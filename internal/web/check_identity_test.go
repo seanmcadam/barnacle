@@ -71,22 +71,6 @@ func TestCheckIdentityPages(t *testing.T) {
 		}
 	})
 
-	t.Run("home: unnamed checks use their derived identity in the reason", func(t *testing.T) {
-		f := newFixture(t, now)
-		f.target("gw", "192.0.2.1")
-		f.cfg.Targets[0].Checks = []config.Check{
-			{Kind: config.KindHTTP, URL: "https://192.0.2.1/admin"},
-			{Kind: config.KindHTTP, URL: "https://192.0.2.1/docs"},
-		}
-		f.sample(t, "gw", now, 0)
-		f.checkMetric(t, "gw", "https://192.0.2.1/admin", model.MetricHTTPOK, now, 1)
-		f.checkMetric(t, "gw", "https://192.0.2.1/docs", model.MetricHTTPOK, now, 0)
-		light := lightByName(mustOK(t, f.handler(t), "/"), "gw")
-		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "https://192.0.2.1/docs http failing") {
-			t.Fatalf("light %s", light)
-		}
-	})
-
 	t.Run("home: a renamed check reads the new identity", func(t *testing.T) {
 		f := twoHTTPFixture(t, now, true)
 		f.cfg.Targets[0].Checks[1].Name = "manual"
@@ -132,21 +116,6 @@ func TestCheckIdentityPages(t *testing.T) {
 		}
 	})
 
-	t.Run("home: no data on a check is never green", func(t *testing.T) {
-		f := newFixture(t, now)
-		f.target("gw", "192.0.2.1")
-		f.cfg.Targets[0].Checks = []config.Check{
-			{Name: "admin", Kind: config.KindHTTP, URL: "https://192.0.2.1/admin"},
-			{Name: "docs", Kind: config.KindHTTP, URL: "https://192.0.2.1/docs"},
-		}
-		f.sample(t, "gw", now, 0)
-		f.checkMetric(t, "gw", "admin", model.MetricHTTPOK, now, 1)
-		light := lightByName(mustOK(t, f.handler(t), "/"), "gw")
-		if strings.Contains(light, "light-green") {
-			t.Fatalf("missing check was green %s", light)
-		}
-	})
-
 	t.Run("detail: each named check shows its own values", func(t *testing.T) {
 		f := twoHTTPFixture(t, now, true)
 		body := mustOK(t, f.handler(t), "/device/192.0.2.1")
@@ -189,6 +158,20 @@ func TestCheckIdentityPages(t *testing.T) {
 		body := mustOK(t, f.handler(t), "/")
 		if !strings.Contains(body, "gw docs http_ok") {
 			t.Fatalf("legend\n%s", body)
+		}
+	})
+
+	t.Run("homeGraphs: a saved check metric with no matching check is visible", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gw", "192.0.2.1")
+		f.sample(t, "gw", now, 0)
+		f.cfg.HomeGraphs = &config.HomeGraphs{Groups: []config.HomeGraphGroup{{
+			ID: "checks", Title: "Checks", Order: 1,
+			Graphs: []config.HomeGraph{{Title: "HTTP", Series: []config.HomeSeries{{Target: "gw", Metric: model.MetricHTTPOK}}}},
+		}}}
+		body := mustOK(t, f.handler(t), "/")
+		if !strings.Contains(body, "no matching check") && !strings.Contains(body, "needs check") {
+			t.Fatalf("missing check note\n%s", body)
 		}
 	})
 

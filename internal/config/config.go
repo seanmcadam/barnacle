@@ -482,10 +482,9 @@ type Host struct {
 // stores probe_fail and alerts, and the tile stays up.
 // Slow is total response time in milliseconds. CertDays is days of
 // certificate life remaining, and a smaller number is worse.
-// Name is optional. Identity is the series label: the configured name,
-// or a deterministic value from the check fields when the name is empty.
+// Name is required and is the series check label.
 type Check struct {
-	Name      string `json:"name,omitempty"`
+	Name      string `json:"name"`
 	Kind      string `json:"kind"`
 	Display   string `json:"display"`
 	Liveness  bool   `json:"liveness"`
@@ -752,7 +751,7 @@ func (c Config) Monitors() []Monitor {
 		if display == "" {
 			display = DisplayStatus
 		}
-		out = append(out, Monitor{Name: check.CollectorName(), Display: display, Kind: check.Kind, Address: checkHost(check), Check: check.Identity()})
+		out = append(out, Monitor{Name: check.Name, Display: display, Kind: check.Kind, Address: checkHost(check), Check: check.Name})
 	}
 	if c.Host.Enabled {
 		out = append(out, Monitor{Name: HostName, Display: DisplayStatus, Kind: KindHost})
@@ -1398,30 +1397,21 @@ func (c Config) validate() error {
 		}
 		seenCheck := make(map[string]string, len(target.Checks))
 		for _, check := range target.Checks {
-			if check.Name != "" {
-				if err := validTargetName(check.Name); err != nil {
-					return err
-				}
-				if _, ok := seenTarget[check.Name]; ok {
-					return fmt.Errorf("config: duplicate target %q", check.Name)
-				}
-				seenTarget[check.Name] = struct{}{}
+			if err := validTargetName(check.Name); err != nil {
+				return err
 			}
+			if _, ok := seenTarget[check.Name]; ok {
+				return fmt.Errorf("config: duplicate target %q", check.Name)
+			}
+			seenTarget[check.Name] = struct{}{}
 			if err := check.validate(); err != nil {
 				return err
 			}
-			id := check.Identity()
-			if id == "" {
-				return fmt.Errorf("config: check on %s has no identity", label)
-			}
-			if strings.Contains(id, "\x1e") {
-				return fmt.Errorf("config: check identity %q is not usable", id)
-			}
-			key := check.Kind + "\x00" + id
+			key := check.Kind + "\x00" + check.Name
 			if prev, ok := seenCheck[key]; ok {
-				return fmt.Errorf("config: %s checks %q and %q on %s share identity %q", check.Kind, prev, checkLabel(check), label, id)
+				return fmt.Errorf("config: %s checks %q and %q on %s share identity %q", check.Kind, prev, check.Name, label, check.Name)
 			}
-			seenCheck[key] = checkLabel(check)
+			seenCheck[key] = check.Name
 		}
 	}
 	if err := c.validateDependsOn(); err != nil {
@@ -1475,13 +1465,14 @@ func (c Config) validate() error {
 	return nil
 }
 
-// validateLoad is validate, except an ambiguous homeGraphs check series
-// is left for the homepage to report. A saved file from before the
-// check field existed must not stop boot.
+// validateLoad is validate, except a homeGraphs DNS or HTTP series that
+// omits check, or names no matching check, is left for the homepage.
+// A file main accepted must still boot. Save and barnacle check stay strict.
 func (c Config) validateLoad() error {
 	if err := c.validate(); err != nil {
 		var amb *HomeGraphAmbiguousError
-		if errors.As(err, &amb) {
+		var missing *HomeGraphCheckError
+		if errors.As(err, &amb) || errors.As(err, &missing) {
 			return c.HomeGraphs.validate(c.Targets, false)
 		}
 		return err
@@ -1578,13 +1569,6 @@ func findSeriesTarget(targets []Target, ref string) (Target, bool) {
 	return Target{}, false
 }
 
-func checkLabel(check Check) string {
-	if name := strings.TrimSpace(check.Name); name != "" {
-		return name
-	}
-	return check.Identity()
-}
-
 func checkMetricKind(metric string) string {
 	switch {
 	case strings.HasPrefix(metric, "dns_"):
@@ -1628,19 +1612,21 @@ func validateHomeSeriesCheck(targets []Target, series HomeSeries, strict bool) e
 	matches := matchingChecks(target, series.Metric)
 	if check != "" {
 		for _, candidate := range matches {
-			if candidate.Identity() == check || strings.TrimSpace(candidate.Name) == check {
+			if strings.TrimSpace(candidate.Name) == check {
 				return nil
 			}
 		}
-		choices := checkChoices(matches)
-		if len(choices) == 0 {
-			return fmt.Errorf("config: homeGraphs check %q is not a matching check on %s", check, series.Target)
+		if !strict {
+			return nil
 		}
-		return fmt.Errorf("config: homeGraphs check %q is not a matching check on %s; choices: %s", check, series.Target, strings.Join(choices, ", "))
+		return &HomeGraphCheckError{Target: series.Target, Metric: series.Metric, Check: check}
 	}
 	switch len(matches) {
 	case 0:
-		return fmt.Errorf("config: homeGraphs series %s on %s has no matching check", series.Metric, series.Target)
+		if !strict {
+			return nil
+		}
+		return &HomeGraphCheckError{Target: series.Target, Metric: series.Metric}
 	case 1:
 		return nil
 	default:
@@ -1654,7 +1640,7 @@ func validateHomeSeriesCheck(targets []Target, series HomeSeries, strict bool) e
 func checkChoices(checks []Check) []string {
 	out := make([]string, 0, len(checks))
 	for _, check := range checks {
-		out = append(out, check.Identity())
+		out = append(out, check.Name)
 	}
 	return out
 }
@@ -1890,7 +1876,7 @@ func validTargetName(name string) error {
 // validation and is not given a scheduler edge here when the parent IP
 // matches nothing.
 func (c Config) Parents() map[string]string {
-	byIP, dup := c.targetIPs()
+	byIP, dup := c.parentIPs()
 	out := make(map[string]string)
 	for _, target := range c.Targets {
 		ip, ok := canonicalParent(target.DependsOn)
@@ -1931,6 +1917,28 @@ func (c Config) targetIPs() (map[string]string, map[string]struct{}) {
 	dup := map[string]struct{}{}
 	for _, target := range c.Targets {
 		if !target.Pinged() {
+			continue
+		}
+		ip, err := model.CanonicalIP(target.Address)
+		if err != nil {
+			continue
+		}
+		if prev, ok := byIP[ip]; ok && prev != target.ScheduleName() {
+			dup[ip] = struct{}{}
+			continue
+		}
+		byIP[ip] = target.ScheduleName()
+	}
+	return byIP, dup
+}
+
+// parentIPs is targetIPs plus check-only entries, so a dependsOn value
+// that names a check-only address can be resolved at runtime. Validation
+// still uses targetIPs, matching main, which rejected that parent.
+func (c Config) parentIPs() (map[string]string, map[string]struct{}) {
+	byIP, dup := c.targetIPs()
+	for _, target := range c.Targets {
+		if target.Pinged() {
 			continue
 		}
 		ip, err := model.CanonicalIP(target.Address)

@@ -98,26 +98,17 @@ type Collector struct {
 
 var _ collect.Collector = (*Collector)(nil)
 
-// New returns a collector. URL is required. Name is the scheduler name.
-// Check is the series label; empty uses Name, then the URL.
+// New returns a collector. Name and URL are required.
+// Check is the series label; empty uses Name.
 func New(opt Options) (*Collector, error) {
-	if opt.URL == "" {
-		return nil, errors.New("http: url is required")
+	if opt.Name == "" || opt.URL == "" {
+		return nil, errors.New("http: name and url are required")
 	}
 	check := strings.TrimSpace(opt.Check)
 	if check == "" {
-		check = strings.TrimSpace(opt.Name)
+		check = opt.Name
 	}
-	if check == "" {
-		check = strings.TrimSpace(opt.URL)
-	}
-	name := strings.TrimSpace(opt.Name)
-	if name == "" {
-		name = check
-	}
-	if name == "" {
-		return nil, errors.New("http: name and url are required")
-	}
+	name := opt.Name
 	method := opt.Method
 	if method == "" {
 		method = http.MethodGet

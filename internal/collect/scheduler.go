@@ -290,6 +290,9 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 	wave := make([]Collector, 0, len(cols))
 	pending := make(map[string]Collector)
 	for _, c := range cols {
+		if groupMembers(c) != nil {
+			continue
+		}
 		if _, held := gated[c.Name()]; held {
 			pending[c.Name()] = c
 			continue
@@ -357,6 +360,9 @@ func (s *Scheduler) ensureStates(ctx context.Context) error {
 		if _, ok := s.stateLoaded[c.Name()]; ok {
 			continue
 		}
+		if members := groupMembers(c); members != nil {
+			continue
+		}
 		state, err := s.readState(ctx, StoreKey(c))
 		if err != nil {
 			return err
@@ -364,7 +370,34 @@ func (s *Scheduler) ensureStates(ctx context.Context) error {
 		s.states[c.Name()] = state
 		s.stateLoaded[c.Name()] = struct{}{}
 	}
+	s.refreshGroups()
 	return nil
+}
+
+func groupMembers(c Collector) []string {
+	group, ok := c.(interface{ Members() []string })
+	if !ok {
+		return nil
+	}
+	return group.Members()
+}
+
+func (s *Scheduler) refreshGroups() {
+	for _, c := range s.collectors {
+		members := groupMembers(c)
+		if members == nil {
+			continue
+		}
+		state := updown.State{Status: updown.StatusUp}
+		for _, name := range members {
+			if s.states[name].Status == updown.StatusDown {
+				state = s.states[name]
+				break
+			}
+		}
+		s.states[c.Name()] = state
+		s.stateLoaded[c.Name()] = struct{}{}
+	}
 }
 
 // gated is the set of collectors that must not start until an ancestor
@@ -584,14 +617,15 @@ func (s *Scheduler) record(ctx context.Context, name, identity string, res Resul
 			return alerts, n, err
 		}
 		if step.Outage.End.IsZero() {
-			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
+			s.logf("outage open target=%s start=%s", model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano))
 		} else {
 			s.logf("outage close target=%s start=%s end=%s duration=%s",
-				step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano),
+				model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano),
 				step.Outage.End.UTC().Format(time.RFC3339Nano), step.Outage.Duration())
 		}
 	}
 	s.states[name] = step.State
+	s.refreshGroups()
 	if step.Alert != nil {
 		if err := s.emit(ctx, *step.Alert); err != nil {
 			return alerts, n, err
@@ -708,10 +742,10 @@ func (s *Scheduler) recordLink(ctx context.Context, target string, up bool, at t
 			return nil, n, err
 		}
 		if step.Outage.End.IsZero() {
-			s.logf("outage open target=%s start=%s", step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano))
+			s.logf("outage open target=%s start=%s", model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano))
 		} else {
 			s.logf("outage close target=%s start=%s end=%s duration=%s",
-				step.Outage.Target, step.Outage.Start.UTC().Format(time.RFC3339Nano),
+				model.DisplayTarget(step.Outage.Target), step.Outage.Start.UTC().Format(time.RFC3339Nano),
 				step.Outage.End.UTC().Format(time.RFC3339Nano), step.Outage.Duration())
 		}
 	}
@@ -733,7 +767,7 @@ func (s *Scheduler) emit(ctx context.Context, al model.Alert) error {
 func (s *Scheduler) notify(ctx context.Context, n notify.Notifier, alerts []model.Alert) {
 	for _, al := range alerts {
 		if err := n.Notify(ctx, al); err != nil {
-			s.logf("notify %s %s: %v", al.Target, al.Name, err)
+			s.logf("notify %s %s: %v", model.DisplayTarget(al.Target), al.Name, err)
 		}
 	}
 }

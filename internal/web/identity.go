@@ -42,7 +42,11 @@ func (s *Server) monitorKey(m config.Monitor) string {
 	if m.Kind == config.KindHost {
 		return collect.HostIdentity
 	}
-	return s.targetKey(m.Address)
+	key := s.targetKey(m.Address)
+	if m.Check != "" && key != "" {
+		return model.CheckTarget(key, m.Check)
+	}
+	return key
 }
 
 // targetKey is the canonical IP collectors write as the target label.

@@ -102,7 +102,7 @@ func sectionInputFrom(target config.Target, trapsOn, storedTraps bool) sectionIn
 		in.SMART = true
 	}
 	for _, check := range target.Checks {
-		in.Checks = append(in.Checks, namedCheck{Name: check.Name, Kind: check.Kind, ID: check.Identity()})
+		in.Checks = append(in.Checks, namedCheck{Name: check.Name, Kind: check.Kind, ID: check.Name})
 	}
 	return in
 }

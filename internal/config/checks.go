@@ -237,51 +237,6 @@ func validDNSServer(server string) error {
 	return validDNSName(host)
 }
 
-// Identity is the stable per-check label stored with the canonical IP.
-// A configured name wins. An unnamed check uses fields that do not
-// depend on list position: the URL for HTTP, and the query, type, and
-// optional expected answer for DNS.
-func (c Check) Identity() string {
-	if name := strings.TrimSpace(c.Name); name != "" {
-		return name
-	}
-	switch c.Kind {
-	case KindHTTP:
-		return strings.TrimSpace(c.URL)
-	case KindDNS:
-		qtype := strings.ToUpper(strings.TrimSpace(c.Type))
-		if qtype == "" {
-			qtype = DefaultDNSType
-		}
-		id := strings.TrimSpace(c.Query) + " " + qtype
-		if expected := strings.TrimSpace(c.Expected); expected != "" {
-			id += " " + expected
-		}
-		return id
-	default:
-		return ""
-	}
-}
-
-// CollectorName is the scheduler, policy, and log name of this check.
-// A named check keeps its configured name, which stays unique in the
-// file. An unnamed check uses the host and Identity so two unnamed
-// checks on different targets do not share a scheduler name.
-func (c Check) CollectorName() string {
-	if name := strings.TrimSpace(c.Name); name != "" {
-		return name
-	}
-	host := strings.TrimSpace(checkHost(c))
-	id := c.Identity()
-	if host == "" {
-		return id
-	}
-	if id == "" {
-		return host
-	}
-	return host + " " + id
-}
-
 // HomeGraphAmbiguousError is a homeGraphs DNS or HTTP series that omits
 // check while the target has more than one matching check. Load accepts
 // that file so Barnacle can still boot. Validate, save, and
@@ -294,6 +249,22 @@ type HomeGraphAmbiguousError struct {
 
 func (e *HomeGraphAmbiguousError) Error() string {
 	return fmt.Sprintf("config: homeGraphs series %s on %s needs check; choices: %s", e.Metric, e.Target, strings.Join(e.Choices, ", "))
+}
+
+// HomeGraphCheckError is a homeGraphs DNS or HTTP series that does not
+// match a check on the target. Load accepts it so a file main accepted
+// still boots. Validate, save, and barnacle check reject it.
+type HomeGraphCheckError struct {
+	Target string
+	Metric string
+	Check  string
+}
+
+func (e *HomeGraphCheckError) Error() string {
+	if e.Check != "" {
+		return fmt.Sprintf("config: homeGraphs check %q is not a matching check on %s", e.Check, e.Target)
+	}
+	return fmt.Sprintf("config: homeGraphs series %s on %s has no matching check", e.Metric, e.Target)
 }
 
 func validDNSName(name string) error {
