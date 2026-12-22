@@ -234,6 +234,45 @@ func TestHomeGraphGroups(t *testing.T) {
 		}
 	})
 
+	t.Run("home: mixed-unit legend strokes match the drawn lines", func(t *testing.T) {
+		f := homeGraphFixture(t, now)
+		f.metric(t, "pi", model.MetricPingRTTAvg, now, 8)
+		f.metric(t, "gateway", model.MetricPingLoss, now, 4)
+		f.metric(t, "gateway", model.MetricPingRTTMax, now, 15)
+		f.cfg.HomeGraphs.Groups[1].Graphs[0].Series = []config.HomeSeries{
+			{Target: "gateway", Metric: model.MetricPingRTTAvg},
+			{Target: "gateway", Metric: model.MetricPingLoss},
+			{Target: "gateway", Metric: model.MetricPingRTTMax},
+		}
+		body := mustOK(t, f.handler(t), "/")
+		panel := between(body, `id="home-graph-0"`, `</section>`)
+		assertLegendMatchesCharts(t, panel)
+	})
+
+	t.Run("home: more than four series keep distinct matching strokes", func(t *testing.T) {
+		f := homeGraphFixture(t, now)
+		metrics := []string{
+			model.MetricPingRTTMin, model.MetricPingRTTAvg, model.MetricPingRTTMax,
+			model.MetricPingLoss, model.MetricPingUnreachable,
+		}
+		var series []config.HomeSeries
+		for _, metric := range metrics {
+			f.metric(t, "gateway", metric, now, 1)
+			series = append(series, config.HomeSeries{Target: "gateway", Metric: metric})
+		}
+		f.cfg.HomeGraphs.Groups[1].Graphs[0].Series = series
+		body := mustOK(t, f.handler(t), "/")
+		panel := between(body, `id="home-graph-0"`, `</section>`)
+		assertLegendMatchesCharts(t, panel)
+		seen := map[string]int{}
+		for _, stroke := range legendStrokes(panel) {
+			seen[stroke]++
+		}
+		if len(seen) < 5 {
+			t.Fatalf("strokes were not distinct: %v", seen)
+		}
+	})
+
 	t.Run("home: titles and names are escaped", func(t *testing.T) {
 		f := homeGraphFixture(t, now)
 		f.cfg.Targets[0].Name = `gate<script>`
@@ -333,29 +372,234 @@ func TestHomeGraphJS(t *testing.T) {
 			{Label: "pi ping_rtt_avg_ms", Query: `ping_rtt_avg_ms{target="192.0.2.2"}`, Role: "avg"},
 		},
 	}
+
+	t.Run("graph: a failed series still draws the others and names the failure", func(t *testing.T) {
+		got := runGraphJS(t, node, spec, "partial")
+		if !got.Drawn {
+			t.Fatalf("chart not drawn %+v", got)
+		}
+		if !strings.Contains(got.Note, "pi ping_rtt_avg_ms") && !strings.Contains(got.Text, "pi ping_rtt_avg_ms") {
+			t.Fatalf("failed series not named %+v", got)
+		}
+		if strings.Contains(got.Text, "No samples in this range.") || strings.Contains(got.Note, "No samples in this range.") {
+			t.Fatalf("partial failure used the empty text %+v", got)
+		}
+	})
+
+	t.Run("graph: every query failing shows a load error", func(t *testing.T) {
+		got := runGraphJS(t, node, spec, "allfail")
+		text := got.Text + " " + got.Note
+		if got.Drawn || strings.Contains(text, "No samples in this range.") {
+			t.Fatalf("all failures looked like missing data %+v", got)
+		}
+		if !strings.Contains(strings.ToLower(text), "could not load") && !strings.Contains(strings.ToLower(text), "failed to load") {
+			t.Fatalf("missing load error %+v", got)
+		}
+	})
+
+	t.Run("graph: successful empty queries still say no samples", func(t *testing.T) {
+		got := runGraphJS(t, node, spec, "empty")
+		text := got.Text + " " + got.Note
+		if got.Drawn || !strings.Contains(text, "No samples in this range.") {
+			t.Fatalf("empty success %+v", got)
+		}
+	})
+
+	t.Run("graph: HTTP errors and Prometheus error bodies are load failures", func(t *testing.T) {
+		for _, mode := range []string{"http", "prom"} {
+			got := runGraphJS(t, node, spec, mode)
+			text := got.Text + " " + got.Note
+			if got.Drawn || strings.Contains(text, "No samples in this range.") {
+				t.Fatalf("%s looked like missing data %+v", mode, got)
+			}
+			if !strings.Contains(strings.ToLower(text), "could not load") && !strings.Contains(strings.ToLower(text), "failed to load") {
+				t.Fatalf("%s missing load error %+v", mode, got)
+			}
+		}
+	})
+
+	t.Run("graph: a failed series name is written as text", func(t *testing.T) {
+		named := spec
+		named.Series = []chartSeries{
+			{Label: `gate<script> ping_rtt_avg_ms`, Query: `ping_rtt_avg_ms{target="192.0.2.1"}`, Role: "avg"},
+			{Label: "pi ping_rtt_avg_ms", Query: `ping_rtt_avg_ms{target="192.0.2.2"}`, Role: "avg"},
+		}
+		got := runGraphJS(t, node, named, "firstfail")
+		if strings.Contains(got.HTML, "<script>") {
+			t.Fatalf("series name was written as HTML %+v", got)
+		}
+		if !strings.Contains(got.Note+got.Text, `gate<script> ping_rtt_avg_ms`) {
+			t.Fatalf("failed name missing %+v", got)
+		}
+	})
+
+	t.Run("graph: assigned series styles are drawn as given", func(t *testing.T) {
+		styled := spec
+		styled.Series = []chartSeries{
+			{Label: "gateway ping_rtt_avg_ms", Query: `ping_rtt_avg_ms{target="192.0.2.1"}`, Role: "avg", Stroke: "#9a3412", Style: "dotted", Dash: []int{2, 3}},
+			{Label: "pi ping_rtt_avg_ms", Query: `ping_rtt_avg_ms{target="192.0.2.2"}`, Role: "avg", Stroke: "#7c3aed", Style: "dash-dot", Dash: []int{8, 3, 2, 3}},
+		}
+		got := runGraphJS(t, node, styled, "ok")
+		if !got.Drawn || len(got.Dashes) < 3 {
+			t.Fatalf("styled chart %+v", got)
+		}
+		if fmtDash(got.Dashes[1]) != "2,3" || fmtDash(got.Dashes[2]) != "8,3,2,3" {
+			t.Fatalf("drawn dashes %+v", got.Dashes)
+		}
+	})
+}
+
+type graphJSResult struct {
+	Drawn  bool        `json:"drawn"`
+	Labels []string    `json:"labels"`
+	Dashes [][]float64 `json:"dashes"`
+	Text   string      `json:"text"`
+	Note   string      `json:"note"`
+	HTML   string      `json:"html"`
+}
+
+func runGraphJS(t *testing.T, node string, spec chartSpec, mode string) graphJSResult {
+	t.Helper()
 	payload, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, filepath.Join("testdata", "graph_home.js"), filepath.Join("static", "graph.js"))
+	cmd := exec.Command(node, filepath.Join("testdata", "graph_home.js"), filepath.Join("static", "graph.js"), mode)
 	cmd.Stdin = strings.NewReader(string(payload))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("graph.js: %v\n%s", err, out)
 	}
-	var got struct {
-		Labels []string    `json:"labels"`
-		Dashes [][]float64 `json:"dashes"`
-		Drawn  bool        `json:"drawn"`
-	}
+	var got graphJSResult
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("capture %s: %v", out, err)
 	}
-	if !got.Drawn || len(got.Labels) != 3 {
-		t.Fatalf("chart %+v\n%s", got, out)
+	return got
+}
+
+func fmtDash(dash []float64) string {
+	parts := make([]string, len(dash))
+	for i, n := range dash {
+		parts[i] = strings.TrimSuffix(strings.TrimSuffix(jsonNumber(n), ".0"), ".")
 	}
-	if len(got.Dashes) < 3 || len(got.Dashes[2]) == 0 {
-		t.Fatalf("second series has no dash %+v", got)
+	return strings.Join(parts, ",")
+}
+
+func jsonNumber(n float64) string {
+	raw, _ := json.Marshal(n)
+	return string(raw)
+}
+
+func legendStrokes(panel string) []string {
+	var out []string
+	rest := panel
+	for {
+		i := strings.Index(rest, `class="stroke stroke-`)
+		if i < 0 {
+			return out
+		}
+		rest = rest[i+len(`class="stroke stroke-`):]
+		j := strings.Index(rest, `"`)
+		if j < 0 {
+			return out
+		}
+		out = append(out, rest[:j])
+		rest = rest[j:]
+	}
+}
+
+func chartSpecs(panel string) []chartSpec {
+	var out []chartSpec
+	rest := panel
+	for {
+		i := strings.Index(rest, `data-chart="`)
+		if i < 0 {
+			return out
+		}
+		rest = rest[i+len(`data-chart="`):]
+		j := strings.Index(rest, `"`)
+		if j < 0 {
+			return out
+		}
+		var spec chartSpec
+		if err := json.Unmarshal([]byte(html.UnescapeString(rest[:j])), &spec); err == nil {
+			out = append(out, spec)
+		}
+		rest = rest[j:]
+	}
+}
+
+func assertLegendMatchesCharts(t *testing.T, panel string) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	legend := map[string]string{}
+	labels := legendLabels(panel)
+	strokes := legendStrokes(panel)
+	if len(labels) != len(strokes) {
+		t.Fatalf("legend labels %v strokes %v", labels, strokes)
+	}
+	for i, label := range labels {
+		legend[label] = strokes[i]
+	}
+	for _, spec := range chartSpecs(panel) {
+		got := runGraphJS(t, node, spec, "ok")
+		if !got.Drawn {
+			t.Fatalf("chart not drawn %+v\n%s", got, panel)
+		}
+		for i, label := range got.Labels {
+			if i == 0 || label == "" {
+				continue
+			}
+			want := legend[label]
+			drawn := strokeFromDash(got.Dashes[i])
+			if want == "" || drawn != want {
+				t.Fatalf("legend %q stroke %q drawn %q dashes %v", label, want, drawn, got.Dashes[i])
+			}
+		}
+	}
+}
+
+func legendLabels(panel string) []string {
+	var out []string
+	rest := panel
+	for {
+		i := strings.Index(rest, `</span> `)
+		if i < 0 {
+			return out
+		}
+		rest = rest[i+len(`</span> `):]
+		j := strings.Index(rest, `<`)
+		if j < 0 {
+			return out
+		}
+		out = append(out, html.UnescapeString(rest[:j]))
+		rest = rest[j:]
+	}
+}
+
+func strokeFromDash(dash []float64) string {
+	switch fmtDash(dash) {
+	case "":
+		return "solid"
+	case "7,4":
+		return "dashed"
+	case "2,3":
+		return "dotted"
+	case "8,3,2,3":
+		return "dash-dot"
+	case "12,4":
+		return "long-dash"
+	case "8,3,2,3,2,3":
+		return "dash-dot-dot"
+	case "2,8":
+		return "sparse-dot"
+	case "4,2":
+		return "dense-dash"
+	default:
+		return "dash:" + fmtDash(dash)
 	}
 }
 

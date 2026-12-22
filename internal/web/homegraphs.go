@@ -23,7 +23,28 @@ import (
 
 const mixedUnitNote = "Series with different units are drawn separately."
 
-var strokeNames = []string{"solid", "dashed", "dotted", "dash-dot"}
+type lineStyle struct {
+	Name   string
+	Stroke string
+	Dash   []int
+}
+
+// panelLineStyles are assigned once per series across a panel, including
+// after a mixed-unit split, so the legend and the drawn line stay the same.
+var panelLineStyles = []lineStyle{
+	{Name: "solid", Stroke: "#1d4ed8"},
+	{Name: "dashed", Stroke: "#0f766e", Dash: []int{7, 4}},
+	{Name: "dotted", Stroke: "#9a3412", Dash: []int{2, 3}},
+	{Name: "dash-dot", Stroke: "#7c3aed", Dash: []int{8, 3, 2, 3}},
+	{Name: "long-dash", Stroke: "#b45309", Dash: []int{12, 4}},
+	{Name: "dash-dot-dot", Stroke: "#0e7490", Dash: []int{8, 3, 2, 3, 2, 3}},
+	{Name: "sparse-dot", Stroke: "#be123c", Dash: []int{2, 8}},
+	{Name: "dense-dash", Stroke: "#3f6212", Dash: []int{4, 2}},
+}
+
+func panelLineStyle(i int) lineStyle {
+	return panelLineStyles[i%len(panelLineStyles)]
+}
 
 type homeGroupChoice struct {
 	ID    string
@@ -181,10 +202,14 @@ func (s *Server) homeGraphPanel(ctx context.Context, cfg config.Config, graph co
 	anySamples := false
 	for i, item := range graph.Series {
 		series := s.homeSeriesView(cfg, item)
+		style := panelLineStyle(i)
+		series.Style = style.Name
+		series.Stroke = style.Stroke
+		series.Dash = style.Dash
 		built = append(built, series)
 		panel.Series = append(panel.Series, homeSeriesLegend{
 			Text:   series.Legend,
-			Stroke: strokeNames[i%len(strokeNames)],
+			Stroke: style.Name,
 			Target: series.Target,
 			Metric: series.Metric,
 			Iface:  series.Interface,

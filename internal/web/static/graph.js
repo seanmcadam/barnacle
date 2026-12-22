@@ -39,6 +39,43 @@
   ];
   var strokeFor = ["#1d4ed8", "#0f766e", "#9a3412", "#7c3aed", "#b45309", "#0e7490"];
 
+  function showNote(el, text) {
+    var parent = el.parentNode;
+    var doc = el.ownerDocument || document;
+    var note = null;
+    if (parent && parent.querySelector) {
+      note = parent.querySelector(".chart-note");
+    }
+    if (!note && parent && doc.createElement) {
+      note = doc.createElement("p");
+      note.className = "chart-note";
+      if (el.nextSibling && parent.insertBefore) {
+        parent.insertBefore(note, el.nextSibling);
+      } else if (parent.appendChild) {
+        parent.appendChild(note);
+      }
+    }
+    if (note) {
+      note.textContent = text;
+    }
+  }
+
+  function readQuery(response) {
+    if (!response || response.ok === false || (typeof response.status === "number" && response.status >= 400)) {
+      return Promise.reject(new Error("query failed"));
+    }
+    return response.json().then(function (body) {
+      if (body && body.status === "error") {
+        return Promise.reject(new Error(body.error || "query failed"));
+      }
+      var values = [];
+      if (body && body.data && body.data.result && body.data.result[0]) {
+        values = body.data.result[0].values || [];
+      }
+      return values;
+    });
+  }
+
   function draw(el) {
     var spec;
     try {
@@ -54,20 +91,32 @@
     var jobs = spec.series.map(function (s) {
       var q = "/api/v1/query_range?query=" + encodeURIComponent(s.query) +
         "&start=" + start + "&end=" + end + "&step=" + spec.step;
-      return fetch(q).then(function (r) { return r.json(); }).then(function (body) {
-        var values = [];
-        if (body && body.data && body.data.result && body.data.result[0]) {
-          values = body.data.result[0].values || [];
-        }
-        return { series: s, values: values };
+      return fetch(q).then(readQuery).then(function (values) {
+        return { series: s, values: values, failed: false };
       }).catch(function () {
-        return { series: s, values: [] };
+        return { series: s, values: [], failed: true };
       });
     });
     Promise.all(jobs).then(function (rows) {
+      var failed = [];
+      var loaded = [];
+      rows.forEach(function (row) {
+        if (row.failed) {
+          failed.push(row.series.label || row.series.query || "series");
+        } else {
+          loaded.push(row);
+        }
+      });
+      if (!loaded.length) {
+        el.textContent = "Could not load chart data.";
+        return;
+      }
+      if (failed.length) {
+        showNote(el, "Could not load: " + failed.join(", "));
+      }
       var seen = {};
       var times = [];
-      rows.forEach(function (row) {
+      loaded.forEach(function (row) {
         row.values.forEach(function (pt) {
           if (!seen[pt[0]]) {
             seen[pt[0]] = true;
@@ -85,14 +134,20 @@
       var loss = false;
       var mins = {};
       var maxs = {};
-      rows.forEach(function (row, i) {
+      loaded.forEach(function (row, i) {
         var byT = {};
         row.values.forEach(function (pt) { byT[pt[0]] = num(pt[1]); });
         data.push(times.map(function (t) {
           return Object.prototype.hasOwnProperty.call(byT, t) ? byT[t] : null;
         }));
         var style = styleFor(row.series.role);
-        if (spec.dashes) {
+        if (row.series.stroke || row.series.style) {
+          if (row.series.stroke) {
+            style.stroke = row.series.stroke;
+          }
+          style.dash = row.series.dash && row.series.dash.length ? row.series.dash : undefined;
+          style.fill = "rgba(0,0,0,0)";
+        } else if (spec.dashes) {
           style.stroke = strokeFor[i % strokeFor.length];
           style.dash = dashFor[i % dashFor.length];
           style.fill = "rgba(0,0,0,0)";

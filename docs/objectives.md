@@ -955,9 +955,16 @@ Settled for this slice:
 - Series with different units are drawn as separate charts in the
   same panel, each with its own unit label. They are not overlaid
   on one axis.
+- Each series in a panel gets one stroke style on the server. The
+  legend and the drawn line use that same style, including after a
+  mixed-unit split. Styles stay distinct for at least eight series.
 - Titles and names are escaped. The page works at phone width.
   Series are named in the legend and marked with a stroke style, so
   they do not depend on color alone.
+- If every `query_range` call for a chart fails, the chart says it
+  could not load. If some calls fail, the others still draw and the
+  failed series are named in text. Successful empty results still
+  say there are no samples in the range.
 
 **Verification.**
 

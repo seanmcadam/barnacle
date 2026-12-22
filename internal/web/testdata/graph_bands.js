@@ -25,8 +25,11 @@ global.uPlot = function (opts) {
 
 global.fetch = function () {
   return Promise.resolve({
+    ok: true,
+    status: 200,
     json: function () {
       return Promise.resolve({
+        status: "success",
         data: { result: [{ values: [[1, "1"], [2, "2"]] }] },
       });
     },

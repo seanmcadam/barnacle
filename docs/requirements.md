@@ -354,7 +354,10 @@ new device defaults to Status.
    group, and changing the group keeps the range. A graph with no
    samples in the range says so. A series with no data does not hide
    the others. Series with different units are drawn as separate
-   charts in the same panel. These graphs use the native renderer
+   charts in the same panel. The legend stroke matches the drawn
+   line. If every query for a chart fails, the chart says it could
+   not load. If some queries fail, the others still draw and the
+   failed series are named. These graphs use the native renderer
    and read `/api/v1/query_range`.
 
 Light rules for a pinged target:
@@ -476,6 +479,9 @@ page does not depend on the target display setting or the homepage
 graph metrics. No samples in the chosen range says so. When SNMP is
 skipped, the page shows the same skip message, still draws stored
 history, and leaves the gap visible. The page works at phone width.
+If every chart query fails, the page says the chart could not load.
+If some queries fail, the others still draw and the failed series
+are named.
 
 **8.11** Every metric threshold is two levels, warn and critical, set
 per target in the config. Evaluation is a pure function of the sample
@@ -492,7 +498,10 @@ store. The series are the ones chosen in 8.6 and 8.7. Homepage graph
 groups (8.10) use the native renderer only.
 
 - `native` draws the charts in Barnacle's own page (for example
-  uPlot) by reading Barnacle's Prometheus API subset (3.5).
+  uPlot) by reading Barnacle's Prometheus API subset (3.5). A chart
+  whose queries all fail says it could not load. If some queries
+  fail, the others still draw and the failed series are named in
+  text. Successful empty results say there are no samples.
 - `grafana` embeds Grafana `d-solo` panels. That needs a Grafana
   instance with `allow_embedding`, and anonymous or proxied auth.
   Grafana's deep-dive dashboards (8.4) stay in addition to these

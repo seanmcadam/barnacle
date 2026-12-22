@@ -44,6 +44,11 @@ ul.series .stroke-dashed { border-bottom: 2px dashed #44403c; }
 ul.series .stroke-dotted { border-bottom: 2px dotted #44403c; }
 ul.series .stroke-dash-dot { border-bottom: 2px dashed #44403c; }
 ul.series .stroke-solid { border-bottom: 2px solid #44403c; }
+ul.series .stroke-long-dash { border-bottom: 2px dashed #44403c; }
+ul.series .stroke-dash-dot-dot { border-bottom: 2px dotted #44403c; }
+ul.series .stroke-sparse-dot { border-bottom: 2px dotted #44403c; }
+ul.series .stroke-dense-dash { border-bottom: 2px dashed #44403c; }
+p.chart-note { margin: 0.35rem 0 0; color: #9f1239; }
 section.lights h2, section.board h2 { margin: 0 0 0.5rem; font-size: 1rem; }
 ul.lamps {
   display: flex;
