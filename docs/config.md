@@ -614,6 +614,7 @@ SMART series carry `disk`. `homeGraphs` can add only `interface` and
 | `if_out_octets_per_second` | `target`, `interface` | Outbound bandwidth | `snmp.interfaces[].bandwidth` |
 | `if_in_errors_per_second` | `target`, `interface` | Inbound errors per second | `snmp.interfaces[].errors` |
 | `if_out_errors_per_second` | `target`, `interface` | Outbound errors per second | `snmp.interfaces[].errors` |
+| `snmp_ok` | `target`, `interface` | `1` interface read, `0` otherwise | |
 | `dns_lookup_ms` | `target`, `check` | DNS resolution time, ms | |
 | `dns_ok` | `target`, `check` | `1` expected answer, else `0` | |
 | `http_total_ms` | `target`, `check` | Total HTTP time, ms | `checks[].slow` |
