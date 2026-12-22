@@ -246,8 +246,11 @@ func TestInterfacePage(t *testing.T) {
 		if !strings.Contains(ifaces, skipPing) || !strings.Contains(ifaces, `href="/device/192.0.2.20/interface/eth0"`) {
 			t.Fatalf("target skip links\n%s", ifaces)
 		}
-		if strings.Contains(ifaces, ">up<") || strings.Contains(ifaces, ">down<") {
+		if strings.Contains(ifaces, ">up<") || strings.Contains(ifaces, ">down<") || strings.Contains(ifaces, "no data") {
 			t.Fatalf("skipped interfaces showed stored state\n%s", ifaces)
+		}
+		if strings.Contains(body, `id="iface-state"`) {
+			t.Fatalf("skipped interface page showed state\n%s", body)
 		}
 	})
 
@@ -333,6 +336,79 @@ func ifaceSeriesID(name, key, iface string) model.Series {
 func ifaceChart(t *testing.T, body, id string) chartSpec {
 	t.Helper()
 	return ifaceChartFrom(t, between(body, `id="`+id+`"`, `</section>`))
+}
+
+func TestInterfaceLinkState(t *testing.T) {
+	now := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+
+	t.Run("link: never any data shows no data", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.cfg.Targets = []config.Target{{
+			Name: "switch", Address: "192.0.2.20", DownAfter: 1, UpAfter: 1,
+			SNMP: &config.SNMP{Interfaces: []config.Interface{{Name: "eth0"}}},
+		}}
+		f.sample(t, "switch", now, 0)
+		h := f.handler(t)
+		page := mustOK(t, h, "/device/192.0.2.20")
+		ifaces := between(page, "<h2>Interfaces</h2>", "<section")
+		if !strings.Contains(ifaces, `class="nodata">no data<`) || strings.Contains(ifaces, ">up<") {
+			t.Fatalf("target no data\n%s", ifaces)
+		}
+		iface := mustOK(t, h, "/device/192.0.2.20/interface/eth0")
+		if !strings.Contains(iface, `id="iface-state"`) || !strings.Contains(iface, `class="iface-state nodata"`) || !strings.Contains(iface, ">no data<") {
+			t.Fatalf("interface no data\n%s", iface)
+		}
+		if strings.Contains(iface, `id="iface-state">up<`) {
+			t.Fatalf("interface claimed up\n%s", iface)
+		}
+	})
+
+	t.Run("link: data with no outage shows up", func(t *testing.T) {
+		_, h := ifaceFixture(t, now, "eth0")
+		page := mustOK(t, h, "/device/192.0.2.20")
+		ifaces := between(page, "<h2>Interfaces</h2>", "<section")
+		if !strings.Contains(ifaces, ">up<") || strings.Contains(ifaces, "no data") {
+			t.Fatalf("target up\n%s", ifaces)
+		}
+		iface := mustOK(t, h, "/device/192.0.2.20/interface/eth0")
+		if !strings.Contains(iface, `id="iface-state">up<`) {
+			t.Fatalf("interface up\n%s", iface)
+		}
+	})
+
+	t.Run("link: an open outage shows down", func(t *testing.T) {
+		f, _ := ifaceFixture(t, now, "eth0")
+		f.outage(t, model.Outage{Target: "switch/eth0", Start: now.Add(-time.Minute)})
+		h := f.handler(t)
+		page := mustOK(t, h, "/device/192.0.2.20")
+		ifaces := between(page, "<h2>Interfaces</h2>", "<section")
+		if !strings.Contains(ifaces, ">down<") || strings.Contains(ifaces, ">up<") {
+			t.Fatalf("target down\n%s", ifaces)
+		}
+		iface := mustOK(t, h, "/device/192.0.2.20/interface/eth0")
+		if !strings.Contains(iface, `id="iface-state">down<`) {
+			t.Fatalf("interface down\n%s", iface)
+		}
+	})
+
+	t.Run("link: skipped SNMP hides state even with no samples", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.cfg.Targets = []config.Target{{
+			Name: "switch", Address: "192.0.2.20", DownAfter: 1, UpAfter: 1,
+			SNMP: &config.SNMP{Interfaces: []config.Interface{{Name: "eth0"}}},
+		}}
+		f.sample(t, "switch", now, 1)
+		h := f.handler(t)
+		page := mustOK(t, h, "/device/192.0.2.20")
+		ifaces := between(page, "<h2>Interfaces</h2>", "<section")
+		if !strings.Contains(ifaces, skipPing) || strings.Contains(ifaces, "no data") || strings.Contains(ifaces, ">up<") || strings.Contains(ifaces, ">down<") {
+			t.Fatalf("skipped target\n%s", ifaces)
+		}
+		iface := mustOK(t, h, "/device/192.0.2.20/interface/eth0")
+		if !strings.Contains(iface, skipPing) || strings.Contains(iface, `id="iface-state"`) {
+			t.Fatalf("skipped interface\n%s", iface)
+		}
+	})
 }
 
 func ifaceChartFrom(t *testing.T, section string) chartSpec {

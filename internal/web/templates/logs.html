@@ -9,7 +9,7 @@
 <table id="links">
 <thead><tr><th>device</th><th>interface</th><th>state</th></tr></thead>
 <tbody>
-{{range .Links}}<tr><td>{{.Device}}</td><td>{{.Name}}</td><td>{{.State}}</td></tr>
+{{range .Links}}<tr><td>{{.Device}}</td><td>{{.Name}}</td><td{{if eq .State "no data"}} class="nodata"{{end}}>{{.State}}</td></tr>
 {{else}}<tr><td colspan="3">No interfaces.</td></tr>{{end}}
 </tbody>
 </table>

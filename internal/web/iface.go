@@ -34,6 +34,7 @@ type ifaceView struct {
 	Self       string
 	Range      string
 	Skip       string
+	IfaceState string
 	Empty      string
 	Bandwidth  template.HTML
 	Errors     template.HTML
@@ -91,6 +92,13 @@ func (s *Server) loadIface(r *http.Request, target config.Target, iface string) 
 		Self:       self,
 		Range:      span,
 		Skip:       page.InterfaceNote,
+	}
+	if view.Skip == "" && key != "" {
+		state, err := s.linkState(r.Context(), model.LinkTarget(key, iface))
+		if err != nil {
+			return ifaceView{}, err
+		}
+		view.IfaceState = state
 	}
 	window, _ := rangeWindow(span)
 	now := s.now()

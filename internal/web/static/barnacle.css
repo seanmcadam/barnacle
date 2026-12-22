@@ -166,6 +166,8 @@ header.light-gated .lamp { border-radius: 50%; background: #fff; border-style: d
 header.light-unknown { background: #f5f5f4; }
 header.light-unknown .lamp { border-radius: 50%; background: #fff; border-style: dotted; }
 p.note-line { margin: 0.35rem 0 0.75rem; }
+td.nodata, p.iface-state.nodata { background: #f5f5f4; }
+p.iface-state { display: inline-block; margin: 0.35rem 0 0.75rem; padding: 0.15rem 0.45rem; border: 1px dotted #a8a29e; }
 html, body { max-width: 100%; }
 main.page, main.page section, main.page table, main.page header, main.page .drawing, main.page .chart { max-width: 100%; }
 form.signout { padding: 1rem; }
