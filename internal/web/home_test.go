@@ -433,3 +433,71 @@ func TestOpenAlertCount(t *testing.T) {
 		}
 	})
 }
+
+func TestHomeUpstream(t *testing.T) {
+	now := wireNow()
+
+	t.Run("home: a gated downstream device follows the accepted traffic-light rule", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gateway", "192.0.2.1")
+		f.target("switch", "192.0.2.2")
+		f.target("camera", "192.0.2.3")
+		f.cfg.Targets[1].DependsOn = "192.0.2.1"
+		f.cfg.Targets[2].DependsOn = "192.0.2.2"
+		f.sample(t, "gateway", now, 0)
+		f.outage(t, model.Outage{Target: "gateway", Start: now.Add(-3 * time.Minute)})
+		f.outage(t, model.Outage{Target: "camera", Start: now.Add(-time.Hour)})
+
+		body := mustOK(t, f.handler(t), "/")
+		if strings.Count(body, "tile-red") != 1 || strings.Count(body, `data-reason="upstream"`) != 2 {
+			t.Fatalf("tiles\n%s", body)
+		}
+		for _, name := range []string{"switch", "camera"} {
+			tile := tileByName(body, name)
+			if !strings.Contains(tile, "tile-gated") || !strings.Contains(tile, `data-reason="upstream"`) || !strings.Contains(tile, "upstream down for 3m") {
+				t.Fatalf("%s tile %s", name, tile)
+			}
+		}
+		gw := tileByName(body, "gateway")
+		if !strings.Contains(gw, "tile-red") || !strings.Contains(gw, `data-reason="down"`) {
+			t.Fatalf("gateway %s", gw)
+		}
+		if !strings.Contains(statusList(body), "collectors ok") {
+			t.Fatalf("status %s", statusList(body))
+		}
+		_, css := get(t, f.handler(t), "/static/barnacle.css")
+		if !strings.Contains(css, "a.tile-gated") {
+			t.Fatal("gated tile has no color")
+		}
+		page := mustOK(t, f.handler(t), "/device/camera")
+		if !strings.Contains(page, "upstream down for 3m") {
+			t.Fatalf("device page\n%s", page)
+		}
+
+		own := newFixture(t, now)
+		own.target("gateway", "192.0.2.1")
+		own.target("camera", "192.0.2.3")
+		own.cfg.Targets[1].DependsOn = "192.0.2.1"
+		own.sample(t, "gateway", now, 0)
+		own.sample(t, "camera", now, 0)
+		own.outage(t, model.Outage{Target: "camera", Start: now.Add(-2 * time.Minute)})
+		body = mustOK(t, own.handler(t), "/")
+		cam := tileByName(body, "camera")
+		if !strings.Contains(cam, "tile-red") || !strings.Contains(cam, `data-reason="down"`) || strings.Contains(body, `data-reason="upstream"`) {
+			t.Fatalf("own outage\n%s", body)
+		}
+
+		back := newFixture(t, now)
+		back.target("gateway", "192.0.2.1")
+		back.target("camera", "192.0.2.3")
+		back.cfg.Targets[1].DependsOn = "192.0.2.1"
+		back.sample(t, "gateway", now, 0)
+		back.sample(t, "camera", now, 0)
+		back.outage(t, model.Outage{Target: "gateway", Start: now.Add(-5 * time.Minute), End: now.Add(-time.Minute)})
+		body = mustOK(t, back.handler(t), "/")
+		cam = tileByName(body, "camera")
+		if !strings.Contains(cam, "tile-green") || !strings.Contains(cam, `data-reason="up"`) || strings.Contains(body, "tile-gated") {
+			t.Fatalf("recovered parent\n%s", body)
+		}
+	})
+}

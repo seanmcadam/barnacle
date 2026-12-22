@@ -74,10 +74,17 @@ type Metric struct {
 // Policy is the up/down and threshold configuration for one target.
 // DownAfter is N and UpAfter is M. A zero value is treated as 1 by the
 // state machine.
+// Parent is the collector name of the upstream device that must be up
+// before this collector is checked. Empty means no upstream. While any
+// ancestor's status is Down, Poll does not call Collect: no sample,
+// alert, or outage is written, and this target's streak stays as it
+// was. When the ancestor is up again, the same poll checks this target
+// from that streak.
 type Policy struct {
 	DownAfter int
 	UpAfter   int
 	Metrics   []Metric
+	Parent    string
 }
 
 // Options configures a Scheduler. A nil Notifier is the null notifier.
@@ -236,14 +243,24 @@ func stopTimer(timer *time.Timer) {
 	}
 }
 
-// Poll runs every collector once, concurrently.
-// The poll waits up to Interval for each collector. One that is still
-// inside Collect is left running and skipped on later polls until it
-// returns, so a wedged probe cannot stall the others or stack a goroutine
-// on every cycle. A target whose ping gate fails returns without starting
-// its later checks, so this budget is not spent on an SNMP or SSH timeout.
-// The wait does not cancel Collect; shutdown does, through
-// the parent context. Store writes from different collectors may overlap;
+// Poll runs every collector once.
+// Collectors with no upstream, and collectors whose upstream is up, run
+// together. The poll waits up to Interval for each of those collectors.
+// One that is still inside Collect is left running and skipped on later
+// polls until it returns, so a wedged probe cannot stall the others or
+// stack a goroutine on every cycle. A target whose ping gate fails
+// returns without starting its later checks, so this budget is not spent
+// on an SNMP or SSH timeout.
+//
+// A target whose upstream device is down is not started. Ping and every
+// later check on that target are skipped, including a target that depends
+// on the skipped one, so a down gateway does not wait out a downstream
+// timeout and does not open a cascade of outages. The skipped target
+// writes no sample, alert, or outage, and its streak stays put. After the
+// upstream poll, a target that was held only because that upstream was
+// down is checked in parent-then-child order when the upstream is up
+// again. The wait does not cancel Collect; shutdown does, through the
+// parent context. Store writes from different collectors may overlap;
 // the store is safe for that, and up/down state updates hold the scheduler
 // lock. Samples are written first. Thresholds are then evaluated against
 // those samples. Up/down runs on the liveness result. Each alert is stored
@@ -255,12 +272,166 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	err := s.load(ctx)
+	if err == nil {
+		err = s.ensureStates(ctx)
+	}
 	cols := append([]Collector(nil), s.collectors...)
+	parents := s.parentSnapshot()
+	names := collectorNames(cols)
 	budget := s.interval
+	var gated map[string]struct{}
+	if err == nil {
+		gated = s.gated(cols, parents, names)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
+	wave := make([]Collector, 0, len(cols))
+	pending := make(map[string]Collector)
+	for _, c := range cols {
+		if _, held := gated[c.Name()]; held {
+			pending[c.Name()] = c
+			continue
+		}
+		wave = append(wave, c)
+	}
+	errs := s.runWave(ctx, wave, budget)
+	if ctx.Err() != nil {
+		return errors.Join(errs...)
+	}
+	// Parents that were down at the start may have recovered in this
+	// poll. Release their downstream devices one generation at a time
+	// so a middle device that is still down keeps its own children held.
+	for len(pending) > 0 {
+		s.mu.Lock()
+		ready := make([]Collector, 0)
+		for name, c := range pending {
+			if s.canRelease(name, parents, names, pending) {
+				ready = append(ready, c)
+			}
+		}
+		s.mu.Unlock()
+		if len(ready) == 0 {
+			break
+		}
+		for _, c := range ready {
+			delete(pending, c.Name())
+		}
+		errs = append(errs, s.runWave(ctx, ready, budget)...)
+		if ctx.Err() != nil {
+			return errors.Join(errs...)
+		}
+	}
+	for name := range pending {
+		s.logf("collect %s: skipped, upstream down", name)
+	}
+	return errors.Join(errs...)
+}
+
+func collectorNames(cols []Collector) map[string]struct{} {
+	names := make(map[string]struct{}, len(cols))
+	for _, c := range cols {
+		names[c.Name()] = struct{}{}
+	}
+	return names
+}
+
+// parentSnapshot copies the upstream name of each collector. The caller
+// holds s.mu. An empty parent is omitted.
+func (s *Scheduler) parentSnapshot() map[string]string {
+	out := make(map[string]string)
+	for name, policy := range s.policies {
+		if policy.Parent != "" {
+			out[name] = policy.Parent
+		}
+	}
+	return out
+}
+
+// ensureStates loads up/down for every collector that this process has
+// not loaded yet. The caller holds s.mu. An open outage is Down, so a
+// restart still skips devices behind a gateway that is already down.
+func (s *Scheduler) ensureStates(ctx context.Context) error {
+	for _, c := range s.collectors {
+		if _, ok := s.stateLoaded[c.Name()]; ok {
+			continue
+		}
+		state, err := s.readState(ctx, StoreKey(c))
+		if err != nil {
+			return err
+		}
+		s.states[c.Name()] = state
+		s.stateLoaded[c.Name()] = struct{}{}
+	}
+	return nil
+}
+
+// gated is the set of collectors that must not start until an ancestor
+// recovers. The caller holds s.mu.
+func (s *Scheduler) gated(cols []Collector, parents map[string]string, names map[string]struct{}) map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, c := range cols {
+		if s.ancestorDown(c.Name(), parents, names) {
+			out[c.Name()] = struct{}{}
+		}
+	}
+	return out
+}
+
+// ancestorDown reports whether name is behind a down device, a missing
+// upstream, or a cycle. The device itself being down does not gate it;
+// that device is still polled so it can recover.
+func (s *Scheduler) ancestorDown(name string, parents map[string]string, names map[string]struct{}) bool {
+	seen := map[string]struct{}{}
+	for {
+		parent, ok := parents[name]
+		if !ok || parent == "" {
+			return false
+		}
+		if _, loop := seen[parent]; loop {
+			return true
+		}
+		seen[parent] = struct{}{}
+		if _, known := names[parent]; !known {
+			return true
+		}
+		if s.states[parent].Status == updown.StatusDown {
+			return true
+		}
+		name = parent
+	}
+}
+
+// canRelease reports whether a device held at the start of the poll may
+// run now. A parent that is still held, a down ancestor, a missing
+// upstream, or a cycle keeps it held. The caller holds s.mu.
+func (s *Scheduler) canRelease(name string, parents map[string]string, names map[string]struct{}, pending map[string]Collector) bool {
+	seen := map[string]struct{}{name: {}}
+	cur := name
+	for {
+		parent := parents[cur]
+		if parent == "" {
+			return true
+		}
+		if _, loop := seen[parent]; loop {
+			return false
+		}
+		seen[parent] = struct{}{}
+		if _, waiting := pending[parent]; waiting {
+			return false
+		}
+		if _, known := names[parent]; !known {
+			return false
+		}
+		if s.states[parent].Status == updown.StatusDown {
+			return false
+		}
+		cur = parent
+	}
+}
+
+func (s *Scheduler) runWave(ctx context.Context, cols []Collector, budget time.Duration) []error {
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
@@ -284,7 +455,7 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 		}(c)
 	}
 	wg.Wait()
-	return errors.Join(errs...)
+	return errs
 }
 
 // runCollector runs one collector. The parent context is the shutdown

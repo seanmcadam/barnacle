@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -568,6 +569,199 @@ func gateScheduler(t *testing.T, store storage.Store, address string, output []b
 type gateDialer struct {
 	calls atomic.Int32
 	delay time.Duration
+}
+
+type addressPing struct {
+	mu  sync.Mutex
+	out map[string][]byte
+	got []string
+}
+
+func (p *addressPing) Ping(ctx context.Context, spec ping.Spec) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, spec.Address)
+	line := p.out[spec.Address]
+	if line == nil {
+		return nil, errors.New("ping: no script for " + spec.Address)
+	}
+	return append([]byte(nil), line...), nil
+}
+
+func (p *addressPing) count(address string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for _, got := range p.got {
+		if got == address {
+			n++
+		}
+	}
+	return n
+}
+
+func hierarchyScheduler(t *testing.T, store storage.Store, pinger ping.Pinger, dialer snmp.Dialer) *collect.Scheduler {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Interval = "30s"
+	cfg.Ping.Count = 1
+	cfg.Ping.Period = "50ms"
+	cfg.Ping.Timeout = "200ms"
+	cfg.Targets = []config.Target{
+		{Name: "gateway", Address: "192.0.2.1", Display: config.DisplayStatus, DownAfter: 1, UpAfter: 1},
+		{Name: "switch", Address: "192.0.2.2", Display: config.DisplayStatus, DownAfter: 1, UpAfter: 1, DependsOn: "192.0.2.1"},
+		{Name: "camera", Address: "192.0.2.3", Display: config.DisplayStatus, DownAfter: 1, UpAfter: 1, DependsOn: "192.0.2.2", SNMP: &config.SNMP{
+			Port: 161, Version: "2c", Community: "public", Timeout: "5s", Retries: 1,
+			Interfaces: []config.Interface{{Name: "eth0", Index: 1}},
+		}},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	sched, err := buildSchedulerWith(cfg, store, clock.NewFake(time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)), nil, pinger, dialer, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sched
+}
+
+func pingLine(address string, up bool) []byte {
+	if up {
+		return []byte(address + " : 1.00\n")
+	}
+	return []byte(address + " : -\n")
+}
+
+func TestDeviceReachability(t *testing.T) {
+	when := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+
+	script := func(gatewayUp bool) *addressPing {
+		return &addressPing{out: map[string][]byte{
+			"192.0.2.1": pingLine("192.0.2.1", gatewayUp),
+			"192.0.2.2": pingLine("192.0.2.2", true),
+			"192.0.2.3": pingLine("192.0.2.3", true),
+		}}
+	}
+
+	t.Run("scheduler: a down gateway skips ping and later checks on devices that depend on it", func(t *testing.T) {
+		store := openGateStore(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		pinger := script(false)
+		dialer := fake.New(fake.Snapshot{})
+		sched := hierarchyScheduler(t, store, pinger, dialer)
+		started := time.Now()
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(started) >= time.Second {
+			t.Fatalf("poll took %s", time.Since(started))
+		}
+		if pinger.count("192.0.2.1") != 1 || pinger.count("192.0.2.2") != 0 || pinger.count("192.0.2.3") != 0 {
+			t.Fatalf("pings %v", pinger.got)
+		}
+		if len(dialer.Gets) != 0 || len(dialer.Walks) != 0 {
+			t.Fatalf("snmp gets %d walks %d", len(dialer.Gets), len(dialer.Walks))
+		}
+		for _, id := range []string{"192.0.2.2", "192.0.2.3"} {
+			outages, err := store.ListOutages(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(outages) != 0 {
+				t.Fatalf("%s outages %+v", id, outages)
+			}
+			samples, err := store.QuerySamples(ctx, ping.Series(ping.SeriesUnreachable, id), time.Time{}, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(samples) != 0 {
+				t.Fatalf("%s samples %+v", id, samples)
+			}
+		}
+		rates, err := store.QuerySamples(ctx, snmp.Series(model.MetricIfInOctets, "192.0.2.3", "eth0"), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rates) != 0 {
+			t.Fatalf("snmp samples %+v", rates)
+		}
+	})
+
+	t.Run("scheduler: an up gateway still polls the downstream devices", func(t *testing.T) {
+		store := openGateStore(t)
+		pinger := script(true)
+		dialer := fake.New(fake.Snapshot{
+			InOctets:  map[int]uint64{1: 0},
+			OutOctets: map[int]uint64{1: 0},
+			InErrors:  map[int]uint64{1: 0},
+			OutErrors: map[int]uint64{1: 0},
+		})
+		sched := hierarchyScheduler(t, store, pinger, dialer)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.1") != 1 || pinger.count("192.0.2.2") != 1 || pinger.count("192.0.2.3") != 1 {
+			t.Fatalf("pings %v", pinger.got)
+		}
+		if len(dialer.Gets) == 0 && len(dialer.Walks) == 0 {
+			t.Fatal("snmp was not polled")
+		}
+		for _, id := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+			outages, err := store.ListOutages(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(outages) != 0 {
+				t.Fatalf("%s outages %+v", id, outages)
+			}
+		}
+	})
+
+	t.Run("scheduler: an upstream that comes back up checks the downstream devices again", func(t *testing.T) {
+		store := openGateStore(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		pinger := script(true)
+		dialer := fake.New(fake.Snapshot{
+			InOctets:  map[int]uint64{1: 0},
+			OutOctets: map[int]uint64{1: 0},
+			InErrors:  map[int]uint64{1: 0},
+			OutErrors: map[int]uint64{1: 0},
+		})
+		sched := hierarchyScheduler(t, store, pinger, dialer)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.2") != 1 || pinger.count("192.0.2.3") != 1 {
+			t.Fatalf("pings %v", pinger.got)
+		}
+		if len(dialer.Gets) == 0 && len(dialer.Walks) == 0 {
+			t.Fatal("snmp was not polled after recovery")
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || outages[0].End.IsZero() {
+			t.Fatalf("gateway outage %+v", outages)
+		}
+		for _, id := range []string{"192.0.2.2", "192.0.2.3"} {
+			rows, err := store.ListOutages(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 0 {
+				t.Fatalf("%s outages %+v", id, rows)
+			}
+		}
+	})
 }
 
 func (d *gateDialer) Dial(ctx context.Context, target snmp.Target) (snmp.Client, error) {

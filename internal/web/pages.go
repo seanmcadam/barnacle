@@ -270,9 +270,14 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 	now := s.now()
 	ctx := r.Context()
+	monitors := s.config().Monitors()
 	monitor, ok := findMonitor(s.config(), name)
 	if !ok {
 		monitor = config.Monitor{Name: name, Kind: config.KindPing, Display: config.DisplayStatus}
+	}
+	gates, err := s.gateInfo(ctx, monitors)
+	if err != nil {
+		return detailView{}, err
 	}
 	key := s.monitorKey(monitor)
 	outages, err := s.store.ListOutages(ctx, key)
@@ -289,6 +294,9 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 		return detailView{}, err
 	}
 	tile := classify(name, key, now, outages, latestAlerts(alerts), sample, fresh)
+	if gates.gated[key] {
+		tile = upstreamTile(name, now, gates.since[key])
+	}
 	sections, err := s.metricSections(ctx, key, now.Add(-24*time.Hour), now.Add(time.Second))
 	if err != nil {
 		return detailView{}, err

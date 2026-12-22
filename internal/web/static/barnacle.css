@@ -73,6 +73,7 @@ a.tile .mode, a.tile .since { display: block; }
 a.tile-green { background: var(--green); }
 a.tile-yellow { background: var(--yellow); }
 a.tile-red { background: var(--red); }
+a.tile-gated { background: #e7e5e4; }
 table { border-collapse: collapse; background: #fff; }
 th, td { padding: 0.35rem 0.7rem; border: 1px solid var(--line); text-align: left; }
 form.signout { padding: 1rem; }

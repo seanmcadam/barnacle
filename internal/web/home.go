@@ -16,6 +16,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 	"github.com/seanmcadam/barnacle/internal/version"
@@ -34,9 +35,11 @@ const (
 	reasonFlapping  = "flapping"
 	reasonDown      = "down"
 	reasonCritical  = "critical"
+	reasonUpstream  = "upstream"
 	toneGreen       = "green"
 	toneYellow      = "yellow"
 	toneRed         = "red"
+	toneGated       = "gated"
 	freshIntervals  = 3
 	flapMinOutages  = 2
 	recentAlertRows = 20
@@ -95,8 +98,9 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 
 	cfg := s.config()
 	monitors := cfg.Monitors()
-	tiles := make([]tileView, 0, len(monitors))
-	collectorsOK := true
+	loaded := make([]loadedMonitor, 0, len(monitors))
+	down := make(map[string]time.Time, len(monitors))
+	depends := make(map[string]string)
 	for _, monitor := range monitors {
 		key := s.monitorKey(monitor)
 		outages, err := s.store.ListOutages(ctx, key)
@@ -107,10 +111,32 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		if err != nil {
 			return homeView{}, err
 		}
-		if !fresh {
+		loaded = append(loaded, loadedMonitor{monitor: monitor, key: key, outages: outages, sample: sample, fresh: fresh})
+		if key == "" {
+			continue
+		}
+		if start, ok := openOutageStart(outages); ok {
+			down[key] = start
+		}
+		if monitor.DependsOn != "" {
+			depends[key] = monitor.DependsOn
+		}
+	}
+	gated, heldSince := gateFrom(depends, down)
+	tiles := make([]tileView, 0, len(loaded))
+	collectorsOK := true
+	for _, row := range loaded {
+		monitor := row.monitor
+		key := row.key
+		// A device behind a down upstream was not polled. A missing sample
+		// is the skip, not a stale collector.
+		if !row.fresh && !gated[key] {
 			collectorsOK = false
 		}
-		tile := classify(monitor.Name, key, now, outages, latest, sample, fresh)
+		tile := classify(monitor.Name, key, now, row.outages, latest, row.sample, row.fresh)
+		if gated[key] {
+			tile = upstreamTile(monitor.Name, now, heldSince[key])
+		}
 		shown := monitor.Address
 		if key != "" {
 			shown = key
@@ -178,9 +204,18 @@ func (s *Server) collectorsFresh(ctx context.Context, now time.Time) (bool, erro
 	window := s.interval() * freshIntervals
 	start := now.Add(-window)
 	end := now.Add(time.Second)
+	monitors := s.config().Monitors()
+	info, err := s.gateInfo(ctx, monitors)
+	if err != nil {
+		return false, err
+	}
 	ok := true
-	for _, monitor := range s.config().Monitors() {
-		_, fresh, err := s.latestSample(ctx, s.monitorKey(monitor), failSeries(monitor.Kind), start, end)
+	for _, monitor := range monitors {
+		key := s.monitorKey(monitor)
+		if info.gated[key] {
+			continue
+		}
+		_, fresh, err := s.latestSample(ctx, key, failSeries(monitor.Kind), start, end)
 		if err != nil {
 			return false, err
 		}
@@ -189,6 +224,115 @@ func (s *Server) collectorsFresh(ctx context.Context, now time.Time) (bool, erro
 		}
 	}
 	return ok, nil
+}
+
+type loadedMonitor struct {
+	monitor config.Monitor
+	key     string
+	outages []model.Outage
+	sample  model.Sample
+	fresh   bool
+}
+
+type gateInfo struct {
+	gated map[string]bool
+	since map[string]time.Time
+}
+
+// gateInfo is the device-to-device hold for this page.
+// A monitor is gated when any upstream target has an open outage.
+// since is that upstream outage's start. A gated monitor is not shown
+// as down and is not a stale collector: the poll wrote nothing for it.
+func (s *Server) gateInfo(ctx context.Context, monitors []config.Monitor) (gateInfo, error) {
+	down := make(map[string]time.Time)
+	depends := make(map[string]string)
+	for _, monitor := range monitors {
+		key := s.monitorKey(monitor)
+		if key == "" {
+			continue
+		}
+		outages, err := s.store.ListOutages(ctx, key)
+		if err != nil {
+			return gateInfo{}, err
+		}
+		if start, ok := openOutageStart(outages); ok {
+			down[key] = start
+		}
+		if monitor.DependsOn != "" {
+			depends[key] = monitor.DependsOn
+		}
+	}
+	gated, since := gateFrom(depends, down)
+	return gateInfo{gated: gated, since: since}, nil
+}
+
+// gateFrom walks dependsOn. down maps a canonical IP to its open outage
+// start. A device is gated when the walk reaches one of those IPs.
+// The returned since is the nearest down ancestor's start.
+func gateFrom(depends map[string]string, down map[string]time.Time) (map[string]bool, map[string]time.Time) {
+	gated := map[string]bool{}
+	since := map[string]time.Time{}
+	for key := range depends {
+		start, held := upstreamOpen(key, depends, down)
+		if !held {
+			continue
+		}
+		gated[key] = true
+		since[key] = start
+	}
+	return gated, since
+}
+
+// upstreamOpen walks from key's parent toward the root.
+// The first open outage on that walk is the gate. A cycle is a gate
+// with no start; validation rejects cycles before a poll runs.
+func upstreamOpen(key string, depends map[string]string, down map[string]time.Time) (time.Time, bool) {
+	seen := map[string]struct{}{}
+	cur := depends[key]
+	for cur != "" {
+		if _, ok := seen[cur]; ok {
+			return time.Time{}, true
+		}
+		seen[cur] = struct{}{}
+		if start, ok := down[cur]; ok {
+			return start, true
+		}
+		cur = depends[cur]
+	}
+	return time.Time{}, false
+}
+
+func openOutageStart(outages []model.Outage) (time.Time, bool) {
+	var start time.Time
+	found := false
+	for _, outage := range outages {
+		if !outage.End.IsZero() {
+			continue
+		}
+		if !found || outage.Start.After(start) {
+			start = outage.Start
+			found = true
+		}
+	}
+	return start, found
+}
+
+// upstreamTile is the traffic light for a device that was not checked
+// because an upstream device is down. It is not green, yellow, or red:
+// those colors are the device's own reachability, latency, and alerts.
+// The gate writes no outage, so this color is derived from the upstream
+// outage and disappears when that outage closes.
+func upstreamTile(name string, now, since time.Time) tileView {
+	text := "upstream down"
+	if !since.IsZero() {
+		text = "upstream down for " + formatFor(age(now, since))
+	}
+	return tileView{
+		Href:   "/device/" + name,
+		Tone:   toneGated,
+		Reason: reasonUpstream,
+		Since:  text,
+	}
 }
 
 func (s *Server) statusItems(now time.Time, collectorsOK bool, alerts int, note string) ([]StatusItem, error) {

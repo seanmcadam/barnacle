@@ -237,6 +237,24 @@ func (c *sampleCounter) LatestSample(ctx context.Context, series model.Series, e
 	return c.Store.LatestSample(ctx, series, end)
 }
 
+func tileByName(body, name string) string {
+	mark := `<span class="name">` + name + `</span>`
+	i := strings.Index(body, mark)
+	if i < 0 {
+		return ""
+	}
+	start := strings.LastIndex(body[:i], "<a ")
+	if start < 0 {
+		return ""
+	}
+	rest := body[start:]
+	j := strings.Index(rest, "</a>")
+	if j < 0 {
+		return rest
+	}
+	return rest[:j]
+}
+
 func tileByReason(body, reason string) string {
 	mark := `data-reason="` + reason + `"`
 	i := strings.Index(body, mark)
