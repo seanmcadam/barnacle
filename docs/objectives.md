@@ -806,7 +806,8 @@ Settled for this slice:
 - Host stats and Starlink dishes stay tiles below the lights.
 - Nested checks are not separate lights. The reason is visible text.
 - Lights follow config order. The link uses the canonical IP when
-  the entry has one. `/device/<name>` still works.
+  the entry has one. `/device/<name>` still works. An unnamed
+  check-only entry with one named check uses that check name.
 - Collection, thresholds, alerting, and outages are unchanged. HTTP
   and DNS checks stay ungated by ping. Rendering `homeGraphs` is
   O2-6.

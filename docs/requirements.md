@@ -317,7 +317,8 @@ new device defaults to Status.
 
 1. Target traffic lights. One light per target entry, in config order.
    The label is the display name, or the address when the entry has no
-   name. Nested DNS and HTTP checks are not separate lights. The light
+   name. An unnamed check-only entry with one named check uses that
+   check name. Nested DNS and HTTP checks are not separate lights. The light
    links to `/device/<canonical-ip>` when the entry has an IP, and
    `/device/<name>` still opens the same page. Each light shows a
    shape, a state word, and the reason in text, so the state does not

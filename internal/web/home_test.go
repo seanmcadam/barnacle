@@ -684,6 +684,20 @@ func TestHomeLights(t *testing.T) {
 		}
 	})
 
+	t.Run("home: an unnamed check-only entry uses its single check name", func(t *testing.T) {
+		off := false
+		f := newFixture(t, now)
+		f.cfg.Targets = append(f.cfg.Targets, config.Target{
+			Address: "192.0.2.53", Ping: &off, DownAfter: 1, UpAfter: 1,
+			Checks: []config.Check{{Name: "resolver", Kind: config.KindDNS, Server: "192.0.2.53", Query: "example.com"}},
+		})
+		f.metric(t, "192.0.2.53", model.MetricDNSOK, now, 1)
+		light := lightByName(mustOK(t, f.handler(t), "/"), "resolver")
+		if !strings.Contains(light, ">resolver<") || !strings.Contains(light, ">192.0.2.53<") {
+			t.Fatalf("check-only label %s", light)
+		}
+	})
+
 	t.Run("home: a target below its downAfter count is not red", func(t *testing.T) {
 		f := newFixture(t, now)
 		f.target("cam", "192.0.2.12")

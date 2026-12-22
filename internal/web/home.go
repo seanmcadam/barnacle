@@ -237,6 +237,11 @@ func (s *Server) homeLights(ctx context.Context, cfg config.Config, now, sampleS
 
 func (s *Server) lightView(target config.Target, key string, result lightResult) lightView {
 	name := strings.TrimSpace(target.Name)
+	// A check-only unit folded from a named check often has no target
+	// name. One named check is the label; otherwise the address is.
+	if name == "" && !target.Pinged() && len(target.Checks) == 1 {
+		name = strings.TrimSpace(target.Checks[0].Name)
+	}
 	shown := target.Address
 	if key != "" {
 		shown = key
