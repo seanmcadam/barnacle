@@ -860,6 +860,25 @@ func testOutageCanonicalIP(t *testing.T, s storage.Store) {
 	if len(iface) != 1 || iface[0].Target != "2001:db8::1/eth0" {
 		t.Fatalf("ipv6 interface = %+v", iface)
 	}
+	slashStart := at(19, 0, 0)
+	slash := model.LinkTarget("192.0.2.1", "GigabitEthernet1/0/1")
+	if err := s.PutOutage(ctx, model.Outage{Target: slash, Start: slashStart}); err != nil {
+		t.Fatal(err)
+	}
+	slashGot, err := s.ListOutages(ctx, slash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slashGot) != 1 || slashGot[0].Target != "192.0.2.1/GigabitEthernet1/0/1" || !slashGot[0].Start.Equal(slashStart) {
+		t.Fatalf("slash interface outages = %+v", slashGot)
+	}
+	deviceOnly, err := s.ListOutages(ctx, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deviceOnly) != 1 || deviceOnly[0].Target != "192.0.2.1" {
+		t.Fatalf("slash interface leaked into device outages = %+v", deviceOnly)
+	}
 }
 
 func testRetainIPKeyed(t *testing.T, s storage.Store) {

@@ -55,6 +55,27 @@ func TestLogsPage(t *testing.T) {
 	}
 }
 
+func TestLogsSlashInterface(t *testing.T) {
+	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.cfg.Targets = []config.Target{{
+		Name: "switch", Address: "192.0.2.9",
+		SNMP: &config.SNMP{Interfaces: []config.Interface{{Name: "GigabitEthernet1/0/1", Index: 1}}},
+	}}
+	ctx := context.Background()
+	if err := f.store.PutOutage(ctx, model.Outage{Target: model.LinkTarget("192.0.2.9", "GigabitEthernet1/0/1"), Start: now}); err != nil {
+		t.Fatal(err)
+	}
+	body := mustOK(t, f.handler(t), "/logs")
+	if !strings.Contains(body, "GigabitEthernet1/0/1") || !strings.Contains(body, "down") {
+		t.Fatalf("logs\n%s", body)
+	}
+	device := mustOK(t, f.handler(t), "/device/192.0.2.9")
+	if !strings.Contains(device, `href="/device/192.0.2.9/interface/GigabitEthernet1/0/1"`) || !strings.Contains(device, "down") {
+		t.Fatalf("device\n%s", device)
+	}
+}
+
 func TestLogsSkipsTargetIPHistory(t *testing.T) {
 	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
 	f := newFixture(t, now)

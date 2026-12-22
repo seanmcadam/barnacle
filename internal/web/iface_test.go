@@ -131,8 +131,8 @@ func TestInterfacePage(t *testing.T) {
 		}
 	})
 
-	t.Run("graph: interface names with slash, space, and dot stay reachable", func(t *testing.T) {
-		names := []string{"GigabitEthernet1/0/1", "eth 0", "vlan.10"}
+	t.Run("graph: interface names with slash, colon, and dot stay reachable", func(t *testing.T) {
+		names := []string{"GigabitEthernet1/0/1", "ge-0/0/0.0", "vlan:10"}
 		for _, name := range names {
 			_, h := ifaceFixture(t, now, name)
 			href := interfaceHref("192.0.2.20", name)
@@ -149,22 +149,50 @@ func TestInterfacePage(t *testing.T) {
 			if !strings.Contains(target, `href="`+href+`"`) {
 				t.Fatalf("target link for %s\n%s", name, target)
 			}
+			encoded := "/device/192.0.2.20/interface/" + strings.ReplaceAll(url.PathEscape(name), "%2F", "/")
+			if encoded != href {
+				page = mustOK(t, h, encoded)
+				if !strings.Contains(page, ">"+name+"<") {
+					t.Fatalf("%s encoded page\n%s", name, page)
+				}
+			}
 		}
 		if interfaceHref("192.0.2.20", "GigabitEthernet1/0/1") != "/device/192.0.2.20/interface/GigabitEthernet1/0/1" {
 			t.Fatalf("slash href %s", interfaceHref("192.0.2.20", "GigabitEthernet1/0/1"))
 		}
-		if interfaceHref("192.0.2.20", "eth 0") != "/device/192.0.2.20/interface/eth%200" {
-			t.Fatalf("space href %s", interfaceHref("192.0.2.20", "eth 0"))
+		if interfaceHref("192.0.2.20", "vlan:10") != "/device/192.0.2.20/interface/vlan:10" {
+			t.Fatalf("colon href %s", interfaceHref("192.0.2.20", "vlan:10"))
+		}
+	})
+
+	t.Run("graph: traversal and disallowed interface paths are 404", func(t *testing.T) {
+		_, h := ifaceFixture(t, now, "GigabitEthernet1/0/1")
+		for _, path := range []string{
+			"/device/192.0.2.20/interface/../GigabitEthernet1/0/1",
+			"/device/192.0.2.20/interface/%2e%2e/GigabitEthernet1/0/1",
+			"/device/192.0.2.20/interface/%2FGigabitEthernet1/0/1",
+			"/device/192.0.2.20/interface/GigabitEthernet1/0/1/",
+			"/device/192.0.2.20/interface/eth0//1",
+			"/device/192.0.2.20/interface/eth%200",
+		} {
+			code, body := get(t, h, path)
+			if code != http.StatusNotFound && code != http.StatusMovedPermanently && code != http.StatusTemporaryRedirect && code != http.StatusPermanentRedirect {
+				t.Fatalf("%s: %d %s", path, code, body)
+			}
+			if code == http.StatusOK {
+				t.Fatalf("%s opened\n%s", path, body)
+			}
 		}
 	})
 
 	t.Run("graph: interface label escaping uses the existing helper", func(t *testing.T) {
-		name := `eth"0\1`
-		_, h := ifaceFixture(t, now, name)
-		body := html.UnescapeString(mustOK(t, h, interfaceHref("192.0.2.20", name)))
-		want := `if_in_octets_per_second{interface="` + promEscape(name) + `",target="192.0.2.20"}`
-		if !strings.Contains(body, want) {
-			t.Fatalf("escaped query missing %s\n%s", want, body)
+		got := promEscape(`eth"0\1`)
+		if got != `eth\"0\\1` {
+			t.Fatalf("promEscape = %q", got)
+		}
+		series := ifaceSeries("in", "in", model.MetricIfInOctets, "192.0.2.20", "GigabitEthernet1/0/1")
+		if series.Query != `if_in_octets_per_second{interface="GigabitEthernet1/0/1",target="192.0.2.20"}` {
+			t.Fatalf("query %s", series.Query)
 		}
 	})
 

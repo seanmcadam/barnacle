@@ -69,6 +69,20 @@ func TestHomeGraphGroups(t *testing.T) {
 		}
 	})
 
+	t.Run("home: a slash interface name stays in the homepage query", func(t *testing.T) {
+		f := homeGraphFixture(t, now)
+		f.cfg.Targets[0].SNMP.Interfaces = []config.Interface{{Name: "GigabitEthernet1/0/1"}}
+		f.cfg.HomeGraphs.Groups[0].Graphs[0].Series = []config.HomeSeries{
+			{Target: "gateway", Metric: model.MetricIfInOctets, Interface: "GigabitEthernet1/0/1"},
+		}
+		appendIfaceSamples(t, f, "192.0.2.1", "GigabitEthernet1/0/1", now)
+		body := mustOK(t, f.handler(t), "/?group=interfaces")
+		plain := html.UnescapeString(body)
+		if !strings.Contains(plain, `if_in_octets_per_second{interface="GigabitEthernet1/0/1",target="192.0.2.1"}`) {
+			t.Fatalf("homepage query\n%s", body)
+		}
+	})
+
 	t.Run("home: graph titles and order match the config", func(t *testing.T) {
 		f := homeGraphFixture(t, now)
 		body := mustOK(t, f.handler(t), "/")

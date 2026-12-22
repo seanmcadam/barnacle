@@ -2252,8 +2252,46 @@ func validPriv(protocol, pass, auth string) error {
 	}
 }
 
+// MaxIfaceName is the longest SNMP or home-graph interface name.
+// Standard ifName is DisplayString(255); 64 covers names such as
+// TenGigabitEthernet1/0/48 and HundredGigE0/0/0/31.4094.
+const MaxIfaceName = 64
+
+// ValidIface reports whether name is allowed as an SNMP interface name
+// or a homeGraphs series interface label.
+func ValidIface(name string) error {
+	return validIface(name)
+}
+
 func validIface(name string) error {
-	return validToken("interface", name, 32)
+	if name == "" || len(name) > MaxIfaceName {
+		return fmt.Errorf("config: interface %q", name)
+	}
+	if strings.HasPrefix(name, "/") || strings.HasSuffix(name, "/") || strings.Contains(name, "//") {
+		return fmt.Errorf("config: interface %q", name)
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "." || part == ".." {
+			return fmt.Errorf("config: interface %q", name)
+		}
+	}
+	for _, r := range name {
+		if !ifaceRune(r) {
+			return fmt.Errorf("config: interface %q", name)
+		}
+	}
+	return nil
+}
+
+func ifaceRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	case r == '-' || r == '_' || r == '.' || r == '/' || r == ':' || r == '@' || r == '+':
+		return true
+	default:
+		return false
+	}
 }
 
 func validIfaceMetrics(metrics []string) error {

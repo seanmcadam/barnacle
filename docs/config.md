@@ -141,9 +141,18 @@ user names are 1 to 128 characters from `A–Z`, `a–z`, `0–9`, `-`,
 Key ids use the same alphabet, 1 to 128 characters, and must not be
 `.` or `..` or start with `.`.
 
-Home graph group ids, Grafana dashboard UIDs, SNMP and trap user
-names, and interface names use that same alphabet with the length
-limits listed on those fields.
+Home graph group ids, Grafana dashboard UIDs, and SNMP and trap user
+names use that same alphabet with the length limits listed on those
+fields.
+
+Interface names are 1 to 64 characters from `A–Z`, `a–z`, `0–9`,
+`.`, `_`, `-`, `/`, `:`, `@`, and `+`. A name must not start or end
+with `/`, must not contain `//`, and must not contain a `.` or `..`
+path segment. Spaces, quotes, `=`, `,`, `{`, `}`, `\`, `?`, `#`, `%`,
+and control characters are rejected so the name stays one token in
+`barnacle dump` and a safe URL path. Examples that pass:
+`GigabitEthernet1/0/1`, `ge-0/0/0.0`, `vlan:10`, `eth0.100`,
+`Port-channel1`.
 
 ## Top-level object
 
@@ -339,7 +348,7 @@ v2c rejects `user`, `authProtocol`, `authPass`, `privProtocol`, and
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `name` | string | required | token, at most 32 characters; unique on the agent | Interface name. Index 0 is resolved from `ifName`, then `ifDescr`. |
+| `name` | string | required | interface name, at most 64 characters; unique on the agent | Interface name. See [Names](#names). Index 0 is resolved from `ifName`, then `ifDescr`. |
 | `index` | integer | default `0` (omitted on save) | 0–2147483647; non-zero values unique on the agent | `ifIndex`. `0` means resolve from the name. |
 | `metrics` | array of strings | default `[]`; on a graph target, omitted or `null` becomes `["in","out"]` | unique values from `in`, `out` | Directions drawn for this interface. An empty list draws neither. |
 | `bandwidth` | object | omitted means no bandwidth alert | see [threshold](#threshold) | Higher-is-worse threshold on inbound and outbound octets per second. A 100 Mbit/s interface is 12500000 octets/s. |
@@ -521,7 +530,7 @@ after that ordering. A visit may choose another group with
 | --- | --- | --- | --- | --- |
 | `target` | string | required | a configured target's name, address, or canonical IP | Which target's samples to plot. Host stats and Starlink dishes are not targets unless a `targets` entry uses that name or address. |
 | `metric` | string | required | 1–128 bytes; no space, CR, LF, or NUL | Metric name. The loader does not restrict the name to the collector list. |
-| `interface` | string | omitted | empty, or a valid interface token | Interface label. Set for an interface series. |
+| `interface` | string | omitted | empty, or a valid interface name | Interface label. Set for an interface series. See [Names](#names). |
 | `check` | string | omitted | empty, or a matching check name on that target | Selects one DNS or HTTP check. Required on save and in `barnacle check` when the target has more than one matching check, or when the named check is missing. |
 
 `metric` values that start with `dns_` match DNS checks. Values that

@@ -1051,3 +1051,31 @@ func TestEditorKeepsPerIPFields(t *testing.T) {
 		t.Fatalf("homeGraphs %+v", saved.HomeGraphs)
 	}
 }
+
+func TestEditorSlashInterface(t *testing.T) {
+	h, path := editorHandler(t, config.Default())
+	token := csrfOf(t, editorGet(t, h, "/config"))
+	saveTarget(t, h, token, url.Values{
+		"name": {"switch"}, "address": {"192.0.2.20"}, "display": {config.DisplayGraph},
+		"snmp": {"1"}, "snmpVersion": {"2c"}, "community": {"public"},
+		"iface":      {"GigabitEthernet1/0/1", "vlan:10"},
+		"ifaceIn":    {"GigabitEthernet1/0/1"},
+		"ifaceOut":   {"vlan:10"},
+		"ifaceIndex": {"", ""},
+	})
+	got := mustConfig(t, readFile(t, path))
+	if len(got.Targets) != 1 || got.Targets[0].SNMP == nil || len(got.Targets[0].SNMP.Interfaces) != 2 {
+		t.Fatalf("%+v", got.Targets)
+	}
+	first, second := got.Targets[0].SNMP.Interfaces[0], got.Targets[0].SNMP.Interfaces[1]
+	if first.Name != "GigabitEthernet1/0/1" || strings.Join(first.Metrics, ",") != "in" {
+		t.Fatalf("first %+v", first)
+	}
+	if second.Name != "vlan:10" || strings.Join(second.Metrics, ",") != "out" {
+		t.Fatalf("second %+v", second)
+	}
+	page := string(readBody(t, editorGet(t, h, "/config?edit=switch")))
+	if !strings.Contains(page, `value="GigabitEthernet1/0/1"`) || !strings.Contains(page, `value="vlan:10"`) {
+		t.Fatalf("editor form\n%s", page)
+	}
+}
