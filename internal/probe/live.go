@@ -114,7 +114,7 @@ func (l Live) SNMP(ctx context.Context, host string, port int, cfg config.Config
 		dialer = snmp.GoSNMP{}
 	}
 	var last error
-	for _, cred := range snmpCreds(cfg) {
+	for _, cred := range snmpCredsFor(host, cfg) {
 		if err := ctx.Err(); err != nil {
 			if last == nil {
 				last = err
@@ -235,13 +235,16 @@ type snmpCred struct {
 	privPass     string
 }
 
-// snmpCreds lists v2c communities before v3 users. A long v3 list is tried
-// only after every community, so it cannot spend the probe budget first.
-// Targets stay in file order within each version. A trap user is tried
+// snmpCredsFor lists credentials for host. v2c communities are tried
+// before v3 users, so a long v3 list cannot spend the probe budget first.
+// The matching target's own communities and users come first within each
+// version, so a per-target scan uses that entry's saved SNMP settings as
+// the default. Other targets stay in file order. A trap user is tried
 // with v3; otherwise a trap community is tried with v2c. An empty config
-// tries the community public.
-func snmpCreds(cfg config.Config) []snmpCred {
-	var v2c, v3 []snmpCred
+// tries the community public. Secrets stay in this list and are not
+// copied into HTML.
+func snmpCredsFor(host string, cfg config.Config) []snmpCred {
+	var matchV2, matchV3, v2c, v3 []snmpCred
 	seen := map[string]bool{}
 	add := func(list *[]snmpCred, cred snmpCred) {
 		key := cred.version + "\x00" + cred.community + "\x00" + cred.user
@@ -256,8 +259,17 @@ func snmpCreds(cfg config.Config) []snmpCred {
 			continue
 		}
 		cred := credFrom(target.SNMP)
+		matched := host != "" && hostMatchesTarget(host, target)
 		if cred.version == config.SNMPV3 {
+			if matched {
+				add(&matchV3, cred)
+				continue
+			}
 			add(&v3, cred)
+			continue
+		}
+		if matched {
+			add(&matchV2, cred)
 			continue
 		}
 		add(&v2c, cred)
@@ -271,10 +283,12 @@ func snmpCreds(cfg config.Config) []snmpCred {
 	} else if cfg.Traps.Community != "" {
 		add(&v2c, snmpCred{version: config.SNMPV2c, community: cfg.Traps.Community})
 	}
-	if len(v2c) == 0 && len(v3) == 0 {
+	if len(matchV2) == 0 && len(matchV3) == 0 && len(v2c) == 0 && len(v3) == 0 {
 		add(&v2c, snmpCred{version: config.SNMPV2c, community: "public"})
 	}
-	return append(v2c, v3...)
+	out := append(matchV2, v2c...)
+	out = append(out, matchV3...)
+	return append(out, v3...)
 }
 
 func credFrom(s *config.SNMP) snmpCred {

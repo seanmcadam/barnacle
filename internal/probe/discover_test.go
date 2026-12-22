@@ -183,6 +183,45 @@ func TestProbeConfiguredCommunityOnNewHost(t *testing.T) {
 	}
 }
 
+func TestSNMPCredsPreferMatchingTarget(t *testing.T) {
+	d := &agentDialer{}
+	cfg := config.Config{
+		Targets: []config.Target{
+			{Name: "other", Address: "192.0.2.8", SNMP: &config.SNMP{Version: config.SNMPV2c, Community: "warehouse"}},
+			{Name: "switch", Address: "192.0.2.77", SNMP: &config.SNMP{Version: config.SNMPV2c, Community: "s3cret"}},
+			{Name: "v3", Address: "192.0.2.77", SNMP: &config.SNMP{Version: config.SNMPV3, User: "alice"}},
+		},
+	}
+	_, err := probe.Live{Dialer: d}.SNMP(context.Background(), "192.0.2.77", 161, cfg)
+	if err == nil {
+		t.Fatal("expected every credential to be rejected")
+	}
+	got := credLabels(d.snapshot())
+	want := []string{"2c/s3cret", "2c/warehouse", "3/alice"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order %v", got)
+	}
+}
+
+func TestProbeSSHLoginMatchesAddress(t *testing.T) {
+	cfg := config.Default()
+	cfg.Targets = []config.Target{{
+		Name: "gw", Address: "192.0.2.40",
+		SSH: &config.SSH{User: "admin", Port: 2222, KeyID: "edge"},
+	}}
+	tr := &pfake.Transport{PTR: "unrelated", TCP: map[int]bool{2222: true}, Ident: "SSH-2.0-OpenSSH_9.0"}
+	report, err := probe.Run(context.Background(), probe.Options{
+		Host: "192.0.2.40", Config: cfg, Transport: tr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sug := find(t, report, "ssh")
+	if sug.Target.SSH == nil || sug.Target.SSH.User != "admin" || sug.Target.SSH.Port != 2222 || sug.Target.SSH.KeyID != "edge" {
+		t.Fatalf("suggestion login %+v", sug.Target.SSH)
+	}
+}
+
 func TestSNMPCredsTryV2cBeforeV3(t *testing.T) {
 	d := &agentDialer{}
 	cfg := config.Config{

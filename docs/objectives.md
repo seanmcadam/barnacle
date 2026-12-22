@@ -1011,6 +1011,25 @@ limit, keyed by that target IP.
 timeout, and rate limit. How `/probe` relates to this per-target
 scan.
 
+Settled for this slice:
+
+- The target page has a Scan link. The canonical scan URL is
+  `/device/<canonical-ip>/scan`. `/device/<name>/scan` opens the same
+  page. Host and Starlink pages have no scan entry.
+- The scan is locked to that target's canonical IP. Saved SNMP
+  community/version and SSH user/port/key are used as defaults and
+  are not written into HTML or the URL. The walk reuses the `v0.2.0`
+  probe steps and the 15s timeout.
+- The existing per-host limiter is keyed by that canonical IP. A
+  second scan of the same IP inside the 10s window returns 429. The
+  limiter clock is injectable, so tests advance time instead of
+  sleeping.
+- The latest report is kept in memory on that IP. The scan view and
+  the target page can show it. `/probe` stays the ad-hoc tool for an
+  arbitrary address. Scan scope, fingerprinting, saving capabilities,
+  and on-demand SNMP rates stay later PRs. The Pebble schema is
+  unchanged.
+
 **Verification.**
 
 - `probe: a second scan of the same IP inside the rate-limit window is refused`
@@ -1245,7 +1264,10 @@ These are undecided. Later work can settle them from this list.
   are O2-5: `/device/<canonical-ip>/interface/<name>`.
 - On-demand query: how the operator starts it, timeout and rate
   limit, and whether scheduled SNMP polling of configured
-  interfaces continues beside the scan.
+  interfaces continues beside the scan. Settled in O3-1: the
+  operator starts a scan from the target page. The scan reuses the
+  `v0.2.0` 15s timeout and 10s per-IP rate limit. Whether scheduled
+  SNMP polling continues beside the scan is still open.
 - Scan scope and port list: which TCP and UDP ports the on-demand
   query tries, including alternate web ports beyond the `v0.2.0`
   probe list in requirement 9.2, and whether every discovered
@@ -1260,6 +1282,9 @@ These are undecided. Later work can settle them from this list.
   suggestion list like the current `/probe` apply path
   (requirement 9.3).
 - How the `v0.2.0` `/probe` tool relates to this per-target scan.
+  Settled in O3-1: `/probe` stays the ad-hoc probe of an arbitrary
+  address. The target scan is the per-IP entry and keeps the latest
+  report on that IP.
 - Graphing of on-demand per-interface bandwidth and errors: time
   range, native versus Grafana renderer (8.12), and whether those
   series also feed a homepage graph group.

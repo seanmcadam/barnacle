@@ -17,6 +17,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/probe"
 )
 
 const (
@@ -48,6 +49,8 @@ type targetView struct {
 	InterfaceNote  string
 	Links          []linkRow
 	Sections       []capabilityView
+	ScanHref       string
+	LastScan       *probe.Report
 }
 
 type capabilityView struct {
@@ -162,7 +165,8 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 	if addr == "" {
 		addr = strings.TrimSpace(target.Address)
 	}
-	return targetView{
+	scanKey, scanHost := s.scanIdentity(target)
+	view := targetView{
 		Title:          label,
 		Label:          label,
 		Addr:           addr,
@@ -180,7 +184,16 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 		InterfaceNote:  ifaceNote,
 		Links:          links,
 		Sections:       sections,
-	}, nil
+		ScanHref:       scanHref(scanRef(scanKey, target)),
+	}
+	if held, ok := s.scans.get(scanKey); ok {
+		report := held.report
+		if report.Host == "" {
+			report.Host = scanHost
+		}
+		view.LastScan = &report
+	}
+	return view, nil
 }
 
 // skipNote is the page text when ping or an upstream gate stops later

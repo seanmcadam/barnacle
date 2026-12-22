@@ -1,0 +1,211 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/parse"
+	"github.com/seanmcadam/barnacle/internal/probe"
+	"github.com/seanmcadam/barnacle/internal/probe/fake"
+)
+
+func scanFixture(t *testing.T) *fixture {
+	t.Helper()
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.cfg.Targets = []config.Target{{
+		Name: "gateway", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+		SNMP: &config.SNMP{
+			Version: config.SNMPV2c, Community: "s3cret-scan",
+			Interfaces: []config.Interface{{Name: "eth0"}},
+		},
+		SSH: &config.SSH{User: "monitor", Port: 2222, KeyID: "edge"},
+	}}
+	f.cfg.Host.Enabled = true
+	f.cfg.Starlink = []config.StarlinkDish{{
+		Name: "dish", Address: "192.168.100.1:9200", Display: config.DisplayStatus,
+		DownAfter: 3, UpAfter: 2, Timeout: "5s",
+		StatusInterval: "15s", HistoryInterval: "5m", MapInterval: "1h",
+	}}
+	f.transport = &fake.Transport{
+		Burst: parse.Burst{Reachable: true, Avg: 4},
+		TCP:   map[int]bool{2222: true},
+		UDP:   map[int]bool{161: true},
+		Agent: probe.SNMPFacts{
+			SysDescr: "lab switch", Interfaces: []string{"eth0"},
+			Port: 161, Version: config.SNMPV2c, Community: "s3cret-scan",
+		},
+		Ident: "SSH-2.0-OpenSSH_9.0",
+	}
+	return f
+}
+
+func TestTargetScan(t *testing.T) {
+	t.Run("probe: a second scan of the same IP inside the rate-limit window is refused", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		first := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		if first.StatusCode != http.StatusOK {
+			t.Fatalf("first scan %d %s", first.StatusCode, readBody(t, first))
+		}
+		second := postFormCookie(t, h, "/device/gateway/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, second))
+		if second.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("second scan %d %s", second.StatusCode, body)
+		}
+		if !strings.Contains(body, probe.ErrLimited.Error()) {
+			t.Fatalf("rate-limit text missing\n%s", body)
+		}
+		f.clk.Advance(probe.RateWindow)
+		third := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		if third.StatusCode != http.StatusOK {
+			t.Fatalf("scan after window %d %s", third.StatusCode, readBody(t, third))
+		}
+	})
+
+	t.Run("probe: the scan report is attached to the target IP", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/gateway/scan"))
+		scanned := postFormCookie(t, h, "/device/gateway/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		if !strings.Contains(body, "192.0.2.1") || !strings.Contains(body, "reachable") {
+			t.Fatalf("scan report missing\n%s", body)
+		}
+		if strings.Contains(body, "s3cret-scan") {
+			t.Fatalf("SNMP community leaked\n%s", body)
+		}
+		page := mustOK(t, h, "/device/192.0.2.1/scan")
+		if !strings.Contains(page, "Last scan") || !strings.Contains(page, "reachable") {
+			t.Fatalf("scan view lost the report\n%s", page)
+		}
+		target := mustOK(t, h, "/device/gateway")
+		if !strings.Contains(target, `id="last-scan"`) || !strings.Contains(target, "reachable") {
+			t.Fatalf("target page lost the report\n%s", target)
+		}
+		if strings.Contains(target, "s3cret-scan") {
+			t.Fatalf("target page leaked community\n%s", target)
+		}
+		other := scanFixture(t)
+		other.cfg.Targets = append(other.cfg.Targets, config.Target{
+			Name: "other", Address: "192.0.2.2", DownAfter: 1, UpAfter: 1,
+		})
+		oh := other.handler(t)
+		if strings.Contains(mustOK(t, oh, "/device/192.0.2.2"), `id="last-scan"`) {
+			t.Fatal("unscanned target showed a report")
+		}
+	})
+
+	t.Run("scan: GET and POST of the target scan URL", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		for _, path := range []string{"/device/192.0.2.1/scan", "/device/gateway/scan"} {
+			body := mustOK(t, h, path)
+			if !strings.Contains(body, "192.0.2.1") || !strings.Contains(body, `action="/device/192.0.2.1/scan"`) {
+				t.Fatalf("%s did not lock the canonical IP\n%s", path, body)
+			}
+			if strings.Contains(body, `name="host"`) {
+				t.Fatalf("%s left the host editable\n%s", path, body)
+			}
+			if strings.Contains(body, "s3cret-scan") || strings.Contains(body, "monitor") {
+				t.Fatalf("%s leaked saved credentials\n%s", path, body)
+			}
+		}
+		page := mustOK(t, h, "/device/192.0.2.1")
+		if !strings.Contains(page, `href="/device/192.0.2.1/scan"`) || !strings.Contains(page, ">Scan<") {
+			t.Fatalf("target page missing Scan\n%s", page)
+		}
+		named := mustOK(t, h, "/device/gateway")
+		if !strings.Contains(named, `href="/device/192.0.2.1/scan"`) {
+			t.Fatalf("name URL missing Scan\n%s", named)
+		}
+	})
+
+	t.Run("scan: POST without CSRF is refused", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		res := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{
+			"csrf": {"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+		})
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("csrf %d %s", res.StatusCode, readBody(t, res))
+		}
+		missing := do(t, h, httptest.NewRequest(http.MethodPost, "/device/192.0.2.1/scan", strings.NewReader("")))
+		if missing.StatusCode != http.StatusForbidden {
+			t.Fatalf("missing csrf %d %s", missing.StatusCode, readBody(t, missing))
+		}
+	})
+
+	t.Run("scan: unknown target is 404", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		if code, body := get(t, h, "/device/missing/scan"); code != http.StatusNotFound {
+			t.Fatalf("unknown %d %s", code, body)
+		}
+	})
+
+	t.Run("scan: host and Starlink pages have no scan entry", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		host := mustOK(t, h, "/device/host")
+		if strings.Contains(host, ">Scan<") || strings.Contains(host, "/scan") {
+			t.Fatalf("host page offered scan\n%s", host)
+		}
+		if code, body := get(t, h, "/device/host/scan"); code != http.StatusNotFound {
+			t.Fatalf("host scan %d %s", code, body)
+		}
+		dish := mustOK(t, h, "/device/dish")
+		if strings.Contains(dish, ">Scan<") || strings.Contains(dish, "/device/dish/scan") {
+			t.Fatalf("starlink page offered scan\n%s", dish)
+		}
+		if code, body := get(t, h, "/device/dish/scan"); code != http.StatusNotFound {
+			t.Fatalf("starlink scan %d %s", code, body)
+		}
+	})
+
+	t.Run("scan: existing /probe still probes an arbitrary address", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		page := mustOK(t, h, "/probe")
+		if !strings.Contains(page, `name="host"`) || !strings.Contains(page, `action="/probe"`) {
+			t.Fatalf("probe form changed\n%s", page)
+		}
+		csrf := csrfOf(t, editorGet(t, h, "/probe"))
+		probed := postFormCookie(t, h, "/probe", csrf, url.Values{"csrf": {csrf}, "host": {"192.0.2.99"}})
+		body := string(readBody(t, probed))
+		if probed.StatusCode != http.StatusOK || !strings.Contains(body, "Ping 192.0.2.99") {
+			t.Fatalf("adhoc probe %d %s", probed.StatusCode, body)
+		}
+	})
+
+	t.Run("scan: a target scan uses the saved SSH port", func(t *testing.T) {
+		f := scanFixture(t)
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		if !strings.Contains(body, "SSH-2.0-OpenSSH_9.0") {
+			t.Fatalf("saved SSH port was not used\n%s", body)
+		}
+	})
+}

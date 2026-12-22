@@ -22,6 +22,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/probe"
 	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/storage/mem"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
@@ -37,6 +38,7 @@ type fixture struct {
 	authn      auth.Authenticator
 	login      auth.Login
 	resolve    func(context.Context, string) (string, error)
+	transport  probe.Transport
 }
 
 func newFixture(t *testing.T, now time.Time) *fixture {
@@ -77,6 +79,7 @@ func (f *fixture) handler(t *testing.T) http.Handler {
 		Login:      f.login,
 		Extra:      f.extra,
 		Resolve:    f.resolve,
+		Transport:  f.transport,
 	})
 	if err != nil {
 		t.Fatal(err)
