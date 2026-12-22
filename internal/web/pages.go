@@ -51,6 +51,7 @@ type starlinkOutageRow struct {
 
 type linkRow struct {
 	Name  string
+	Href  string
 	State string
 }
 

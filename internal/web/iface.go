@@ -1,0 +1,200 @@
+// Copyright (C) 2026 the Barnacle authors.
+// SPDX-License-Identifier: GPL-2.0-only
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 2, as
+// published by the Free Software Foundation.
+
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
+)
+
+const noRangeSamples = "No samples in this range."
+
+type ifaceView struct {
+	Title      string
+	Label      string
+	Addr       string
+	Iface      string
+	Tone       string
+	State      string
+	Detail     string
+	TargetHref string
+	Self       string
+	Range      string
+	Skip       string
+	Empty      string
+	Bandwidth  template.HTML
+	Errors     template.HTML
+}
+
+func (s *Server) ifacePage(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	iface := r.PathValue("iface")
+	target, ok := findConfiguredTarget(s.config(), name)
+	if !ok || !configuredInterface(target, iface) {
+		http.NotFound(w, r)
+		return
+	}
+	view, err := s.loadIface(r, target, iface)
+	if err != nil {
+		s.fail(w, "interface", err)
+		return
+	}
+	s.render(w, "iface", view)
+}
+
+func configuredInterface(target config.Target, name string) bool {
+	if target.SNMP == nil || name == "" {
+		return false
+	}
+	for _, iface := range target.SNMP.Interfaces {
+		if iface.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) loadIface(r *http.Request, target config.Target, iface string) (ifaceView, error) {
+	page, err := s.loadTarget(r, target)
+	if err != nil {
+		return ifaceView{}, err
+	}
+	key := s.pageTargetKey(target)
+	ref := key
+	if ref == "" {
+		ref = target.ScheduleName()
+	}
+	span := pageRange(r)
+	self := interfaceHref(ref, iface)
+	view := ifaceView{
+		Title:      page.Label + " " + iface,
+		Label:      page.Label,
+		Addr:       page.Addr,
+		Iface:      iface,
+		Tone:       page.Tone,
+		State:      page.State,
+		Detail:     page.Detail,
+		TargetHref: targetHref(ref),
+		Self:       self,
+		Range:      span,
+		Skip:       page.InterfaceNote,
+	}
+	window, _ := rangeWindow(span)
+	now := s.now()
+	has, err := s.ifaceHasSamples(r.Context(), key, iface, now.Add(-window), now.Add(time.Second))
+	if err != nil {
+		return ifaceView{}, err
+	}
+	if !has {
+		view.Empty = noRangeSamples
+		return view, nil
+	}
+	view.Bandwidth = ifaceDrawing("bandwidth", span, "octets/s", ifaceBandwidthSeries(key, iface))
+	view.Errors = ifaceDrawing("errors", span, "errors/s", ifaceErrorSeries(key, iface))
+	return view, nil
+}
+
+func (s *Server) ifaceHasSamples(ctx context.Context, key, iface string, start, end time.Time) (bool, error) {
+	if key == "" {
+		return false, nil
+	}
+	series, err := s.store.ListSeries(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range series {
+		if labelValue(item, model.LabelTarget) != key || labelValue(item, model.LabelInterface) != iface {
+			continue
+		}
+		if !ifaceMetric(item.Name) {
+			continue
+		}
+		samples, err := s.store.QuerySamples(ctx, item, start, end)
+		if err != nil {
+			return false, err
+		}
+		if len(samples) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func ifaceMetric(name string) bool {
+	switch name {
+	case model.MetricIfInOctets, model.MetricIfOutOctets, model.MetricIfInErrors, model.MetricIfOutErrors:
+		return true
+	default:
+		return false
+	}
+}
+
+func ifaceBandwidthSeries(key, iface string) []seriesView {
+	return []seriesView{
+		ifaceSeries("in", "in", model.MetricIfInOctets, key, iface),
+		ifaceSeries("out", "out", model.MetricIfOutOctets, key, iface),
+	}
+}
+
+func ifaceErrorSeries(key, iface string) []seriesView {
+	return []seriesView{
+		ifaceSeries("in errors", "in", model.MetricIfInErrors, key, iface),
+		ifaceSeries("out errors", "out", model.MetricIfOutErrors, key, iface),
+	}
+}
+
+func ifaceSeries(legend, role, metric, key, iface string) seriesView {
+	return seriesView{
+		Legend:    legend,
+		Target:    key,
+		Metric:    metric,
+		Interface: iface,
+		Role:      role,
+		Query:     metric + `{interface="` + promEscape(iface) + `",target="` + promEscape(key) + `"}`,
+	}
+}
+
+func ifaceDrawing(kind, span, unit string, series []seriesView) template.HTML {
+	gaps := false
+	raw := chartJSON(kind, span, series)
+	spec := chartSpec{}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return ""
+	}
+	spec.YLabel = unit
+	spec.SpanGaps = &gaps
+	encoded, err := json.Marshal(spec)
+	if err != nil {
+		return ""
+	}
+	return template.HTML(`<div class="drawing" data-series="` + template.HTMLEscapeString(seriesKey(series)) + `"><div class="chart" data-chart="` + template.HTMLEscapeString(string(encoded)) + `"></div></div>`)
+}
+
+func targetHref(ref string) string {
+	return "/device/" + ref
+}
+
+// interfaceHref is the canonical path for one configured interface.
+// Each slash-separated piece is escaped on its own so a name such as
+// GigabitEthernet1/0/1 stays readable and a space or other reserved
+// character cannot break the path.
+func interfaceHref(target, iface string) string {
+	parts := strings.Split(iface, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return targetHref(target) + "/interface/" + strings.Join(parts, "/")
+}

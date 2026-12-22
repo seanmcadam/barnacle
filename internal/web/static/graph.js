@@ -79,7 +79,7 @@
         }));
         var style = styleFor(row.series.role);
         style.label = row.series.label;
-        style.spanGaps = true;
+        style.spanGaps = spec.spanGaps !== false;
         series.push(style);
         if (row.series.role === "loss") {
           loss = true;
@@ -96,9 +96,10 @@
       if (width < 280) {
         width = 280;
       }
+      var yLabel = spec.yLabel || (spec.kind === "bandwidth" ? "octets/s" : "ms");
       var axes = [
         {},
-        { label: spec.kind === "bandwidth" ? "octets/s" : "ms", size: 72 }
+        { label: yLabel, size: 72 }
       ];
       if (loss) {
         axes.push({ scale: "loss", side: 1, grid: { show: false }, label: "loss %" });

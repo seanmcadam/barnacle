@@ -140,11 +140,9 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 	var links []linkRow
 	if showInterfaces {
 		ifaceNote = skipNote(gated, pingFailed)
-		if ifaceNote == "" && key != "" {
-			links, err = s.targetLinks(ctx, target, key)
-			if err != nil {
-				return targetView{}, err
-			}
+		links, err = s.targetLinks(ctx, target, key, ifaceNote == "")
+		if err != nil {
+			return targetView{}, err
 		}
 	}
 
@@ -452,17 +450,25 @@ func (s *Server) targetAlerts(alerts []model.Alert, key string) ([]alertRow, err
 	return rows, nil
 }
 
-func (s *Server) targetLinks(ctx context.Context, target config.Target, key string) ([]linkRow, error) {
+func (s *Server) targetLinks(ctx context.Context, target config.Target, key string, withState bool) ([]linkRow, error) {
 	if target.SNMP == nil {
 		return nil, nil
 	}
+	ref := key
+	if ref == "" {
+		ref = target.ScheduleName()
+	}
 	rows := make([]linkRow, 0, len(target.SNMP.Interfaces))
 	for _, iface := range target.SNMP.Interfaces {
-		state, err := s.linkState(ctx, model.LinkTarget(key, iface.Name))
-		if err != nil {
-			return nil, err
+		row := linkRow{Name: iface.Name, Href: interfaceHref(ref, iface.Name)}
+		if withState && key != "" {
+			state, err := s.linkState(ctx, model.LinkTarget(key, iface.Name))
+			if err != nil {
+				return nil, err
+			}
+			row.State = state
 		}
-		rows = append(rows, linkRow{Name: iface.Name, State: state})
+		rows = append(rows, row)
 	}
 	return rows, nil
 }

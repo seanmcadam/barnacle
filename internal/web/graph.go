@@ -70,11 +70,13 @@ type boxView struct {
 }
 
 type chartSpec struct {
-	Kind   string        `json:"kind"`
-	Range  string        `json:"range"`
-	Span   int64         `json:"span"`
-	Step   int64         `json:"step"`
-	Series []chartSeries `json:"series"`
+	Kind     string        `json:"kind"`
+	Range    string        `json:"range"`
+	Span     int64         `json:"span"`
+	Step     int64         `json:"step"`
+	Series   []chartSeries `json:"series"`
+	YLabel   string        `json:"yLabel,omitempty"`
+	SpanGaps *bool         `json:"spanGaps,omitempty"`
 }
 
 type chartSeries struct {

@@ -30,7 +30,10 @@ reuses that file. Metric storage is ephemeral until the config sets
 `storagePath`. A set path is created on boot and kept across restarts.
 The home page starts with one traffic light per target, then the
 status line, then the uplink and bandwidth graphs. Host stats and
-Starlink dishes stay tiles under the lights. `graphRenderer` is
+Starlink dishes stay tiles under the lights. A light opens
+`/device/<canonical-ip>`. Each configured SNMP interface on that
+page opens `/device/<canonical-ip>/interface/<name>`, which graphs
+stored bandwidth and errors for 1d, 7d, 30d, or 1y. `graphRenderer` is
 `native` unless it is `grafana`. A new device is a Status target
 until `display` is `graph`.
 `barnacle version` prints the version and exits. `barnacle check`

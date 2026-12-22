@@ -79,11 +79,26 @@ printf '%s\n' "$page" | grep -q 'id="section-ping"'
 printf '%s\n' "$page" | grep -q 'id="section-snmp"'
 printf '%s\n' "$page" | grep -q '192.0.2.1'
 # blackhole is down, so SNMP and Interfaces are skipped rather than
-# showing the last stored interface state.
+# showing the last stored interface state. Links to the interface
+# pages stay reachable.
 printf '%s\n' "$page" | grep -q 'Skipped because ping failed'
-if printf '%s\n' "$page" | grep -q 'id="interfaces"'; then
+printf '%s\n' "$page" | grep -q 'href="/device/192.0.2.1/interface/eth0"'
+if printf '%s\n' "$page" | grep -q '<th>state</th>'; then
   echo "down target still showed interface states" >&2
   printf '%s\n' "$page" >&2
+  exit 1
+fi
+iface="$(curl -fsS "http://${addr}/device/192.0.2.1/interface/eth0")"
+printf '%s\n' "$iface" | grep -q 'eth0'
+printf '%s\n' "$iface" | grep -q 'href="/device/192.0.2.1"'
+printf '%s\n' "$iface" | grep -q 'Skipped because ping failed'
+printf '%s\n' "$iface" | grep -q 'id="iface-range">1d'
+# Name URL opens the same interface page.
+curl -fsS "http://${addr}/device/blackhole/interface/eth0" | grep -q 'eth0'
+# Unknown interface is refused.
+code="$(curl -sS -o /dev/null -w '%{http_code}' "http://${addr}/device/192.0.2.1/interface/missing")"
+if [ "$code" != "404" ]; then
+  echo "unknown interface returned $code" >&2
   exit 1
 fi
 # Ping-only answer host has no SNMP section.
