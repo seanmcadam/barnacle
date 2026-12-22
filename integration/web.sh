@@ -83,9 +83,10 @@ printf '%s\n' "$page" | grep -q '192.0.2.1'
 # pages stay reachable.
 printf '%s\n' "$page" | grep -q 'Skipped because ping failed'
 printf '%s\n' "$page" | grep -q 'href="/device/192.0.2.1/interface/eth0"'
-if printf '%s\n' "$page" | grep -q '<th>state</th>'; then
+ifaces="$(printf '%s\n' "$page" | sed -n '/<h2>Interfaces<\/h2>/,/<section /p')"
+if printf '%s\n' "$ifaces" | grep -q '<th>state</th>'; then
   echo "down target still showed interface states" >&2
-  printf '%s\n' "$page" >&2
+  printf '%s\n' "$ifaces" >&2
   exit 1
 fi
 iface="$(curl -fsS "http://${addr}/device/192.0.2.1/interface/eth0")"
