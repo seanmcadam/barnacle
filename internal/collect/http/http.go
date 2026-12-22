@@ -34,6 +34,7 @@ import (
 	"net/http/httptrace"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/clock"
@@ -215,30 +216,29 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, c.method, c.url, body)
 	if err != nil {
-		return c.failed(now, nil, 0, nil, err), nil
+		return c.failed(now, spanTimes{}, 0, nil, err), nil
 	}
 	req.Header.Set("User-Agent", "Barnacle")
 	sp := traceOf(req)
 	client := &http.Client{Transport: c.transport, Timeout: c.timeout, CheckRedirect: c.redirect}
 	resp, err := client.Do(req)
-	sp.total = time.Since(sp.start)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return collect.Result{}, context.Canceled
 		}
-		return c.failed(now, sp, 0, nil, err), nil
+		return c.failed(now, sp.snapshot(), 0, nil, err), nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	sp.total = time.Since(sp.start)
+	snap := sp.snapshot()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return collect.Result{}, context.Canceled
 		}
-		return c.failed(now, sp, resp.StatusCode, leaf(resp), err), nil
+		return c.failed(now, snap, resp.StatusCode, leaf(resp), err), nil
 	}
 	ok := statusOK(resp.StatusCode, c.status) && c.bodyOK(payload)
-	return c.finish(now, sp, resp.StatusCode, leaf(resp), ok, nil), nil
+	return c.finish(now, snap, resp.StatusCode, leaf(resp), ok, nil), nil
 }
 
 func (c *Collector) redirect(req *http.Request, via []*http.Request) error {
@@ -264,14 +264,11 @@ func (c *Collector) bodyOK(body []byte) bool {
 	}
 }
 
-func (c *Collector) failed(now time.Time, sp *span, status int, cert *x509.Certificate, err error) collect.Result {
-	return c.finish(now, sp, status, cert, false, err)
+func (c *Collector) failed(now time.Time, snap spanTimes, status int, cert *x509.Certificate, err error) collect.Result {
+	return c.finish(now, snap, status, cert, false, err)
 }
 
-func (c *Collector) finish(now time.Time, sp *span, status int, cert *x509.Certificate, ok bool, problem error) collect.Result {
-	if sp == nil {
-		sp = &span{}
-	}
+func (c *Collector) finish(now time.Time, snap spanTimes, status int, cert *x509.Certificate, ok bool, problem error) collect.Result {
 	pass := 0.0
 	fail := 1.0
 	if ok {
@@ -279,11 +276,11 @@ func (c *Collector) finish(now time.Time, sp *span, status int, cert *x509.Certi
 		fail = 0
 	}
 	samples := []model.Sample{
-		c.sample(model.MetricHTTPTotal, nil, now, millis(sp.total)),
-		c.sample(model.MetricHTTPDNS, nil, now, millis(sp.dns)),
-		c.sample(model.MetricHTTPConnect, nil, now, millis(sp.connect)),
-		c.sample(model.MetricHTTPTLS, nil, now, millis(sp.tls)),
-		c.sample(model.MetricHTTPTTFB, nil, now, millis(sp.ttfb)),
+		c.sample(model.MetricHTTPTotal, nil, now, millis(snap.total)),
+		c.sample(model.MetricHTTPDNS, nil, now, millis(snap.dns)),
+		c.sample(model.MetricHTTPConnect, nil, now, millis(snap.connect)),
+		c.sample(model.MetricHTTPTLS, nil, now, millis(snap.tls)),
+		c.sample(model.MetricHTTPTTFB, nil, now, millis(snap.ttfb)),
 		c.sample(model.MetricHTTPStatus, nil, now, float64(status)),
 		c.sample(model.MetricHTTPOK, nil, now, pass),
 		c.sample(model.MetricProbeFail, nil, now, fail),
@@ -336,7 +333,23 @@ func millis(d time.Duration) float64 {
 }
 
 type span struct {
-	start   time.Time
+	mu           sync.Mutex
+	start        time.Time
+	dnsStart     time.Time
+	connectStart time.Time
+	tlsStart     time.Time
+	dnsSeen      bool
+	connectSeen  bool
+	tlsSeen      bool
+	dns          time.Duration
+	connect      time.Duration
+	tls          time.Duration
+	ttfb         time.Duration
+}
+
+// spanTimes is one locked copy of the trace timings. Collect reads this
+// after the request ends so a late callback cannot change the result.
+type spanTimes struct {
 	dns     time.Duration
 	connect time.Duration
 	tls     time.Duration
@@ -344,45 +357,69 @@ type span struct {
 	total   time.Duration
 }
 
+func (sp *span) snapshot() spanTimes {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return spanTimes{
+		dns:     sp.dns,
+		connect: sp.connect,
+		tls:     sp.tls,
+		ttfb:    sp.ttfb,
+		total:   time.Since(sp.start),
+	}
+}
+
 func traceOf(req *http.Request) *span {
 	sp := &span{start: time.Now()}
-	var dnsStart, connectStart, tlsStart time.Time
-	var dnsSeen, connectSeen, tlsSeen bool
 	trace := &httptrace.ClientTrace{
 		DNSStart: func(httptrace.DNSStartInfo) {
-			if dnsStart.IsZero() {
-				dnsStart = time.Now()
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			if sp.dnsStart.IsZero() {
+				sp.dnsStart = time.Now()
 			}
 		},
 		DNSDone: func(httptrace.DNSDoneInfo) {
-			if !dnsStart.IsZero() && !dnsSeen {
-				sp.dns = time.Since(dnsStart)
-				dnsSeen = true
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			if !sp.dnsStart.IsZero() && !sp.dnsSeen {
+				sp.dns = time.Since(sp.dnsStart)
+				sp.dnsSeen = true
 			}
 		},
 		ConnectStart: func(network, addr string) {
-			if connectStart.IsZero() {
-				connectStart = time.Now()
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			if sp.connectStart.IsZero() {
+				sp.connectStart = time.Now()
 			}
 		},
 		ConnectDone: func(network, addr string, err error) {
-			if !connectStart.IsZero() && !connectSeen {
-				sp.connect = time.Since(connectStart)
-				connectSeen = true
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			if !sp.connectStart.IsZero() && !sp.connectSeen {
+				sp.connect = time.Since(sp.connectStart)
+				sp.connectSeen = true
 			}
 		},
 		TLSHandshakeStart: func() {
-			if tlsStart.IsZero() {
-				tlsStart = time.Now()
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			if sp.tlsStart.IsZero() {
+				sp.tlsStart = time.Now()
 			}
 		},
 		TLSHandshakeDone: func(tls.ConnectionState, error) {
-			if !tlsStart.IsZero() && !tlsSeen {
-				sp.tls = time.Since(tlsStart)
-				tlsSeen = true
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
+			if !sp.tlsStart.IsZero() && !sp.tlsSeen {
+				sp.tls = time.Since(sp.tlsStart)
+				sp.tlsSeen = true
 			}
 		},
 		GotFirstResponseByte: func() {
+			sp.mu.Lock()
+			defer sp.mu.Unlock()
 			sp.ttfb = time.Since(sp.start)
 		},
 	}

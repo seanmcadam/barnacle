@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -768,6 +770,11 @@ func TestSchedulerDependsOnPingOnly(t *testing.T) {
 	ctx := context.Background()
 	when := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
 
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
 	cfg := func() config.Config {
 		out := config.Default()
 		out.Interval = "30s"
@@ -778,7 +785,7 @@ func TestSchedulerDependsOnPingOnly(t *testing.T) {
 			{
 				Name: "gateway", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
 				Checks: []config.Check{{
-					Name: "admin", Kind: config.KindHTTP, URL: "http://192.0.2.1/admin",
+					Name: "admin", Kind: config.KindHTTP, URL: srv.URL + "/admin",
 					Liveness: true, DownAfter: 1, UpAfter: 1, Timeout: "200ms",
 				}},
 			},
@@ -789,7 +796,7 @@ func TestSchedulerDependsOnPingOnly(t *testing.T) {
 
 	t.Run("scheduler: a dependent is polled when the pinged gateway answers and a liveness check is down", func(t *testing.T) {
 		store := openGateStore(t)
-		if err := store.PutOutage(ctx, model.Outage{Target: model.CheckTarget("192.0.2.1", "admin"), Start: when.Add(-time.Minute)}); err != nil {
+		if err := store.PutOutage(ctx, model.Outage{Target: model.CheckTarget("127.0.0.1", "admin"), Start: when.Add(-time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
 		loaded := cfg()

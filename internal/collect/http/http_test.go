@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"testing"
 	"time"
 
@@ -435,6 +436,53 @@ func TestSlow(t *testing.T) {
 		var total float64
 		if _, err := fmt.Sscanf(alerts[0].Message, "response %f ms", &total); err != nil || total < 15 {
 			t.Fatalf("message = %q", alerts[0].Message)
+		}
+	})
+}
+
+type lateDial struct {
+	started chan struct{}
+	done    chan struct{}
+}
+
+func (d lateDial) RoundTrip(req *http.Request) (*http.Response, error) {
+	trace := httptrace.ContextClientTrace(req.Context())
+	if trace != nil && trace.ConnectStart != nil {
+		trace.ConnectStart("tcp", req.URL.Host)
+	}
+	close(d.started)
+	<-req.Context().Done()
+	go func() {
+		defer close(d.done)
+		if trace != nil && trace.ConnectDone != nil {
+			trace.ConnectDone("tcp", req.URL.Host, req.Context().Err())
+		}
+	}()
+	return nil, req.Context().Err()
+}
+
+func TestCollectCancelDuringDial(t *testing.T) {
+	t.Run("http: timeout during dial does not race the timing snapshot", func(t *testing.T) {
+		for i := 0; i < 40; i++ {
+			started := make(chan struct{})
+			finished := make(chan struct{})
+			col := mustCollector(t, httpcheck.Options{
+				Name: "page", URL: "http://127.0.0.1/", Timeout: 20 * time.Millisecond, Transport: lateDial{started: started, done: finished},
+			})
+			done := make(chan collect.Result, 1)
+			go func() {
+				got, err := col.Collect(context.Background())
+				if err != nil {
+					t.Errorf("collect: %v", err)
+				}
+				done <- got
+			}()
+			<-started
+			got := <-done
+			<-finished
+			if got.Problem == nil {
+				t.Fatalf("timed out dial succeeded: %+v", got)
+			}
 		}
 	})
 }
