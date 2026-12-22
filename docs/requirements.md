@@ -101,7 +101,7 @@ storage. That path is an assumption and can change (see
 config root (5.5.3).
 
 **4.5** JSON config is pretty-printed so it diffs cleanly and can be
-edited by hand:
+edited by hand. The field reference is [config.md](config.md):
 
 - two-space indentation, from `json.MarshalIndent`
 - field order taken from the Go struct definitions (config types are
