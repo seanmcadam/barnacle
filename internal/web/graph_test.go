@@ -406,6 +406,35 @@ func TestGraphUncheckedSelection(t *testing.T) {
 			t.Fatalf("status target was drawn\n%s", uplink)
 		}
 	})
+
+	t.Run("graph: bandwidth selection keeps an interface name that contains slashes", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gw", "192.0.2.1")
+		f.cfg.Targets[0].Display = config.DisplayGraph
+		f.cfg.Targets[0].UplinkMetrics = []string{}
+		f.cfg.Targets[0].SNMP = &config.SNMP{
+			Port: 161, Version: "2c", Community: "public", Timeout: "2s", Retries: 1,
+			Interfaces: []config.Interface{{Name: "GigabitEthernet1/0/1", Metrics: []string{"in", "out"}}},
+		}
+		path := saveConfig(t, f.cfg)
+		h := f.handlerAt(t, path, readyProbe{})
+		page := mustOK(t, h, "/graph/bandwidth")
+		if !strings.Contains(page, `value="GigabitEthernet1/0/1/in"`) || !strings.Contains(page, `value="GigabitEthernet1/0/1/out"`) {
+			t.Fatalf("picks\n%s", page)
+		}
+		form := url.Values{}
+		form.Set("mode.gw", config.DisplayGraph)
+		form.Add("pick.gw", "GigabitEthernet1/0/1/in")
+		res := postForm(t, h, "/graph/bandwidth/selection", form)
+		if res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		saved := mustConfig(t, readFile(t, path))
+		got := saved.Targets[0].SNMP.Interfaces[0]
+		if got.Name != "GigabitEthernet1/0/1" || strings.Join(got.Metrics, ",") != "in" {
+			t.Fatalf("saved %+v", got)
+		}
+	})
 }
 
 func graphFixture(t *testing.T, now time.Time) *fixture {

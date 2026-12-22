@@ -84,6 +84,34 @@ func TestDumpSNMPOK(t *testing.T) {
 			t.Fatalf("dump\n%s", got)
 		}
 	})
+
+	t.Run("dump: GigabitEthernet1/0/1 stays one token", func(t *testing.T) {
+		slash := config.Default()
+		slash.Interval = "30s"
+		slash.Targets = []config.Target{{
+			Name: "gateway", Address: "192.0.2.1",
+			SNMP: &config.SNMP{
+				Version: config.SNMPV2c, Community: "public",
+				Interfaces: []config.Interface{{Name: "GigabitEthernet1/0/1"}},
+			},
+		}}
+		if err := slash.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		got := dumpSNMPStore(t, slash, []model.Sample{
+			snmpOKSample("192.0.2.1", "GigabitEthernet1/0/1", when, 1),
+			octetSample("192.0.2.1", "GigabitEthernet1/0/1", when, 10),
+		}, &model.Outage{Target: model.LinkTarget("192.0.2.1", "GigabitEthernet1/0/1"), Start: when})
+		if !strings.Contains(got, "interface device=192.0.2.1 name=GigabitEthernet1/0/1 state=down") {
+			t.Fatalf("dump\n%s", got)
+		}
+		if !strings.Contains(got, "outage target=192.0.2.1/GigabitEthernet1/0/1 ") {
+			t.Fatalf("outage\n%s", got)
+		}
+		if !strings.Contains(got, "interface=GigabitEthernet1/0/1") {
+			t.Fatalf("series label\n%s", got)
+		}
+	})
 }
 
 func dumpSNMPStore(t *testing.T, cfg config.Config, samples []model.Sample, outage *model.Outage) string {

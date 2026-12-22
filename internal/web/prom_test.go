@@ -481,4 +481,35 @@ func TestPromLabels(t *testing.T) {
 			t.Fatalf("buildinfo %d %s", code, page)
 		}
 	})
+
+	t.Run("prom: query and query_range keep a slash in the interface label", func(t *testing.T) {
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		f := newFixture(t, now)
+		series := model.Series{
+			Name: model.MetricIfInOctets,
+			Labels: []model.Label{
+				{Name: model.LabelTarget, Value: "192.0.2.20"},
+				{Name: model.LabelInterface, Value: "GigabitEthernet1/0/1"},
+			},
+		}
+		if err := f.store.AppendSamples(context.Background(), []model.Sample{{
+			Series: series, Time: now, Value: 42,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		query := `if_in_octets_per_second{interface="GigabitEthernet1/0/1",target="192.0.2.20"}`
+		instant := mustOK(t, f.handler(t), "/api/v1/query?query="+url.QueryEscape(query)+"&time="+url.QueryEscape(now.UTC().Format(time.RFC3339Nano)))
+		if !strings.Contains(instant, `"interface":"GigabitEthernet1/0/1"`) && !strings.Contains(instant, `"interface": "GigabitEthernet1/0/1"`) {
+			t.Fatalf("query\n%s", instant)
+		}
+		q := url.Values{}
+		q.Set("query", query)
+		q.Set("start", now.Add(-time.Minute).UTC().Format(time.RFC3339Nano))
+		q.Set("end", now.Add(time.Second).UTC().Format(time.RFC3339Nano))
+		q.Set("step", "60")
+		ranged := mustOK(t, f.handler(t), "/api/v1/query_range?"+q.Encode())
+		if !strings.Contains(ranged, "GigabitEthernet1/0/1") || !strings.Contains(ranged, "42") {
+			t.Fatalf("query_range\n%s", ranged)
+		}
+	})
 }

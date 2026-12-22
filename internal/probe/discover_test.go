@@ -116,7 +116,10 @@ func TestProbeSNMPKeepsIfIndex(t *testing.T) {
 	if first.Index != 1 || second.Index != 2 {
 		t.Fatalf("indexes %+v", sug.Target.SNMP.Interfaces)
 	}
-	if first.Name == "GigabitEthernet0/1" || second.Name == "Intel(R) I210" {
+	if first.Name != "GigabitEthernet0/1" {
+		t.Fatalf("real ifName rewritten %+v", sug.Target.SNMP.Interfaces)
+	}
+	if second.Name == "Intel(R) I210" {
 		t.Fatalf("unsanitized names %+v", sug.Target.SNMP.Interfaces)
 	}
 	next, err := probe.Merge(config.Default(), report.Suggestions, []string{"snmp"}, nil, false)

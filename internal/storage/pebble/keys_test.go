@@ -119,6 +119,14 @@ func TestOutageKeyRoundTrip(t *testing.T) {
 	if err != nil || got != "2001:db8::1/eth0" || start != 10 {
 		t.Fatalf("iface parsed %q %d %v", got, start, err)
 	}
+	slash, err := outageKey(model.LinkTarget("192.0.2.1", "GigabitEthernet1/0/1"), 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, start, err = parseOutageKey(slash)
+	if err != nil || got != "192.0.2.1/GigabitEthernet1/0/1" || start != 11 {
+		t.Fatalf("slash iface parsed %q %d %v", got, start, err)
+	}
 	prefix, err := outagePrefix("2001:db8::1", "")
 	if err != nil {
 		t.Fatal(err)

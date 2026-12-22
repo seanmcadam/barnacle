@@ -43,6 +43,10 @@ type ifaceView struct {
 func (s *Server) ifacePage(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	iface := r.PathValue("iface")
+	if err := config.ValidIface(iface); err != nil {
+		http.NotFound(w, r)
+		return
+	}
 	target, ok := findConfiguredTarget(s.config(), name)
 	if !ok || !configuredInterface(target, iface) {
 		http.NotFound(w, r)

@@ -255,6 +255,17 @@ func uplinkMetric(metric string) (string, bool) {
 	}
 }
 
+// splitIfacePick splits a bandwidth checkbox value of the form
+// "<interface>/<in|out>". The metric is the suffix after the last slash
+// so an interface name such as GigabitEthernet1/0/1 stays intact.
+func splitIfacePick(pick string) (iface, metric string, ok bool) {
+	i := strings.LastIndex(pick, "/")
+	if i <= 0 || i == len(pick)-1 {
+		return "", "", false
+	}
+	return pick[:i], pick[i+1:], true
+}
+
 func bandwidthMetric(metric string) (string, bool) {
 	switch metric {
 	case config.IfaceIn:
@@ -577,7 +588,7 @@ func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {
 			}
 			chosen := map[string][]string{}
 			for _, pick := range picks {
-				iface, metric, ok := strings.Cut(pick, "/")
+				iface, metric, ok := splitIfacePick(pick)
 				if !ok || (metric != config.IfaceIn && metric != config.IfaceOut) {
 					continue
 				}

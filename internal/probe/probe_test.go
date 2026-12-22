@@ -96,6 +96,9 @@ func TestProbe(t *testing.T) {
 		if len(ifaces) != 3 {
 			t.Fatalf("interfaces %+v", ifaces)
 		}
+		if ifaces[0].Name != "GigabitEthernet0/1" {
+			t.Fatalf("real ifName rewritten %+v", ifaces)
+		}
 		seen := map[string]bool{}
 		for _, iface := range ifaces {
 			if err := validSavedIface(iface.Name); err != nil {
@@ -105,6 +108,35 @@ func TestProbe(t *testing.T) {
 				t.Fatalf("duplicate %q in %+v", iface.Name, ifaces)
 			}
 			seen[iface.Name] = true
+		}
+		if ifaces[1].Name == "Intel(R) I210" {
+			t.Fatalf("disallowed ifDescr kept %+v", ifaces)
+		}
+	})
+
+	t.Run("probe: real ifName values are preserved", func(t *testing.T) {
+		tr := &pfake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 12},
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				Interfaces: []string{"GigabitEthernet1/0/1", "ge-0/0/0.0", "vlan:10"},
+				Port:       161, Version: config.SNMPV2c, Community: "public",
+			},
+		}
+		report := run(t, tr)
+		next, err := probe.Merge(config.Default(), report.Suggestions, []string{"ping", "snmp"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ifaces := next.Targets[0].SNMP.Interfaces
+		want := []string{"GigabitEthernet1/0/1", "ge-0/0/0.0", "vlan:10"}
+		if len(ifaces) != len(want) {
+			t.Fatalf("interfaces %+v", ifaces)
+		}
+		for i, name := range want {
+			if ifaces[i].Name != name {
+				t.Fatalf("interfaces %+v", ifaces)
+			}
 		}
 	})
 

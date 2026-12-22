@@ -83,6 +83,13 @@ func TestLinkTarget(t *testing.T) {
 	if model.LinkTarget("2001:db8::1", "eth0") == "2001:db8::1" {
 		t.Fatal("interface key collided with the IPv6 device key")
 	}
+	for _, iface := range []string{"GigabitEthernet1/0/1", "ge-0/0/0.0", "vlan:10"} {
+		got := model.LinkTarget("192.0.2.1", iface)
+		device, name, ok := model.SplitLinkTarget(got)
+		if !ok || device != "192.0.2.1" || name != iface {
+			t.Fatalf("SplitLinkTarget(%q) = %q %q %v", got, device, name, ok)
+		}
+	}
 }
 
 func TestOutageDuration(t *testing.T) {
