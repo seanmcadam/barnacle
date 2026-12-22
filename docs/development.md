@@ -44,7 +44,9 @@ optional; when it is missing, the address is the name used by
 `/device` URLs, the scheduler, and logs. A check `name` is required.
 DNS and HTTP series use `{target="<canonical-ip>", check="<name>"}`.
 Check names are unique in the file. Ping, SNMP, SSH, and host series keep `{target="<canonical-ip>"}`
-and the labels they already had. `dependsOn` is one canonical
+and the labels they already had. SNMP interface series also carry
+`interface`. Each attempted SNMP poll writes `snmp_ok` with those
+labels: 1 when that interface was read, 0 when it was not. `dependsOn` is one canonical
 IP and is omitted when there is no parent. A unit that is not pinged
 stores `"ping": false`. Homepage graph groups live in `homeGraphs`.
 A DNS or HTTP series may set `check`. When `check` is omitted and the
@@ -59,7 +61,8 @@ The home page starts with one traffic light per target entry. The
 status bar is below those lights. A pinged target is red only when
 it is down. Latency at or above that target's warn threshold, a
 failing nested check, or another warn condition on a reachable
-target is yellow. Host stats and Starlink dishes stay tiles. A
+target is yellow. A current SNMP failure yellows a reachable target
+and names the interface or says SNMP is not answering. Host stats and Starlink dishes stay tiles. A
 light opens the target page. Each configured SNMP interface on that
 page links to its bandwidth and error graphs. With no `homeGraphs`
 groups, the homepage still shows the uplink and interface graphs.

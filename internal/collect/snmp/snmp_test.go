@@ -34,8 +34,11 @@ func TestCounterRate(t *testing.T) {
 			snap(1, "eth0", 2500, 0, 0, 0),
 		))
 		first, err := col.Collect(context.Background())
-		if err != nil || first.Problem != nil || len(first.Samples) != 0 {
+		if err != nil || first.Problem != nil || hasRate(first.Samples) {
 			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if got := okValue(t, first.Samples, "eth0"); got != 1 {
+			t.Fatalf("baseline snmp_ok = %v", got)
 		}
 		clk.Advance(10 * time.Second)
 		second, err := col.Collect(context.Background())
@@ -168,8 +171,11 @@ func TestMissingInterface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Problem == nil || !res.Success || len(res.Samples) != 0 {
+	if res.Problem == nil || !res.Success || hasRate(res.Samples) {
 		t.Fatalf("result = %+v", res)
+	}
+	if got := okValue(t, res.Samples, "nope"); got != 0 {
+		t.Fatalf("snmp_ok = %v", got)
 	}
 }
 
@@ -211,11 +217,14 @@ func TestPartialInterface(t *testing.T) {
 			t.Fatal(err)
 		}
 		first, err := col.Collect(context.Background())
-		if err != nil || !first.Success || len(first.Samples) != 0 {
+		if err != nil || !first.Success || hasRate(first.Samples) {
 			t.Fatalf("baseline = %+v err=%v", first, err)
 		}
 		if first.Problem == nil || !strings.Contains(first.Problem.Error(), "wan0") {
 			t.Fatalf("problem = %v", first.Problem)
+		}
+		if okValue(t, first.Samples, "eth0") != 1 || okValue(t, first.Samples, "wan0") != 0 {
+			t.Fatalf("baseline snmp_ok = %+v", first.Samples)
 		}
 		clk.Advance(10 * time.Second)
 		second, err := col.Collect(context.Background())
@@ -262,8 +271,11 @@ func TestResolveWalkFallback(t *testing.T) {
 		)
 		col := newCol(t, clk, "eth0", d)
 		first, err := col.Collect(context.Background())
-		if err != nil || first.Problem != nil || !first.Success || len(first.Samples) != 0 {
+		if err != nil || first.Problem != nil || !first.Success || hasRate(first.Samples) {
 			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if okValue(t, first.Samples, "eth0") != 1 {
+			t.Fatalf("baseline snmp_ok = %+v", first.Samples)
 		}
 		if !walked(d.Walks, snmp.OIDIfName) || !walked(d.Walks, snmp.OIDIfDescr) {
 			t.Fatalf("walks = %v", d.Walks)
@@ -302,11 +314,14 @@ func TestResolveWalkFallback(t *testing.T) {
 		)
 		col := newIfaces(t, clk, d, snmp.Iface{Name: "eth0"}, snmp.Iface{Name: "wan0"})
 		first, err := col.Collect(context.Background())
-		if err != nil || !first.Success || len(first.Samples) != 0 {
+		if err != nil || !first.Success || hasRate(first.Samples) {
 			t.Fatalf("baseline = %+v err=%v", first, err)
 		}
 		if first.Problem == nil || !strings.Contains(first.Problem.Error(), ifDescrErr.Error()) {
 			t.Fatalf("problem = %v", first.Problem)
+		}
+		if okValue(t, first.Samples, "eth0") != 1 || okValue(t, first.Samples, "wan0") != 0 {
+			t.Fatalf("baseline snmp_ok = %+v", first.Samples)
 		}
 		clk.Advance(10 * time.Second)
 		second, err := col.Collect(context.Background())
@@ -321,9 +336,12 @@ func TestResolveWalkFallback(t *testing.T) {
 			t.Fatalf("inbound = %+v", got)
 		}
 		for _, s := range second.Samples {
-			if s.Series.Labels[1].Value == "wan0" {
-				t.Fatalf("unresolved interface produced a sample: %+v", s)
+			if s.Series.Labels[1].Value == "wan0" && s.Series.Name != model.MetricSNMPOK {
+				t.Fatalf("unresolved interface produced a rate sample: %+v", s)
 			}
+		}
+		if okValue(t, second.Samples, "wan0") != 0 {
+			t.Fatalf("wan0 snmp_ok = %+v", second.Samples)
 		}
 	})
 
@@ -350,8 +368,11 @@ func TestResolveWalkFallback(t *testing.T) {
 		)
 		col := newIfaces(t, clk, d, snmp.Iface{Name: "eth0"}, snmp.Iface{Name: "wan0"})
 		first, err := col.Collect(context.Background())
-		if err != nil || first.Problem != nil || !first.Success || len(first.Samples) != 0 {
+		if err != nil || first.Problem != nil || !first.Success || hasRate(first.Samples) {
 			t.Fatalf("baseline = %+v err=%v", first, err)
+		}
+		if okValue(t, first.Samples, "eth0") != 1 || okValue(t, first.Samples, "wan0") != 1 {
+			t.Fatalf("baseline snmp_ok = %+v", first.Samples)
 		}
 		if !walked(d.Walks, snmp.OIDIfName) || !walked(d.Walks, snmp.OIDIfDescr) {
 			t.Fatalf("walks = %v", d.Walks)
@@ -386,8 +407,11 @@ func TestResolveWalkFallback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !res.Success || res.Problem == nil || len(res.Samples) != 0 {
+		if !res.Success || res.Problem == nil || hasRate(res.Samples) {
 			t.Fatalf("result = %+v", res)
+		}
+		if okValue(t, res.Samples, "eth0") != 0 {
+			t.Fatalf("snmp_ok = %+v", res.Samples)
 		}
 		if !strings.Contains(res.Problem.Error(), ifNameErr.Error()) || !strings.Contains(res.Problem.Error(), ifDescrErr.Error()) {
 			t.Fatalf("problem = %v", res.Problem)
@@ -423,11 +447,14 @@ func TestResolveWalkFallback(t *testing.T) {
 		)
 		col := newIfaces(t, clk, d, snmp.Iface{Name: "eth0", Index: 7}, snmp.Iface{Name: "wan0"})
 		first, err := col.Collect(context.Background())
-		if err != nil || !first.Success || len(first.Samples) != 0 {
+		if err != nil || !first.Success || hasRate(first.Samples) {
 			t.Fatalf("baseline = %+v err=%v", first, err)
 		}
 		if first.Problem == nil || !strings.Contains(first.Problem.Error(), ifNameErr.Error()) {
 			t.Fatalf("problem = %v", first.Problem)
+		}
+		if okValue(t, first.Samples, "eth0") != 1 || okValue(t, first.Samples, "wan0") != 0 {
+			t.Fatalf("baseline snmp_ok = %+v", first.Samples)
 		}
 		clk.Advance(10 * time.Second)
 		second, err := col.Collect(context.Background())
@@ -496,4 +523,27 @@ func sample(t *testing.T, samples []model.Sample, name string) model.Sample {
 	}
 	t.Fatalf("missing %s in %+v", name, samples)
 	return model.Sample{}
+}
+
+func hasRate(samples []model.Sample) bool {
+	for _, s := range samples {
+		if s.Series.Name != model.MetricSNMPOK {
+			return true
+		}
+	}
+	return false
+}
+
+func okValue(t *testing.T, samples []model.Sample, iface string) float64 {
+	t.Helper()
+	for _, s := range samples {
+		if s.Series.Name != model.MetricSNMPOK {
+			continue
+		}
+		if len(s.Series.Labels) > 1 && s.Series.Labels[1].Value == iface {
+			return s.Value
+		}
+	}
+	t.Fatalf("missing snmp_ok for %s in %+v", iface, samples)
+	return 0
 }

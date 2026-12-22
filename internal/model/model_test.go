@@ -100,3 +100,24 @@ func TestOutageDuration(t *testing.T) {
 		t.Fatalf("backward Duration() = %s", backward.Duration())
 	}
 }
+
+func TestInterfaceState(t *testing.T) {
+	if got := model.InterfaceState(false, true, 1); got != model.IfaceUp {
+		t.Fatalf("up = %q", got)
+	}
+	if got := model.InterfaceState(false, true, 0); got != model.IfaceNotAnswering {
+		t.Fatalf("fail = %q", got)
+	}
+	if got := model.InterfaceState(true, true, 0); got != model.IfaceNotAnswering {
+		t.Fatalf("open outage while failing = %q", got)
+	}
+	if got := model.InterfaceState(true, true, 1); got != model.IfaceDown {
+		t.Fatalf("open outage = %q", got)
+	}
+	if got := model.InterfaceState(false, false, 0); got != model.IfaceNoData {
+		t.Fatalf("stale = %q", got)
+	}
+	if got := model.InterfaceState(true, false, 0); got != model.IfaceDown {
+		t.Fatalf("open outage with stale SNMP = %q", got)
+	}
+}

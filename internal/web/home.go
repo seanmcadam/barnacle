@@ -393,7 +393,7 @@ func (s *Server) lightInput(ctx context.Context, target config.Target, key strin
 	}
 	in.Checks = checks
 	if target.Pinged() && target.SNMP != nil && pingOK {
-		snmp, _, err := s.snmpCheck(ctx, target, key, sampleStart, sampleEnd)
+		snmp, err := s.snmpCheck(ctx, target, key, sampleStart, sampleEnd)
 		if err != nil {
 			return lightInput{}, false, err
 		}
@@ -464,47 +464,69 @@ func (s *Server) targetChecks(ctx context.Context, target config.Target, key str
 	return out, fresh, nil
 }
 
-func (s *Server) snmpCheck(ctx context.Context, target config.Target, key string, start, end time.Time) (lightCheck, bool, error) {
+// latestIfaceSample reads one SNMP series for a canonical IP and interface.
+func (s *Server) latestIfaceSample(ctx context.Context, target, iface, series string, start, end time.Time) (model.Sample, bool, error) {
+	sample, ok, err := s.store.LatestSample(ctx, model.Series{
+		Name: series,
+		Labels: []model.Label{
+			{Name: labelTarget, Value: target},
+			{Name: model.LabelInterface, Value: iface},
+		},
+	}, end)
+	if err != nil || !ok {
+		return model.Sample{}, false, err
+	}
+	if !start.IsZero() && sample.Time.Before(start) {
+		return model.Sample{}, false, nil
+	}
+	return sample, true, nil
+}
+
+func (s *Server) snmpCheck(ctx context.Context, target config.Target, key string, start, end time.Time) (lightCheck, error) {
 	row := lightCheck{Name: target.ScheduleName(), Kind: "snmp"}
-	series, err := s.store.ListSeries(ctx)
-	if err != nil {
-		return lightCheck{}, false, err
+	if target.SNMP == nil || len(target.SNMP.Interfaces) == 0 {
+		return row, nil
 	}
-	sawFresh := false
-	sawAny := false
-	for _, item := range series {
-		if labelValue(item, model.LabelTarget) != key {
-			continue
-		}
-		if !strings.HasPrefix(item.Name, "if_") {
-			continue
-		}
-		sample, ok, err := s.store.LatestSample(ctx, item, end)
+	var failed []string
+	fresh := 0
+	stale := false
+	for _, iface := range target.SNMP.Interfaces {
+		sample, ok, err := s.latestIfaceSample(ctx, key, iface.Name, model.MetricSNMPOK, start, end)
 		if err != nil {
-			return lightCheck{}, false, err
+			return lightCheck{}, err
 		}
-		if !ok {
+		if ok {
+			fresh++
+			if sample.Value < 1 {
+				failed = append(failed, iface.Name)
+			}
 			continue
 		}
-		sawAny = true
-		if start.IsZero() || !sample.Time.Before(start) {
-			sawFresh = true
-			break
+		any, _, err := s.latestIfaceSample(ctx, key, iface.Name, model.MetricSNMPOK, time.Time{}, end)
+		if err != nil {
+			return lightCheck{}, err
+		}
+		if !any.Time.IsZero() {
+			stale = true
 		}
 	}
-	if sawFresh {
-		row.Known = true
-		return row, true, nil
+	if fresh == 0 {
+		// No SNMP poll has completed yet. A reachable pinged target stays
+		// green, matching a DNS or HTTP check with no sample.
+		row.Stale = stale
+		return row, nil
 	}
-	if sawAny {
-		row.Stale = true
-		row.Known = true
-		row.Fail = true
-		return row, false, nil
+	row.Known = true
+	if len(failed) == 0 {
+		return row, nil
 	}
-	// No SNMP sample yet. The first successful poll stores counters and
-	// emits no rate, so a missing series is not treated as a failure.
-	return row, true, nil
+	row.Fail = true
+	if len(failed) == len(target.SNMP.Interfaces) {
+		row.Detail = "SNMP is not answering"
+		return row, nil
+	}
+	row.Detail = strings.Join(failed, ", ") + " not answering"
+	return row, nil
 }
 
 func anyCheckFailed(checks []lightCheck) bool {

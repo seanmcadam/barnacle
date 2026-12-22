@@ -601,18 +601,18 @@ func TestHomeLights(t *testing.T) {
 		f.cfg.Targets[0].SNMP = &config.SNMP{Interfaces: []config.Interface{{Name: "eth0"}}}
 		f.sample(t, "switch", now, 0)
 		err := f.store.AppendSamples(t.Context(), []model.Sample{{
-			Series: model.Series{Name: model.MetricIfInOctets, Labels: []model.Label{
+			Series: model.Series{Name: model.MetricSNMPOK, Labels: []model.Label{
 				{Name: model.LabelTarget, Value: "192.0.2.2"},
 				{Name: model.LabelInterface, Value: "eth0"},
 			}},
-			Time:  now.Add(-10 * time.Minute),
-			Value: 10,
+			Time:  now,
+			Value: 0,
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		light := lightByName(mustOK(t, f.handler(t), "/"), "switch")
-		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "snmp failing") {
+		if !strings.Contains(light, "light-yellow") || !strings.Contains(light, "SNMP is not answering") {
 			t.Fatalf("light %s", light)
 		}
 	})

@@ -25,7 +25,7 @@ func TestDecideLight(t *testing.T) {
 	passDNS := lightCheck{Name: "resolver", Kind: "dns", Known: true}
 	failDNS := lightCheck{Name: "resolver", Kind: "dns", Known: true, Fail: true}
 	passSNMP := lightCheck{Name: "switch", Kind: "snmp", Known: true}
-	failSNMP := lightCheck{Name: "switch", Kind: "snmp", Known: true, Fail: true}
+	failSNMP := lightCheck{Name: "switch", Kind: "snmp", Known: true, Fail: true, Detail: "SNMP is not answering"}
 
 	reachable := lightInput{Pinged: true, HasPing: true, PingFresh: true}
 
@@ -118,7 +118,7 @@ func TestDecideLight(t *testing.T) {
 			in:     lightInput{Pinged: true, HasPing: true, PingFresh: true, Checks: []lightCheck{failSNMP}},
 			tone:   toneYellow,
 			reason: reasonCheck,
-			detail: "switch snmp failing",
+			detail: "SNMP is not answering",
 		},
 		{
 			name:   "passing checks stay green",

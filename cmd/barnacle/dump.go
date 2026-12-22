@@ -124,6 +124,15 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	now, err := dumpNewest(ctx, store, series)
+	if err != nil {
+		return err
+	}
+	interval, err := cfg.PollInterval()
+	if err != nil || interval <= 0 {
+		interval = 30 * time.Second
+	}
+	window := interval * 3
 	if err := store.ScanLogs(ctx, time.Time{}, time.Time{}, func(event model.LogEvent) error {
 		_, err := fmt.Fprintf(w, "log time=%s host=%s facility=%d severity=%d message=%s\n",
 			stamp(event.Time), event.Host, event.Facility, event.Severity, oneLine(event.Message))
@@ -149,24 +158,18 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 			if err != nil {
 				return err
 			}
-			state := "no data"
 			open := false
 			for _, outage := range outages {
 				if outage.End.IsZero() {
-					state = "down"
 					open = true
 					break
 				}
 			}
-			if !open {
-				recorded, err := dumpIfaceRecorded(ctx, store, key, iface.Name)
-				if err != nil {
-					return err
-				}
-				if recorded {
-					state = "up"
-				}
+			fresh, value, err := dumpSNMPOK(ctx, store, key, iface.Name, now, window)
+			if err != nil {
+				return err
 			}
+			state := model.InterfaceState(open, fresh, value)
 			if _, err := fmt.Fprintf(w, "interface device=%s name=%s state=%s\n", key, iface.Name, state); err != nil {
 				return err
 			}
@@ -199,29 +202,41 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	return nil
 }
 
-func dumpIfaceRecorded(ctx context.Context, store storage.Store, key, iface string) (bool, error) {
-	if key == "" || iface == "" {
-		return false, nil
+// dumpNewest is the dump clock. barnacle dump runs offline, so freshness
+// is judged against the newest sample in the store rather than wall time.
+// A normally stopped store then still shows the last poll as current.
+func dumpNewest(ctx context.Context, store storage.Store, series []model.Series) (time.Time, error) {
+	var newest time.Time
+	for _, item := range series {
+		sample, ok, err := store.LatestSample(ctx, item, time.Time{})
+		if err != nil {
+			return time.Time{}, err
+		}
+		if ok && sample.Time.After(newest) {
+			newest = sample.Time
+		}
 	}
-	for _, metric := range []string{
-		model.MetricIfInOctets,
-		model.MetricIfOutOctets,
-		model.MetricIfInErrors,
-		model.MetricIfOutErrors,
-	} {
-		series := model.Series{Name: metric, Labels: []model.Label{
+	return newest, nil
+}
+
+func dumpSNMPOK(ctx context.Context, store storage.Store, key, iface string, now time.Time, window time.Duration) (bool, float64, error) {
+	if key == "" || iface == "" || now.IsZero() {
+		return false, 0, nil
+	}
+	sample, ok, err := store.LatestSample(ctx, model.Series{
+		Name: model.MetricSNMPOK,
+		Labels: []model.Label{
 			{Name: model.LabelTarget, Value: key},
 			{Name: model.LabelInterface, Value: iface},
-		}}
-		_, ok, err := store.LatestSample(ctx, series, time.Time{})
-		if err != nil {
-			return false, err
-		}
-		if ok {
-			return true, nil
-		}
+		},
+	}, now.Add(time.Second))
+	if err != nil || !ok {
+		return false, 0, err
 	}
-	return false, nil
+	if sample.Time.Before(now.Add(-window)) {
+		return false, 0, nil
+	}
+	return true, sample.Value, nil
 }
 
 // readKey is the canonical IP dump uses for one monitor.

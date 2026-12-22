@@ -18,8 +18,11 @@
 // when that walk fails or leaves a name unmatched. A name that does
 // not resolve is a Problem and does not drop the interfaces that did.
 // A poll failure is a Problem with Success still true, so it does not
-// move the ping up/down state. This package writes no store of its
-// own. The scheduler does.
+// move the ping up/down state. Every attempted poll writes snmp_ok:
+// 1 when that interface was read, 0 when it was not. The first
+// successful counter read still writes 1 even though it emits no
+// rate. Context cancellation writes nothing. A timeout is a failure.
+// This package writes no store of its own. The scheduler does.
 package snmp
 
 import (
@@ -146,48 +149,90 @@ func Series(name, target, iface string) model.Series {
 // The first successful read of a counter emits no rate. The next read
 // emits the rate. An interface name that does not resolve is a Problem;
 // indexes that did resolve are still read. A dial or agent error is a
-// Problem and a nil error, except when the context is cancelled.
+// Problem and a nil error, except when the parent context is cancelled.
+// A deadline on that context, or the agent's own timeout, is a failure
+// and writes snmp_ok 0. Shutdown cancels the parent context and writes
+// nothing.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return collect.Result{}, err
+	if stopped(ctx) {
+		return collect.Result{}, ctx.Err()
 	}
 	if c.dialer == nil {
 		return collect.Result{}, errors.New("snmp: no dialer")
 	}
 	id, err := collect.ResolveIdentity(ctx, c.target.Address, nil)
 	if err != nil {
-		if ctx.Err() != nil {
+		if stopped(ctx) {
 			return collect.Result{}, ctx.Err()
 		}
-		return collect.Result{Success: true, Problem: err}, nil
+		return c.failedAll(err), nil
 	}
 	c.mu.Lock()
 	c.identity = id
 	c.mu.Unlock()
 	client, err := c.dialer.Dial(ctx, c.target)
 	if err != nil {
-		if ctx.Err() != nil {
+		if stopped(ctx) {
 			return collect.Result{}, ctx.Err()
 		}
-		return collect.Result{Success: true, Problem: err}, nil
+		return c.failedAll(err), nil
 	}
 	defer func() { _ = client.Close() }()
 
 	indexes, resolveErr := c.resolve(ctx, client)
-	if ctx.Err() != nil {
+	if stopped(ctx) {
 		return collect.Result{}, ctx.Err()
 	}
+	now := c.clock.Now()
 	if len(indexes) == 0 {
 		if resolveErr == nil {
 			resolveErr = errors.New("snmp: no interface index")
 		}
-		return collect.Result{Success: true, Problem: resolveErr}, nil
+		return collect.Result{Samples: c.okSamples(now, nil), Success: true, Problem: resolveErr}, nil
 	}
-	samples, err := c.read(ctx, client, c.clock.Now(), indexes)
-	if ctx.Err() != nil {
+	samples, readOK, err := c.read(ctx, client, now, indexes)
+	if stopped(ctx) {
 		return collect.Result{}, ctx.Err()
 	}
+	if err != nil && len(readOK) == 0 {
+		return collect.Result{Samples: c.okSamples(now, nil), Success: true, Problem: errors.Join(resolveErr, err)}, nil
+	}
+	samples = append(c.okSamples(now, readOK), samples...)
 	return collect.Result{Samples: samples, Success: true, Problem: errors.Join(resolveErr, err)}, nil
+}
+
+// stopped reports shutdown. The scheduler cancels Collect only then.
+// A poll timeout is DeadlineExceeded, or an SNMP client timeout while
+// the parent context is still live, and is recorded as a failure.
+func stopped(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+func (c *Collector) failedAll(err error) collect.Result {
+	if c.Identity() == "" {
+		return collect.Result{Success: true, Problem: err}
+	}
+	return collect.Result{Samples: c.okSamples(c.clock.Now(), nil), Success: true, Problem: err}
+}
+
+func (c *Collector) okSamples(now time.Time, readOK map[string]bool) []model.Sample {
+	id := c.Identity()
+	if id == "" {
+		return nil
+	}
+	out := make([]model.Sample, 0, len(c.ifaces))
+	for _, iface := range c.ifaces {
+		value := 0.0
+		if readOK[iface.Name] {
+			value = 1
+		}
+		out = append(out, model.Sample{
+			Series: Series(model.MetricSNMPOK, id, iface.Name),
+			Time:   now,
+			Value:  value,
+		})
+	}
+	return out
 }
 
 func (c *Collector) resolve(ctx context.Context, client Client) (map[string]int, error) {
@@ -284,14 +329,16 @@ func suffixIndex(oid, base string) (int, bool) {
 	return n, true
 }
 
-func (c *Collector) read(ctx context.Context, client Client, now time.Time, indexes map[string]int) ([]model.Sample, error) {
+func (c *Collector) read(ctx context.Context, client Client, now time.Time, indexes map[string]int) ([]model.Sample, map[string]bool, error) {
 	var wants []wanted
 	var oids []string
+	need := map[string]int{}
 	for _, iface := range c.ifaces {
 		index, ok := indexes[iface.Name]
 		if !ok || index <= 0 {
 			continue
 		}
+		need[iface.Name] = 4
 		for _, w := range []wanted{
 			{iface: iface.Name, kind: "in", oid: indexed(OIDIfHCInOctets, index), width: width64, series: model.MetricIfInOctets},
 			{iface: iface.Name, kind: "out", oid: indexed(OIDIfHCOutOctets, index), width: width64, series: model.MetricIfOutOctets},
@@ -303,11 +350,11 @@ func (c *Collector) read(ctx context.Context, client Client, now time.Time, inde
 		}
 	}
 	if len(oids) == 0 {
-		return nil, errors.New("snmp: no interface index")
+		return nil, nil, errors.New("snmp: no interface index")
 	}
 	vars, err := client.Get(ctx, oids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byOID := make(map[string]Var, len(vars))
 	for i, v := range vars {
@@ -322,12 +369,14 @@ func (c *Collector) read(ctx context.Context, client Client, now time.Time, inde
 	defer c.mu.Unlock()
 	var samples []model.Sample
 	var problems []error
+	got := map[string]int{}
 	for _, w := range wants {
 		v, ok := byOID[strings.TrimPrefix(w.oid, ".")]
 		if !ok || !v.OK || v.IsText {
 			problems = append(problems, fmt.Errorf("snmp: %s %s missing", w.iface, w.kind))
 			continue
 		}
+		got[w.iface]++
 		key := counterKey{iface: w.iface, kind: w.kind}
 		prev, seen := c.prev[key]
 		c.prev[key] = counterPoint{at: now, value: v.Uint}
@@ -345,7 +394,13 @@ func (c *Collector) read(ctx context.Context, client Client, now time.Time, inde
 			Value:  rate,
 		})
 	}
-	return samples, errors.Join(problems...)
+	readOK := make(map[string]bool, len(need))
+	for name, n := range need {
+		if got[name] == n {
+			readOK[name] = true
+		}
+	}
+	return samples, readOK, errors.Join(problems...)
 }
 
 func indexed(base string, index int) string {

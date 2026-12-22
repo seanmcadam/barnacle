@@ -56,6 +56,9 @@ const (
 	MetricIfInErrors = "if_in_errors_per_second"
 	// MetricIfOutErrors is outbound interface errors per second.
 	MetricIfOutErrors = "if_out_errors_per_second"
+	// MetricSNMPOK is 1 when that interface was read on the last SNMP
+	// poll and 0 when it was not. Labels are target and interface.
+	MetricSNMPOK = "snmp_ok"
 
 	// LabelDisk is the SMART or CIM disk name.
 	LabelDisk = "disk"
@@ -340,6 +343,37 @@ type TargetMeta struct {
 // stores the device and the interface as two length-prefixed fields.
 func LinkTarget(device, iface string) string {
 	return device + "/" + iface
+}
+
+const (
+	// IfaceUp is a fresh snmp_ok of 1 and no open link outage.
+	IfaceUp = "up"
+	// IfaceDown is an open link outage while SNMP is not currently failing.
+	IfaceDown = "down"
+	// IfaceNoData is a missing or stale snmp_ok and no open link outage.
+	IfaceNoData = "no data"
+	// IfaceNotAnswering is a fresh snmp_ok of 0. An open link outage is
+	// not shown as confirmed current while SNMP is failing.
+	IfaceNotAnswering = "not answering"
+)
+
+// InterfaceState is the shared interface display rule.
+// A fresh snmp_ok of 0 is "not answering", even when a link outage is
+// still open: traps open and close those outages, and a failed poll
+// cannot confirm the link is still down. Otherwise an open outage is
+// down, a fresh snmp_ok of 1 is up, and a stale or missing result is
+// no data. Old octet or error samples are not evidence of up.
+func InterfaceState(openOutage, fresh bool, snmpOK float64) string {
+	if fresh && snmpOK < 1 {
+		return IfaceNotAnswering
+	}
+	if openOutage {
+		return IfaceDown
+	}
+	if fresh {
+		return IfaceUp
+	}
+	return IfaceNoData
 }
 
 // SplitLinkTarget splits a LinkTarget into the device and the interface.

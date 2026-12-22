@@ -7,6 +7,34 @@ cd "$(dirname "$0")/.."
 
 . ./integration/config-dir.sh
 prepare_ci_config
+# web answers ping and has no SNMP agent, so a poll records snmp_ok 0
+# without taking the target down. The shared fixture cannot add this
+# target: ping.sh treats any "snmp: dial" log as a blackhole leak, and
+# two entries cannot share the answer address.
+python3 - "$CI_CONFIG_DIR/config.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as f:
+    cfg = json.load(f)
+cfg["targets"].append({
+    "name": "snmpfail",
+    "address": "web",
+    "display": "status",
+    "downAfter": 30,
+    "upAfter": 1,
+    "snmp": {
+        "port": 1161,
+        "version": "2c",
+        "community": "public",
+        "timeout": "1s",
+        "retries": 0,
+        "interfaces": [{"name": "eth0", "index": 1, "metrics": []}],
+    },
+})
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+PY
 
 compose() {
   docker compose -f integration/compose.yaml --profile snmp "$@"
@@ -102,3 +130,49 @@ if [ "$gready" != 1 ]; then
 fi
 printf '%s\n' "$sources"
 printf '%s\n' "$search"
+
+ok=0
+i=0
+okbody=""
+while [ "$i" -lt 40 ]; do
+  end="$(date +%s)"
+  okbody="$(curl -fsS "http://${addr}/api/v1/query_range?query=snmp_ok%7Binterface%3D%22lo%22%7D&start=${start}&end=${end}&step=1" || true)"
+  if printf '%s' "$okbody" | grep -q 'snmp_ok' && printf '%s' "$okbody" | grep -q '"values"'; then
+    ok=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$ok" != 1 ]; then
+  echo "query_range did not return snmp_ok" >&2
+  printf '%s\n' "$okbody" >&2
+  exit 1
+fi
+
+i=0
+home=""
+page=""
+while [ "$i" -lt 40 ]; do
+  home="$(curl -fsS "http://${addr}/")"
+  page="$(curl -fsS "http://${addr}/device/snmpfail" || true)"
+  if printf '%s\n' "$home" | grep -q 'snmpfail' \
+    && printf '%s\n' "$home" | grep -q 'SNMP is not answering' \
+    && printf '%s\n' "$home" | grep -q 'light-yellow' \
+    && printf '%s\n' "$page" | grep -q 'SNMP is not answering' \
+    && printf '%s\n' "$page" | grep -q 'not answering'; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if ! printf '%s\n' "$home" | grep -q 'SNMP is not answering'; then
+  echo "homepage did not show the failing SNMP target as yellow" >&2
+  printf '%s\n' "$home" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$page" | grep -q 'not answering'; then
+  echo "target page did not show the failing SNMP interface" >&2
+  printf '%s\n' "$page" >&2
+  exit 1
+fi
