@@ -31,14 +31,17 @@
 {{range .Alerts}}<tr><td>{{.When}}</td><td>{{.Name}}</td><td>{{.State}}</td><td>{{.Message}}</td></tr>
 {{else}}<tr><td colspan="4">No alerts.</td></tr>{{end}}</tbody>
 </table>
-{{if .Links}}
+{{if .ShowInterfaces}}
 <h2>Interfaces</h2>
+{{if .InterfaceNote}}<p class="note-line" id="interfaces-skip">{{.InterfaceNote}}</p>
+{{else}}
 <table id="interfaces">
 <thead><tr><th>interface</th><th>state</th></tr></thead>
 <tbody>
 {{range .Links}}<tr><td>{{.Name}}</td><td>{{.State}}</td></tr>{{end}}
 </tbody>
 </table>
+{{end}}
 {{end}}
 {{range .Sections}}
 <section class="metrics" id="section-{{.ID}}">

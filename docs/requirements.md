@@ -421,7 +421,10 @@ DNS checks are not gated by ping or upstream state.
 
 Downtime, outages, and alerts for that IP stay on the page. Those
 lists are newest first and bounded. Interface state stays on the
-page when SNMP is configured. Per-interface graphs are a later
+page when SNMP is configured and SNMP is not skipped. When SNMP is
+skipped, Interfaces shows the same skipped message and does not
+present stored interface state as current. Stored traps and
+outage or alert history still show. Per-interface graphs are a later
 change. The page works at phone width: long trap or interface text
 wraps, and the state does not depend on color alone.
 

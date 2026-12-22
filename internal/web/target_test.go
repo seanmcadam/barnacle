@@ -86,6 +86,7 @@ func TestTargetPageSections(t *testing.T) {
 		for _, part := range []string{
 			`id="section-ping"`, `id="section-snmp"`, `id="section-traps"`, `id="section-check-admin"`,
 			"in octets/s eth0", "99", "linkDown", "eth0&lt;script&gt;", `id="interfaces"`,
+			">eth0<", ">up<",
 			"admin (HTTP)", ">pass<",
 		} {
 			if !strings.Contains(body, part) {
@@ -218,6 +219,10 @@ func TestTargetPageSections(t *testing.T) {
 		if strings.Contains(body, "Skipped") && strings.Contains(between(body, `id="section-check-cam-http"`, "</section>"), "Skipped") {
 			t.Fatalf("http section claimed skip\n%s", body)
 		}
+		ifaces := between(body, "<h2>Interfaces</h2>", "<section")
+		if !strings.Contains(ifaces, skipPing) || strings.Contains(ifaces, `id="interfaces"`) || strings.Contains(ifaces, ">up<") {
+			t.Fatalf("ping-failed interfaces\n%s", ifaces)
+		}
 	})
 
 	t.Run("detail: a gated target says so and keeps check results", func(t *testing.T) {
@@ -256,6 +261,10 @@ func TestTargetPageSections(t *testing.T) {
 		home := mustOK(t, f.handler(t), "/")
 		if !strings.Contains(home, `data-reason="upstream"`) || !strings.Contains(body, `light-gated`) {
 			t.Fatalf("header and homepage disagree\nhome %s\npage %s", home, body)
+		}
+		ifaces := between(body, "<h2>Interfaces</h2>", "<section")
+		if !strings.Contains(ifaces, skipUpstream) || strings.Contains(ifaces, `id="interfaces"`) || strings.Contains(ifaces, ">up<") {
+			t.Fatalf("gated interfaces\n%s", ifaces)
 		}
 	})
 

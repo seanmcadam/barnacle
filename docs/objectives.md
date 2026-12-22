@@ -859,8 +859,10 @@ Settled for this slice:
 - Traps show when the global listener is on and the target has
   SNMP or stored traps from its IP. The source index is `0x0e`.
 - Downtime, outages, alerts, and interface state stay on the page.
-  Host stats and Starlink pages are unchanged. Per-interface graphs
-  are O2-5. `homeGraphs` rendering is O2-6.
+  When SNMP is skipped, Interfaces shows the same skip message and
+  does not present stored interface state as current. Host stats
+  and Starlink pages are unchanged. Per-interface graphs are O2-5.
+  `homeGraphs` rendering is O2-6.
 
 **Verification.**
 

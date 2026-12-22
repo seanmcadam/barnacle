@@ -78,6 +78,14 @@ printf '%s\n' "$page" | grep -q 'blackhole'
 printf '%s\n' "$page" | grep -q 'id="section-ping"'
 printf '%s\n' "$page" | grep -q 'id="section-snmp"'
 printf '%s\n' "$page" | grep -q '192.0.2.1'
+# blackhole is down, so SNMP and Interfaces are skipped rather than
+# showing the last stored interface state.
+printf '%s\n' "$page" | grep -q 'Skipped because ping failed'
+if printf '%s\n' "$page" | grep -q 'id="interfaces"'; then
+  echo "down target still showed interface states" >&2
+  printf '%s\n' "$page" >&2
+  exit 1
+fi
 # Ping-only answer host has no SNMP section.
 up_page="$(curl -fsS "http://${addr}/device/up")"
 printf '%s\n' "$up_page" | grep -q 'id="section-ping"'

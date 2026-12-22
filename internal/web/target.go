@@ -30,21 +30,23 @@ const (
 )
 
 type targetView struct {
-	Title    string
-	Label    string
-	Addr     string
-	Tone     string
-	State    string
-	Reason   string
-	Detail   string
-	Mode     string
-	Day      string
-	Week     string
-	Month    string
-	Outages  []outageRow
-	Alerts   []alertRow
-	Links    []linkRow
-	Sections []capabilityView
+	Title          string
+	Label          string
+	Addr           string
+	Tone           string
+	State          string
+	Reason         string
+	Detail         string
+	Mode           string
+	Day            string
+	Week           string
+	Month          string
+	Outages        []outageRow
+	Alerts         []alertRow
+	ShowInterfaces bool
+	InterfaceNote  string
+	Links          []linkRow
+	Sections       []capabilityView
 }
 
 type capabilityView struct {
@@ -133,11 +135,16 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 	if err != nil {
 		return targetView{}, err
 	}
+	showInterfaces := target.SNMP != nil
+	ifaceNote := ""
 	var links []linkRow
-	if target.SNMP != nil && key != "" {
-		links, err = s.targetLinks(ctx, target, key)
-		if err != nil {
-			return targetView{}, err
+	if showInterfaces {
+		ifaceNote = skipNote(gated, pingFailed)
+		if ifaceNote == "" && key != "" {
+			links, err = s.targetLinks(ctx, target, key)
+			if err != nil {
+				return targetView{}, err
+			}
 		}
 	}
 
@@ -147,22 +154,36 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 		addr = strings.TrimSpace(target.Address)
 	}
 	return targetView{
-		Title:    label,
-		Label:    label,
-		Addr:     addr,
-		Tone:     viewLight.Tone,
-		State:    viewLight.State,
-		Reason:   viewLight.Reason,
-		Detail:   viewLight.Detail,
-		Mode:     modeLabel(target.Display),
-		Day:      day,
-		Week:     week,
-		Month:    month,
-		Outages:  outRows,
-		Alerts:   alertRows,
-		Links:    links,
-		Sections: sections,
+		Title:          label,
+		Label:          label,
+		Addr:           addr,
+		Tone:           viewLight.Tone,
+		State:          viewLight.State,
+		Reason:         viewLight.Reason,
+		Detail:         viewLight.Detail,
+		Mode:           modeLabel(target.Display),
+		Day:            day,
+		Week:           week,
+		Month:          month,
+		Outages:        outRows,
+		Alerts:         alertRows,
+		ShowInterfaces: showInterfaces,
+		InterfaceNote:  ifaceNote,
+		Links:          links,
+		Sections:       sections,
 	}, nil
+}
+
+// skipNote is the page text when ping or an upstream gate stops later
+// checks. An empty result means those checks are not skipped.
+func skipNote(gated, pingFailed bool) string {
+	if gated {
+		return skipUpstream
+	}
+	if pingFailed {
+		return skipPing
+	}
+	return ""
 }
 
 func (s *Server) pageTargetKey(target config.Target) string {
@@ -232,12 +253,8 @@ func (s *Server) capabilitySection(ctx context.Context, choice sectionChoice, ta
 		view.Traps = rows
 		return view, nil
 	case sectionSNMP, sectionSSH, sectionSMART:
-		if gated {
-			view.Note = skipUpstream
-			return view, nil
-		}
-		if pingFailed {
-			view.Note = skipPing
+		if note := skipNote(gated, pingFailed); note != "" {
+			view.Note = note
 			return view, nil
 		}
 	case sectionPing:
