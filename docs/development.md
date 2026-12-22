@@ -25,7 +25,8 @@ ${XDG_DATA_HOME:-$HOME/.local/share}/barnacle-dev/
 `BARNACLE_DEV_DIR` moves that directory. `local/` inside the checkout is
 gitignored if you point the variable there. Do not commit files from it.
 Saved configs are pretty JSON, the same bytes `barnacle check --print`
-writes. The config editor at `/config` reads and writes the active file
+writes. The field reference is [config.md](config.md). The config
+editor at `/config` reads and writes the active file
 and `configs/<name>.json` directly, so a name saved in the browser is
 the same file `scripts/dev.sh config list` prints, and a name created
 with `config new` shows up in the editor. `scripts/dev.sh config restore`
@@ -70,7 +71,8 @@ example under Objective 2 in [objectives.md](objectives.md).
 `barnacle check` validates one file and does not create it, open the
 store, or start collectors. `scripts/dev.sh` runs that command in the
 image built from this tree, so the check matches the binary that will
-serve the UI. A failed check does not replace the active file.
+serve the UI. A failed check does not replace the active file. Field
+names, defaults, and validation are in [config.md](config.md).
 
 The container uses the host network so fping, DNS, HTTP, and SNMP can
 reach LAN addresses. It runs as root because ICMP needs `NET_RAW`. A
