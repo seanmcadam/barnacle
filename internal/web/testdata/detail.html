@@ -10,9 +10,16 @@
 
 <main class="page">
 <p class="back"><a href="/">Home</a> <a href="/report">Uptime</a></p>
+<header class="target-head light-green">
+<span class="lamp" aria-hidden="true"></span>
+<div>
 <h1>router</h1>
-<p class="since">up for 1h</p>
+<p class="addr">192.0.2.10</p>
+<p class="state">green</p>
+<p class="detail">up</p>
 <p class="mode">Status</p>
+</div>
+</header>
 <h2>Downtime</h2>
 <ul>
 <li>day 23/24</li>
@@ -26,16 +33,26 @@
 <tr><td>2026 12 10 (Thu) 16:00:00</td><td>2026 12 10 (Thu) 17:00:00</td><td>1h0m0s</td></tr>
 </tbody>
 </table>
+<h2>Alerts</h2>
+<table id="alerts">
+<thead><tr><th>time</th><th>name</th><th>state</th><th>message</th></tr></thead>
+<tbody>
+<tr><td colspan="4">No alerts.</td></tr></tbody>
+</table>
 
 
-<section class="metrics" id="metrics-Ping">
+<section class="metrics" id="section-ping">
 <h2>Ping</h2>
+
+
 <table>
 <thead><tr><th>metric</th><th>value</th></tr></thead>
 <tbody>
 <tr><td>unreachable</td><td>0</td></tr>
 </tbody>
 </table>
+
+
 </section>
 
 </main>

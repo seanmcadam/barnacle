@@ -137,6 +137,15 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if target, ok := findConfiguredTarget(s.config(), name); ok {
+		view, err := s.loadTarget(r, target)
+		if err != nil {
+			s.fail(w, "device", err)
+			return
+		}
+		s.render(w, "target", view)
+		return
+	}
 	if !s.known(name) {
 		http.NotFound(w, r)
 		return

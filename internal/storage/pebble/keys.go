@@ -23,10 +23,11 @@ import (
 //	logs:         ts|seq, plus a host|severity index
 //	outages:      ip|iface|start
 //	alerts:       ts|seq
-//	traps:        ts|seq
+//	traps:        ts|seq, plus a source|ts|seq index
 //	blobs:        target|kind|ts
 //	target meta:  canonical IP -> display name
 //	schema:       meta name "schema"
+//	trap index:   meta name "trapIndex" once the source index is built
 //
 // On disk each key is a kind byte plus fixed-width big-endian integers
 // or length-prefixed strings, so iteration order matches time order and
@@ -48,12 +49,14 @@ const (
 	prefixTrap     = byte(0x0b)
 	prefixBlob     = byte(0x0c)
 	prefixTarget   = byte(0x0d)
+	prefixTrapIdx  = byte(0x0e)
 
-	metaSeries = "series"
-	metaLog    = "log"
-	metaAlert  = "alert"
-	metaTrap   = "trap"
-	metaSchema = "schema"
+	metaSeries    = "series"
+	metaLog       = "log"
+	metaAlert     = "alert"
+	metaTrap      = "trap"
+	metaSchema    = "schema"
+	metaTrapIndex = "trapIndex"
 
 	// maxString is the longest name, label, host, or message stored in a key
 	// or value. It keeps a corrupt length from allocating without bound.
@@ -239,6 +242,36 @@ func alertKey(ts int64, seq uint64) []byte {
 
 func trapKey(ts int64, seq uint64) []byte {
 	return keyTimeSeq(prefixTrap, ts, seq)
+}
+
+func trapIndexKey(source string, ts int64, seq uint64) ([]byte, error) {
+	buf, err := trapIndexPrefix(source)
+	if err != nil {
+		return nil, err
+	}
+	buf = binary.BigEndian.AppendUint64(buf, orderedInt64(ts))
+	buf = binary.BigEndian.AppendUint64(buf, seq)
+	return buf, nil
+}
+
+func trapIndexPrefix(source string) ([]byte, error) {
+	return appendStr([]byte{prefixTrapIdx}, source)
+}
+
+func parseTrapIndexKey(key []byte) (source string, ts int64, seq uint64, err error) {
+	if len(key) == 0 || key[0] != prefixTrapIdx {
+		return "", 0, 0, errCorrupt
+	}
+	source, rest, err := readStr(key[1:])
+	if err != nil {
+		return "", 0, 0, err
+	}
+	if len(rest) != 16 {
+		return "", 0, 0, errCorrupt
+	}
+	ts = unorderedInt64(binary.BigEndian.Uint64(rest[:8]))
+	seq = binary.BigEndian.Uint64(rest[8:16])
+	return source, ts, seq, nil
 }
 
 func logIndexKey(host string, severity int32, ts int64, seq uint64) ([]byte, error) {

@@ -91,6 +91,10 @@ func OpenFS(fs vfs.FS, dir string) (*DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := db.ensureTrapIndex(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return db, nil
 }
 

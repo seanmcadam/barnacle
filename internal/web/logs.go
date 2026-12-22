@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/model"
 )
 
@@ -125,10 +126,17 @@ func (s *Server) loadLogs(r *http.Request) (logsView, error) {
 func (s *Server) linkRows(ctx context.Context, device string) ([]linkRow, error) {
 	var rows []linkRow
 	for _, target := range s.config().Targets {
-		if target.Name != device || target.SNMP == nil {
+		if target.SNMP == nil {
 			continue
 		}
-		key := s.targetKey(target.Address)
+		id := collect.LiteralIdentity(device)
+		if target.Name != device && target.ScheduleName() != device && target.Address != device && (id == "" || collect.LiteralIdentity(target.Address) != id) {
+			continue
+		}
+		key := s.pageKey(target.Address)
+		if key == "" {
+			continue
+		}
 		for _, iface := range target.SNMP.Interfaces {
 			state, err := s.linkState(ctx, model.LinkTarget(key, iface.Name))
 			if err != nil {
@@ -146,7 +154,10 @@ func (s *Server) allLinks(ctx context.Context) ([]namedLink, error) {
 		if target.SNMP == nil {
 			continue
 		}
-		key := s.targetKey(target.Address)
+		key := s.pageKey(target.Address)
+		if key == "" {
+			continue
+		}
 		for _, iface := range target.SNMP.Interfaces {
 			state, err := s.linkState(ctx, model.LinkTarget(key, iface.Name))
 			if err != nil {
