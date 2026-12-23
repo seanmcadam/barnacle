@@ -177,7 +177,14 @@ opens General. The Targets section lists one entry per address,
 including units that are not pinged and entries with no name. Editing
 an entry shows the optional name, address, parent (`dependsOn`), ping
 on or off, display, thresholds, SNMP and interfaces, SSH, and the DNS
-and HTTP checks on that address. An unnamed entry is edited and deleted
+and HTTP checks on that address. After a target scan identifies SNMP
+interfaces, `/config?section=targets&edit=<name>` lists those
+interfaces in a table. Enable or Disable on a row writes that
+interface onto the target, or removes it, then returns to the same
+edit screen. The last monitored interface cannot be disabled, because
+SNMP requires at least one. Manual interface fields on the target form
+still work, and saving other target fields keeps the current interface
+list. An unnamed entry is edited and deleted
 by its address. Homepage graphs can be turned on or off for a chosen
 target, or edited as JSON. A save still writes pretty-printed JSON. Deleting or re-addressing an entry that
 another target depends on, or that a `homeGraphs` series names, is

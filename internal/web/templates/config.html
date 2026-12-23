@@ -108,14 +108,14 @@
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="{{.Key}}">
-<p>{{.Label}} {{.Address}} {{.Display}}{{if .Pinged}} ping{{else}} no ping{{end}}{{if .Disabled}} disabled{{end}}{{if .DependsOn}} depends on {{.DependsOn}}{{end}}{{range $i, $m := .Uplink}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.EditQuery}}">Edit</a> <button type="submit">Delete</button></p>
+<p>{{.Label}} {{.Address}} {{.Display}}{{if .Pinged}} ping{{else}} no ping{{end}}{{if .Disabled}} disabled{{end}}{{if .DependsOn}} depends on {{.DependsOn}}{{end}}{{range $i, $m := .Uplink}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?section=targets&amp;edit={{.EditQuery}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
 {{range .Checks}}
 <form method="post" action="/config/check/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="{{.Name}}">
-<p class="nested-check">{{.Name}} {{.Kind}}{{if .URL}} {{.URL}}{{end}}{{if .Server}} {{.Server}}{{end}} <a href="/config?edit={{$row.EditQuery}}&amp;check={{.Name}}">Edit check</a> <button type="submit">Delete check</button></p>
+<p class="nested-check">{{.Name}} {{.Kind}}{{if .URL}} {{.URL}}{{end}}{{if .Server}} {{.Server}}{{end}} <a href="/config?section=targets&amp;edit={{$row.EditQuery}}&amp;check={{.Name}}">Edit check</a> <button type="submit">Delete check</button></p>
 </form>
 {{end}}
 </div>
@@ -219,6 +219,39 @@
 <button type="submit">Save target</button>
 </form>
 {{if .Form.OrigName}}
+{{if .Form.ScanIfaces}}
+<h3>Scanned SNMP interfaces</h3>
+<p>These interfaces were identified by the latest scan of this target, plus any interfaces already saved on it. Enable or disable a row to change which interfaces are monitored. Manual interface fields above still apply when you save the target.</p>
+<table class="scan-ifaces" id="scan-ifaces">
+<thead><tr><th>Name</th><th>ifIndex</th><th>Monitored</th><th>Action</th></tr></thead>
+<tbody>
+{{range .Form.ScanIfaces}}
+<tr class="{{if .Enabled}}iface-on{{else}}iface-off{{end}}">
+<td>{{.Name}}</td>
+<td>{{if .Index}}{{.Index}}{{else}}—{{end}}</td>
+<td>{{if .Enabled}}enabled{{else}}disabled{{end}}</td>
+<td>
+<form method="post" action="/config/target/interface">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="targets">
+<input type="hidden" name="name" value="{{$.Form.OrigName}}">
+<input type="hidden" name="iface" value="{{.Name}}">
+{{if .Enabled}}
+<input type="hidden" name="enable" value="0">
+<button type="submit">Disable</button>
+{{else}}
+<input type="hidden" name="enable" value="1">
+<button type="submit">Enable</button>
+{{end}}
+</form>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else if .Form.ScanHref}}
+<p class="scan-entry">Scan this target to list discovered SNMP interfaces. <a href="{{.Form.ScanHref}}">Scan</a></p>
+{{end}}
 <h3>Checks on {{.Form.OrigName}}</h3>
 {{range .Form.Checks}}
 <form method="post" action="/config/check/delete">
