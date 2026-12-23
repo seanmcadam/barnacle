@@ -122,10 +122,19 @@ func (s *Server) probePost(w http.ResponseWriter, r *http.Request) {
 		s.failProbe(w, r, host, err)
 		return
 	}
+	if err := s.checkOutboundHost(r.Context(), host); err != nil {
+		s.failProbe(w, r, host, err)
+		return
+	}
 	if err := s.limiter.Allow(host); err != nil {
 		s.failProbe(w, r, host, err)
 		return
 	}
+	if err := s.acquireOutbound(r.Context()); err != nil {
+		s.failProbe(w, r, host, err)
+		return
+	}
+	defer s.releaseOutbound()
 	opt := s.probeOptions(host)
 	report, err := probe.Run(r.Context(), opt)
 	if err != nil {

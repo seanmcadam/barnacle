@@ -60,6 +60,9 @@ type Options struct {
 	Users []User
 	Clock clock.Clock
 	TTL   time.Duration
+	// SecureCookies marks the session cookie Secure on plain HTTP, for a
+	// TLS reverse proxy. Direct HTTPS still sets Secure from r.TLS.
+	SecureCookies bool
 }
 
 type account struct {
@@ -74,12 +77,13 @@ type session struct {
 
 // Authenticator checks bcrypt passwords and session cookies.
 type Authenticator struct {
-	clock    clock.Clock
-	ttl      time.Duration
-	users    []account
-	dummy    []byte
-	mu       sync.Mutex
-	sessions map[string]session
+	clock         clock.Clock
+	ttl           time.Duration
+	users         []account
+	dummy         []byte
+	secureCookies bool
+	mu            sync.Mutex
+	sessions      map[string]session
 }
 
 var (
@@ -125,11 +129,12 @@ func New(opt Options) (*Authenticator, error) {
 		ttl = defaultTTL
 	}
 	return &Authenticator{
-		clock:    clk,
-		ttl:      ttl,
-		users:    users,
-		dummy:    dummy,
-		sessions: make(map[string]session),
+		clock:         clk,
+		ttl:           ttl,
+		users:         users,
+		dummy:         dummy,
+		secureCookies: opt.SecureCookies,
+		sessions:      make(map[string]session),
 	}, nil
 }
 
@@ -245,7 +250,7 @@ func (a *Authenticator) sessionCookie(r *http.Request, value string, maxAge int)
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r != nil && r.TLS != nil,
+		Secure:   (r != nil && r.TLS != nil) || a.secureCookies,
 	}
 }
 

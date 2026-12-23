@@ -75,13 +75,13 @@
 <label>Version
 <select name="snmpVersion"><option value=""></option><option value="2c">2c</option><option value="3">3</option></select>
 </label>
-<label>Community <input name="community" value=""></label>
+<label>Community <input name="community" type="password" value="" placeholder="" autocomplete="new-password"></label>
 <label>Port <input name="snmpPort" value="" inputmode="numeric"></label>
 <label>User <input name="snmpUser" value=""></label>
 <label>Auth protocol
 <select name="authProtocol">
 <option value="" selected></option>
-<option value="MD5">MD5</option>
+<option value="MD5">MD5 (deprecated)</option>
 <option value="SHA">SHA</option>
 <option value="SHA256">SHA256</option>
 </select>
@@ -90,13 +90,14 @@
 <label>Priv protocol
 <select name="privProtocol">
 <option value="" selected></option>
-<option value="DES">DES</option>
+<option value="DES">DES (deprecated)</option>
 <option value="AES">AES</option>
 </select>
 </label>
 <label>Priv password <input name="privPass" type="password" placeholder="leave blank to keep"></label>
 <label>Timeout <input name="snmpTimeout" value=""></label>
 <label>Retries <input name="snmpRetries" value="" inputmode="numeric"></label>
+<p>New SNMPv3 agents should use SHA256 and AES. MD5 and DES are deprecated.</p>
 
 <p>
 <label>Interface <input name="iface" value="eth0"></label>

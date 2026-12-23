@@ -9,9 +9,17 @@ prepare_ci_config() {
   cp integration/config/config.json "$CI_CONFIG_DIR/config.json"
 }
 
+# Read a file Barnacle may have rewritten as root with mode 0600.
+# The host test user cannot open that file directly.
+read_ci_file() {
+  dir=$1
+  name=$2
+  docker run --rm -v "$dir":/c:ro alpine:3.25 cat "/c/$name"
+}
+
 # Remove a directory that may hold root-owned key files. Barnacle creates
-# /config/keys mode 0700. An empty directory unlinks from the parent, but
-# a key file inside it does not, and the test user cannot read it.
+# /config/keys mode 0700, and a save leaves config.json mode 0600. The
+# host test user cannot walk that tree or open those files.
 remove_ci_dir() {
   dir=$1
   if [ -z "$dir" ] || [ ! -d "$dir" ]; then

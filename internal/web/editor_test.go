@@ -87,7 +87,7 @@ func TestEditorSections(t *testing.T) {
 			},
 			{
 				name:    "traps",
-				valid:   url.Values{"enabled": {"1"}, "listen": {":162"}},
+				valid:   url.Values{"enabled": {"1"}, "listen": {":162"}, "community": {"public"}},
 				invalid: url.Values{"enabled": {"1"}, "listen": {"nope"}},
 				apply:   applyTraps,
 			},

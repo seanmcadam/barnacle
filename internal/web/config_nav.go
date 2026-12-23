@@ -121,7 +121,7 @@ func configReturnURL(r *http.Request) string {
 	return "/config?" + query.Encode()
 }
 
-func writeConfigFlash(w http.ResponseWriter, flash configFlash) {
+func (s *Server) writeConfigFlash(w http.ResponseWriter, r *http.Request, flash configFlash) {
 	data, err := json.Marshal(flash)
 	if err != nil {
 		return
@@ -132,11 +132,12 @@ func writeConfigFlash(w http.ResponseWriter, flash configFlash) {
 		Path:     "/config",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   s.cookieSecure(r),
 		MaxAge:   60,
 	})
 }
 
-func readConfigFlash(w http.ResponseWriter, r *http.Request) configFlash {
+func (s *Server) readConfigFlash(w http.ResponseWriter, r *http.Request) configFlash {
 	if r == nil || r.Method != http.MethodGet {
 		return configFlash{}
 	}
@@ -150,6 +151,7 @@ func readConfigFlash(w http.ResponseWriter, r *http.Request) configFlash {
 		Path:     "/config",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Secure:   s.cookieSecure(r),
 		MaxAge:   -1,
 	})
 	raw, err := base64.RawURLEncoding.DecodeString(cookie.Value)

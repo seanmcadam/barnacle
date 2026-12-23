@@ -52,7 +52,8 @@ the file.
 
 Save replaces the file by writing a temporary file in the same
 directory and renaming it. Mount the config directory, not
-`config.json` alone. The written file mode is `0644`. The loader does
+`config.json` alone. The written file mode is `0600`, and the config,
+history, and named-config directories are `0700`. The loader does
 not inspect the existing mode.
 
 ## `barnacle check`
@@ -172,6 +173,7 @@ and control characters are rejected so the name stays one token in
   "notifier": "null",
   "auth": { "mode": "none", "users": [] },
   "listen": ":8080",
+  "secureCookies": false,
   "interval": "30s",
   "retention": { "metrics": "90d", "events": "30d" },
   "ping": { "count": 5, "period": "200ms", "timeout": "500ms" },
@@ -181,7 +183,7 @@ and control characters are rejected so the name stays one token in
   "targets": [],
   "starlink": [],
   "syslog": { "enabled": true, "udp": ":514", "tcp": ":514" },
-  "traps": { "enabled": true, "listen": ":162" },
+  "traps": { "enabled": false, "listen": ":162" },
   "rules": [],
   "homeGraphs": { "groups": [] }
 }
@@ -192,13 +194,14 @@ on save.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `storagePath` | string | default `""` | empty, or an absolute cleaned path of at most 256 bytes with no NUL and no `..` segments | Pebble directory for samples and events. Empty means ephemeral. A set path is created on boot. |
+| `storagePath` | string | default `""` | empty, or an absolute cleaned path under `/data`, `/var/lib/barnacle`, `/tmp`, or the process temp directory; `BARNACLE_ALLOW_UNSAFE_PATHS=1` lifts the prefix list | Pebble directory for samples and events. Empty means ephemeral. A set path is created on boot. |
 | `timezone` | string | default `""` | empty, or an IANA zone name of at most 128 bytes with no NUL | Display zone. Empty uses the host zone. |
 | `clock` | string | default `"24"` | `"24"` or `"12"` | Home-page clock. |
 | `keyStore` | object | default keystore mode, empty keys | see [keyStore](#keystore) | How SSH private keys are stored. |
 | `notifier` | string | default `"null"` | `"null"` | Notification backend. `null` keeps alerts in the store and sends nothing. |
 | `auth` | object | default mode `"none"`, empty users | see [auth](#auth) | UI and API authentication. |
 | `listen` | string | default `":8080"` | `host:port`, port 1–65535, at most 256 bytes; host empty, a literal IP, or an RFC 1123 hostname | HTTP bind address. |
+| `secureCookies` | boolean | default `false` | `true` or `false` | Mark CSRF, session, and graph cookies `Secure` when TLS ends at a reverse proxy. Direct HTTPS already sets `Secure`. |
 | `interval` | string | default `"30s"` | Go duration from 1s through 24h | Scheduler poll period. |
 | `retention` | object | metrics `"90d"`, events `"30d"` | see [retention](#retention) | How long samples and events stay. |
 | `ping` | object | count 5, period `"200ms"`, timeout `"500ms"` | see [ping](#ping) | fping burst used for every pinged target. |
@@ -208,9 +211,10 @@ on save.
 | `targets` | array | default `[]` | see [targets](#targets) | One monitored unit per entry. |
 | `starlink` | array | default `[]` | see [starlink](#starlink) | Dish gRPC collectors. |
 | `syslog` | object | enabled true; udp `":514"`; tcp `":514"` | see [syslog](#syslog) | Inbound syslog receiver. |
-| `traps` | object | enabled true; listen `":162"` | see [traps](#traps) | Inbound SNMP trap receiver. |
+| `traps` | object | enabled false; listen `":162"` | see [traps](#traps) | Inbound SNMP trap receiver. |
 | `rules` | array | default `[]` | see [rules](#rules) | Log and trap alert rules. None are built in. |
 | `homeGraphs` | object | omitted is valid | see [homeGraphs](#homegraphs) | Homepage graph groups. |
+| `probe` | object | omitted | see [probe](#probe) | Optional allow-list for probe, scan, preflight, and install. |
 
 ## keyStore
 
@@ -276,9 +280,9 @@ true. Grafana is not part of the Barnacle image.
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
 | `enabled` | boolean | default `false` | `true` or `false` | Collect local CPU, load, memory, disk, network, and temperature. When true, the name `host` is reserved. |
-| `proc` | string | default `"/proc"` | absolute cleaned path, at most 256 bytes, no NUL | `/proc` root. In a container with host mounts, this is typically `/host/proc`. |
-| `sys` | string | default `"/sys"` | absolute cleaned path, at most 256 bytes, no NUL | `/sys` root. In a container with host mounts, this is typically `/host/sys`. |
-| `disks` | array of strings | default `["/"]` when omitted or `null` | unique absolute cleaned paths | Filesystems measured with statfs. An empty array measures none. |
+| `proc` | string | default `"/proc"` | `/proc` or `/host/proc`, or a subpath; `BARNACLE_ALLOW_UNSAFE_PATHS=1` lifts the prefix list | `/proc` root. In a container with host mounts, this is typically `/host/proc`. |
+| `sys` | string | default `"/sys"` | `/sys` or `/host/sys`, or a subpath; `BARNACLE_ALLOW_UNSAFE_PATHS=1` lifts the prefix list | `/sys` root. In a container with host mounts, this is typically `/host/sys`. |
+| `disks` | array of strings | default `["/"]` when omitted or `null` | unique absolute cleaned paths under `/`, `/data`, `/mnt`, `/media`, `/home`, `/host`, `/var`, `/opt`, `/usr`, `/srv`, or temp | Filesystems measured with statfs. An empty array measures none. |
 | `skipNet` | boolean | default `false` | `true` or `false` | When true, `/proc/net/dev` is left unread. |
 
 ## targets
@@ -344,9 +348,9 @@ SNMP requires at least one interface. Version `"1"` is rejected.
 | `version` | string | default `"2c"` | `"2c"` or `"3"` | SNMP version. |
 | `community` | string | required for `"2c"` | 1–128 printable ASCII bytes (`0x21`–`0x7e`) | Community string for v2c. |
 | `user` | string | required for `"3"` | token, at most 32 characters | SNMPv3 user. |
-| `authProtocol` | string | omitted means no authentication | `""`, `"MD5"`, `"SHA"`, or `"SHA256"` | SNMPv3 authentication protocol. |
+| `authProtocol` | string | omitted means no authentication | `""`, `"MD5"`, `"SHA"`, or `"SHA256"` | SNMPv3 authentication protocol. New agents should use `"SHA256"`. `"MD5"` is deprecated and still accepted. |
 | `authPass` | string | required when `authProtocol` is set | 8–128 bytes | SNMPv3 authentication passphrase. Requires `authProtocol`. |
-| `privProtocol` | string | omitted means no privacy | `""`, `"DES"`, or `"AES"` | SNMPv3 privacy protocol. Requires authentication. |
+| `privProtocol` | string | omitted means no privacy | `""`, `"DES"`, or `"AES"` | SNMPv3 privacy protocol. Requires authentication. New agents should use `"AES"`. `"DES"` is deprecated and still accepted. |
 | `privPass` | string | required when `privProtocol` is set | 8–128 bytes | SNMPv3 privacy passphrase. Requires `privProtocol`. |
 | `timeout` | string | default `"2s"` | Go duration from 100ms through 30s | One request timeout. |
 | `retries` | integer | default `1` (`0` is treated as omitted) | 1–5 | Retry count. |
@@ -471,20 +475,33 @@ A missing `enabled` flag means on.
 ## traps
 
 This is the global trap listener. It is not a per-target trap block.
-A missing `enabled` flag means on. An empty `community` accepts any
-v1 or v2c community. Setting `user` enables v3.
+A missing `enabled` flag means off. When traps are enabled, `community`
+or `user` is required. An empty `community` rejects v1 and v2c traps.
+Setting `user` enables v3. Existing files that enabled traps with an
+empty community must set a community or user, or set `enabled` to false.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `enabled` | boolean | default `true` | `true` or `false` | Bind the receiver. |
+| `enabled` | boolean | default `false` | `true` or `false` | Bind the receiver. |
 | `listen` | string | default `":162"` | listen address, same rules as `listen` | UDP bind address. |
-| `community` | string | omitted | empty, or 1–128 printable ASCII bytes | Expected v1/v2c community. Empty accepts any community. |
+| `community` | string | omitted | empty, or 1–128 printable ASCII bytes | Expected v1/v2c community. Required when traps are enabled and `user` is empty. |
 | `user` | string | omitted | empty, or token at most 32 characters | SNMPv3 user. Required if any v3 field is set. |
 | `authProtocol` | string | omitted | same as SNMP `authProtocol` | SNMPv3 authentication protocol. |
 | `authPass` | string | omitted | same as SNMP `authPass` | SNMPv3 authentication passphrase. |
 | `privProtocol` | string | omitted | same as SNMP `privProtocol` | SNMPv3 privacy protocol. |
 | `privPass` | string | omitted | same as SNMP `privPass` | SNMPv3 privacy passphrase. |
 | `engineId` | string | omitted | empty, or 1–64 printable ASCII bytes | SNMPv3 engine id. |
+
+## probe
+
+`probe.allowCidrs` is omitted or empty by default, so LAN discovery
+keeps working. When the list is non-empty, probe, scan, preflight, and
+install targets must fall in those CIDRs. Cloud metadata addresses and
+Barnacle's own listen address are refused either way.
+
+| Field | Type | Required or default | Allowed values and limits | Meaning |
+| --- | --- | --- | --- | --- |
+| `allowCidrs` | array of strings | omitted | CIDR prefixes or IP literals | Restrict outbound discovery targets. |
 
 ## rules
 

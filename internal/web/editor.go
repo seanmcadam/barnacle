@@ -81,6 +81,7 @@ type targetForm struct {
 	SNMPOn              bool
 	SNMPVersion         string
 	Community           string
+	CommunitySet        bool
 	SNMPPort            string
 	SNMPUser            string
 	AuthProtocol        string
@@ -216,7 +217,7 @@ func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText stri
 	if view.Section == configSectionHomeGraphs {
 		view.HomePick = homeGraphsPickFrom(cfg, r)
 	}
-	if flash := readConfigFlash(w, r); flash.Notice != "" || len(flash.Restart) > 0 {
+	if flash := s.readConfigFlash(w, r); flash.Notice != "" || len(flash.Restart) > 0 {
 		if flash.Notice != "" && view.Notice == "" && view.Error == "" {
 			view.Notice = flash.Notice
 		}
@@ -301,7 +302,7 @@ func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 		if target.SNMP != nil {
 			form.SNMPOn = true
 			form.SNMPVersion = target.SNMP.Version
-			form.Community = target.SNMP.Community
+			form.CommunitySet = target.SNMP.Community != ""
 			form.SNMPPort = strconv.Itoa(target.SNMP.Port)
 			form.SNMPUser = target.SNMP.User
 			form.AuthProtocol = target.SNMP.AuthProtocol
@@ -572,6 +573,7 @@ func (s *Server) configDownload(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Barnacle-Warning", "inline private key")
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Content-Disposition", `attachment; filename="config.json"`)
 	}
@@ -855,11 +857,14 @@ func (s *Server) finishConfig(w http.ResponseWriter, r *http.Request, note Apply
 		return
 	}
 	notice := "Saved."
+	if s.config().WeakSNMPAuth() {
+		notice = "Saved. MD5 and DES are deprecated; prefer SHA-256 and AES."
+	}
 	s.redirectConfig(w, r, notice, note.Restart)
 }
 
 func (s *Server) redirectConfig(w http.ResponseWriter, r *http.Request, notice string, restart []string) {
-	writeConfigFlash(w, configFlash{Notice: notice, Restart: restart})
+	s.writeConfigFlash(w, r, configFlash{Notice: notice, Restart: restart})
 	http.Redirect(w, r, configReturnURL(r), http.StatusSeeOther)
 }
 

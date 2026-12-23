@@ -226,9 +226,18 @@ func (r *Receiver) consume(ctx context.Context, packets <-chan datagram) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := r.ingest(context.WithoutCancel(ctx), pkt.payload, pkt.addr); err != nil {
-			r.logf("trap: %v", err)
+		r.consumeOne(ctx, pkt)
+	}
+}
+
+func (r *Receiver) consumeOne(ctx context.Context, pkt datagram) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			r.logf("trap: panic: %v", rec)
 		}
+	}()
+	if err := r.ingest(context.WithoutCancel(ctx), pkt.payload, pkt.addr); err != nil {
+		r.logf("trap: %v", err)
 	}
 }
 

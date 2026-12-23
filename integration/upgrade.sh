@@ -173,13 +173,18 @@ if ! printf '%s' "$after" | grep 'host_mem_total_bytes'; then
 fi
 
 echo "upgrade: ephemeral store must be empty after a new process"
-if ! grep '"storagePath": "/data"' "$CI_CONFIG_DIR/config.json"; then
+if ! read_ci_file "$CI_CONFIG_DIR" config.json | grep '"storagePath": "/data"'; then
   echo "upgrade: config on disk has no storagePath /data" >&2
   exit 1
 fi
-# sed -i needs a writable directory. The file itself may be root-owned.
-sed -i 's/"storagePath": "\/data"/"storagePath": ""/' "$CI_CONFIG_DIR/config.json"
-grep '"storagePath": ""' "$CI_CONFIG_DIR/config.json"
+# The container runs as root, so a save leaves config.json mode 0600.
+# Rewrite it from a throwaway container, then hand the directory back.
+docker run --rm -v "$CI_CONFIG_DIR":/c alpine:3.25 \
+  sh -c 'sed -i "s/\"storagePath\": \"\\/data\"/\"storagePath\": \"\"/" /c/config.json && chmod 600 /c/config.json'
+if ! read_ci_file "$CI_CONFIG_DIR" config.json | grep '"storagePath": ""'; then
+  echo "upgrade: config on disk was not switched to ephemeral storage" >&2
+  exit 1
+fi
 
 compose stop barnacle >/dev/null
 compose up -d

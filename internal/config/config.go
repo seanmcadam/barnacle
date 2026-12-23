@@ -205,6 +205,9 @@ type Config struct {
 	Auth AuthConfig `json:"auth"`
 	// Listen is the HTTP address. Empty means DefaultListen.
 	Listen string `json:"listen"`
+	// SecureCookies marks CSRF, session, and graph cookies Secure even
+	// when this process speaks plain HTTP, for a TLS reverse proxy.
+	SecureCookies bool `json:"secureCookies,omitempty"`
 	// Interval is how often the scheduler polls. Empty means DefaultInterval.
 	Interval string `json:"interval"`
 	// Retention is how long samples and events stay in the store.
@@ -227,7 +230,8 @@ type Config struct {
 	Starlink []StarlinkDish `json:"starlink"`
 	// Syslog receives RFC 3164 and RFC 5424. A missing enabled flag means on.
 	Syslog Syslog `json:"syslog"`
-	// Traps receives SNMP notifications. A missing enabled flag means on.
+	// Traps receives SNMP notifications. A missing enabled flag means off
+	// until a community or SNMPv3 user is configured.
 	// This is the global listener. It is not per-target trap association.
 	Traps Traps `json:"traps"`
 	// Rules are log and trap alert rules. None are built in.
@@ -235,6 +239,22 @@ type Config struct {
 	// HomeGraphs is the homepage graph groups. Nil means the block is
 	// absent, which is valid. The page that draws the groups is separate.
 	HomeGraphs *HomeGraphs `json:"homeGraphs,omitempty"`
+	// Probe restricts probe, scan, preflight, and install targets.
+	// An empty allowCidrs list leaves LAN discovery unrestricted.
+	// omitzero drops the object when the list is empty. omitempty does
+	// not, because Probe is a struct value rather than a pointer.
+	Probe Probe `json:"probe,omitzero"`
+}
+
+// Probe is the optional outbound discovery allow-list.
+type Probe struct {
+	AllowCIDRs []string `json:"allowCidrs,omitempty"`
+}
+
+// IsZero reports whether the probe allow-list is empty. encoding/json
+// omitzero uses this so a blank Probe does not write "probe": {}.
+func (p Probe) IsZero() bool {
+	return len(p.AllowCIDRs) == 0
 }
 
 // Retention is the store lifetime. Metrics covers raw samples and rollups.
@@ -256,7 +276,8 @@ type Syslog struct {
 func (s Syslog) On() bool { return s.Enabled != nil && *s.Enabled }
 
 // Traps is the inbound SNMP trap receiver (requirement 12.2).
-// An empty community accepts any v1 or v2c community. User enables v3.
+// When enabled, Community or User is required. An empty community
+// rejects v1 and v2c traps. User enables v3.
 type Traps struct {
 	Enabled      *bool  `json:"enabled"`
 	Listen       string `json:"listen"`
@@ -668,7 +689,7 @@ func Default() Config {
 			TCP:     DefaultSyslogTCP,
 		},
 		Traps: Traps{
-			Enabled: flag(true),
+			Enabled: flag(false),
 			Listen:  DefaultTrapListen,
 		},
 		Rules: []Rule{},
@@ -845,10 +866,10 @@ func Save(path string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	return writeAtomic(path, data, 0o644)
+	return writeAtomic(path, data, fileMode)
 }
 
 // SaveFile writes the file's config back to its path.
@@ -949,6 +970,7 @@ func (c Config) clone() Config {
 	c.Syslog.Enabled = clonePtr(c.Syslog.Enabled)
 	c.Traps.Enabled = clonePtr(c.Traps.Enabled)
 	c.HomeGraphs = cloneHomeGraphs(c.HomeGraphs)
+	c.Probe.AllowCIDRs = slices.Clone(c.Probe.AllowCIDRs)
 	return c
 }
 
@@ -1260,6 +1282,9 @@ func (s *SNMP) prepare(display string) {
 
 func (c Config) validate() error {
 	if err := validStoragePath(c.StoragePath); err != nil {
+		return err
+	}
+	if err := c.Probe.validate(); err != nil {
 		return err
 	}
 	switch c.Clock {
@@ -1687,7 +1712,7 @@ func (s Syslog) validate() error {
 
 func (t *Traps) prepare() {
 	if t.Enabled == nil {
-		t.Enabled = flag(true)
+		t.Enabled = flag(false)
 	}
 	if t.Listen == "" {
 		t.Listen = DefaultTrapListen
@@ -1697,6 +1722,9 @@ func (t *Traps) prepare() {
 func (t Traps) validate() error {
 	if err := validListen(t.Listen); err != nil {
 		return fmt.Errorf("config: traps.listen %s", t.Listen)
+	}
+	if t.On() && t.Community == "" && t.User == "" {
+		return errors.New("config: traps require a community or SNMPv3 user")
 	}
 	if t.Community != "" {
 		if err := validCommunity(t.Community); err != nil {
@@ -1841,7 +1869,39 @@ func validStoragePath(path string) error {
 			return fmt.Errorf("config: storagePath %q", path)
 		}
 	}
+	return validStoragePrefix(path)
+}
+
+func (p Probe) validate() error {
+	for _, raw := range p.AllowCIDRs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return fmt.Errorf("config: probe.allowCidrs")
+		}
+		if _, _, err := net.ParseCIDR(raw); err != nil {
+			if ip := net.ParseIP(raw); ip == nil {
+				return fmt.Errorf("config: probe.allowCidrs %q", raw)
+			}
+		}
+	}
 	return nil
+}
+
+// WeakSNMPAuth reports whether cfg uses deprecated SNMPv3 MD5 or DES.
+func (c Config) WeakSNMPAuth() bool {
+	if weakSNMP(c.Traps.AuthProtocol, c.Traps.PrivProtocol) {
+		return true
+	}
+	for _, target := range c.Targets {
+		if target.SNMP != nil && weakSNMP(target.SNMP.AuthProtocol, target.SNMP.PrivProtocol) {
+			return true
+		}
+	}
+	return false
+}
+
+func weakSNMP(auth, priv string) bool {
+	return auth == "MD5" || priv == "DES"
 }
 
 func validInlinePrivateKey(id, privateKey string) error {

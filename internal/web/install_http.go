@@ -69,6 +69,15 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 		s.installError(w, r, http.StatusBadRequest, form, ssh.ErrWindows.Error())
 		return
 	}
+	if err := s.checkOutboundTarget(r.Context(), form.Address, form.Port, false); err != nil {
+		s.installError(w, r, http.StatusBadRequest, form, err.Error())
+		return
+	}
+	if err := s.acquireOutbound(r.Context()); err != nil {
+		s.installError(w, r, http.StatusTooManyRequests, form, err.Error())
+		return
+	}
+	defer s.releaseOutbound()
 	if len(password) == 0 || form.Login == "" {
 		s.installError(w, r, http.StatusBadRequest, form, "a login user and password are required")
 		return
@@ -243,6 +252,7 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 		password = []byte(raw.Password)
 		raw.Password = ""
 	} else {
+		r.Body = http.MaxBytesReader(nil, r.Body, maxFormBytes)
 		if err := r.ParseForm(); err != nil {
 			return form, nil, err
 		}

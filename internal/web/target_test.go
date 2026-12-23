@@ -21,6 +21,7 @@ import (
 func trapOn(f *fixture) {
 	on := true
 	f.cfg.Traps.Enabled = &on
+	f.cfg.Traps.Community = "public"
 }
 
 func pingOff() *bool {
@@ -214,7 +215,10 @@ func TestTargetPageSections(t *testing.T) {
 		if !strings.Contains(body, skipPing) {
 			t.Fatalf("missing ping skip\n%s", body)
 		}
-		if strings.Contains(body, "777") || strings.Contains(body, "2.5") {
+		// CSRF tokens are random hex, so a bare "777" can appear in the
+		// hidden input even when the skipped metric stayed off the page.
+		page := stableCSRF(body)
+		if strings.Contains(page, "777") || strings.Contains(page, "2.5") {
 			t.Fatalf("skipped section showed old values\n%s", body)
 		}
 		if !strings.Contains(body, `id="section-check-cam-http"`) || !strings.Contains(body, ">fail<") {
@@ -255,7 +259,7 @@ func TestTargetPageSections(t *testing.T) {
 		if !strings.Contains(body, "upstream down") || !strings.Contains(body, skipUpstream) {
 			t.Fatalf("gated page\n%s", body)
 		}
-		if strings.Contains(body, "555") {
+		if strings.Contains(stableCSRF(body), "555") {
 			t.Fatalf("gated SNMP showed old values\n%s", body)
 		}
 		dns := between(body, `id="section-check-cam-dns"`, "</section>")

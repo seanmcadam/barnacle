@@ -434,7 +434,12 @@ func (s *Server) grafanaReady(ctx context.Context, raw string) error {
 	return err
 }
 
-var grafanaHTTP = &http.Client{Timeout: 750 * time.Millisecond}
+var grafanaHTTP = &http.Client{
+	Timeout: 750 * time.Millisecond,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 func httpReachable(ctx context.Context, raw string) error {
 	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
@@ -451,7 +456,7 @@ func httpReachable(ctx context.Context, raw string) error {
 	if _, err := io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16)); err != nil {
 		return err
 	}
-	if res.StatusCode >= 400 {
+	if res.StatusCode >= 300 {
 		return errStatus(res.Status)
 	}
 	return nil
@@ -505,7 +510,7 @@ func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 }
 
 func (s *Server) postRenderer(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
+	if err := s.parseBoundedForm(w, r); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
@@ -546,7 +551,7 @@ func (s *Server) postRenderer(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil,
+		Secure:   s.cookieSecure(r),
 	})
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -557,7 +562,7 @@ func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := s.parseBoundedForm(w, r); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}

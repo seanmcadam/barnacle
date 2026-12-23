@@ -66,11 +66,10 @@ func (s *Server) loadLogs(r *http.Request) (logsView, error) {
 	// A sender clock a little ahead of this process still belongs on the page.
 	end := now.Add(5 * time.Minute)
 	ctx := r.Context()
-	logs, err := s.store.ListLogs(ctx, start, end)
+	logs, err := s.store.ListLogsTail(ctx, start, end, logLimit)
 	if err != nil {
 		return logsView{}, err
 	}
-	logs = tailLogs(logs, logLimit)
 	rows := make([]logRow, 0, len(logs))
 	for i := len(logs) - 1; i >= 0; i-- {
 		event := logs[i]

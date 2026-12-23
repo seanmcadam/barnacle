@@ -186,7 +186,8 @@ func TestDetailReadsCanonicalIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := mustOK(t, f.handler(t), "/device/router")
-	if !strings.Contains(body, "3.5") || strings.Contains(body, "999") {
+	page := stableCSRF(body)
+	if !strings.Contains(page, "3.5") || strings.Contains(page, "999") {
 		t.Fatalf("detail did not read the canonical IP\n%s", body)
 	}
 	if strings.Contains(body, ">open<") {

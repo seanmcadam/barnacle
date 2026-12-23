@@ -56,6 +56,10 @@ func (s *Server) promQueryRange(w http.ResponseWriter, r *http.Request) {
 		promFail(w, err)
 		return
 	}
+	if err := capQueryRange(start, end, step); err != nil {
+		promFail(w, err)
+		return
+	}
 	sel, err := parseSelector(q)
 	if err != nil {
 		promFail(w, err)
@@ -346,6 +350,25 @@ func parsePromTime(raw string, fallback time.Time) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, errPromData("bad time")
+}
+
+const maxPromPoints = 11000
+
+func capQueryRange(start, end time.Time, step time.Duration) error {
+	if start.IsZero() || end.IsZero() || !start.Before(end) {
+		return errPromData("bad range")
+	}
+	span := end.Sub(start)
+	if span > maxCustomWindow {
+		return errPromData("range exceeds maximum window")
+	}
+	if step > 0 {
+		points := int(span/step) + 1
+		if points > maxPromPoints {
+			return errPromData("too many points")
+		}
+	}
+	return nil
 }
 
 func parseStep(raw string) (time.Duration, error) {

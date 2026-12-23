@@ -25,8 +25,11 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/listen/fake"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/notify/recording"
+	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/storage/mem"
 )
+
+var trapPublic = parse.Security{Community: "public"}
 
 func TestLinkDownUp(t *testing.T) {
 	t.Run("linkDown for a known interface -> Down; linkUp -> recovery with duration", func(t *testing.T) {
@@ -60,12 +63,13 @@ func TestLinkDownUp(t *testing.T) {
 		from := mustUDP(t, "192.0.2.9:161")
 		netw.QueuePacket("udp", ":162", fake.Packet{Data: linkPacket(t, "1.3.6.1.6.3.1.1.5.3", 1), From: from})
 		rec := &Receiver{
-			Listen:  ":162",
-			Store:   store,
-			Clock:   clk,
-			Net:     netw,
-			Links:   sched,
-			Devices: devices,
+			Listen:   ":162",
+			Store:    store,
+			Clock:    clk,
+			Net:      netw,
+			Links:    sched,
+			Devices:  devices,
+			Security: trapPublic,
 		}
 		if err := rec.Bind(); err != nil {
 			t.Fatal(err)
@@ -156,11 +160,12 @@ func TestResolveMatch(t *testing.T) {
 		From: mustUDP(t, "192.0.2.9:4000"),
 	})
 	rec := &Receiver{
-		Listen: "127.0.0.1:0",
-		Store:  store,
-		Clock:  clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
-		Net:    netw,
-		Links:  recordingLink{store: store},
+		Listen:   "127.0.0.1:0",
+		Store:    store,
+		Clock:    clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
+		Net:      netw,
+		Links:    recordingLink{store: store},
+		Security: trapPublic,
 		Devices: []Device{{
 			Name: "switch", Address: "snmp", Ifaces: []Iface{{Name: "eth0", Index: 2}},
 		}},
@@ -307,11 +312,12 @@ func TestTrapBurstUsesCachedResolve(t *testing.T) {
 		}
 		netw := &countingNet{inner: inner}
 		rec := &Receiver{
-			Listen: "127.0.0.1:0",
-			Store:  store,
-			Clock:  clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
-			Net:    netw,
-			Links:  recordingLink{store: store},
+			Listen:   "127.0.0.1:0",
+			Store:    store,
+			Clock:    clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
+			Net:      netw,
+			Links:    recordingLink{store: store},
+			Security: trapPublic,
 			Devices: []Device{{
 				Name: "switch", Address: "switch.example", Ifaces: []Iface{{Name: "eth0", Index: 1}},
 			}},
@@ -366,11 +372,12 @@ func TestReadLoopSkipsSlowResolve(t *testing.T) {
 		inner.QueuePacket("udp", "127.0.0.1:0", fake.Packet{Data: append([]byte(nil), pkt...), From: from})
 		netw := &countingNet{inner: inner}
 		rec := &Receiver{
-			Listen: "127.0.0.1:0",
-			Store:  store,
-			Clock:  clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
-			Net:    netw,
-			Links:  recordingLink{store: store},
+			Listen:   "127.0.0.1:0",
+			Store:    store,
+			Clock:    clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)),
+			Net:      netw,
+			Links:    recordingLink{store: store},
+			Security: trapPublic,
 			Devices: []Device{
 				{Name: "switch", Address: "switch.example", Ifaces: []Iface{{Name: "eth0", Index: 1}}},
 				{Name: "router", Address: "router.example", Ifaces: []Iface{{Name: "eth0", Index: 1}}},

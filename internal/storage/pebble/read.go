@@ -313,12 +313,60 @@ func rollupKind(width time.Duration) (byte, int64, error) {
 
 // ListLogs returns events in the time range, ordered by time.
 func (d *DB) ListLogs(ctx context.Context, start, end time.Time) ([]model.LogEvent, error) {
-	var out []model.LogEvent
-	err := d.ScanLogs(ctx, start, end, func(event model.LogEvent) error {
-		out = append(out, event)
-		return nil
-	})
-	return out, err
+	return d.ListLogsTail(ctx, start, end, 0)
+}
+
+// ListLogsTail returns the newest limit events in the time range, ordered
+// by time. The walk starts at the end of the range and stops at limit.
+func (d *DB) ListLogsTail(ctx context.Context, start, end time.Time, limit int) ([]model.LogEvent, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := d.usable(); err != nil {
+		return nil, err
+	}
+	if !start.IsZero() && !end.IsZero() && !start.Before(end) {
+		return nil, nil
+	}
+	lower := []byte{prefixLog}
+	upper := prefixSuccessor(lower)
+	var err error
+	if !start.IsZero() {
+		lower = keyTimeSeq(prefixLog, start.UnixNano(), 0)
+	}
+	if !end.IsZero() {
+		upper = keyTimeSeq(prefixLog, end.UnixNano(), 0)
+	}
+	iter, err := d.pdb.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
+	if err != nil {
+		return nil, fmt.Errorf("storage: iter: %w", err)
+	}
+	defer func() { _ = iter.Close() }()
+	var rev []model.LogEvent
+	for valid := iter.Last(); valid; valid = iter.Prev() {
+		ts, _, err := parseTimeSeq(prefixLog, iter.Key())
+		if err != nil {
+			return nil, err
+		}
+		event, err := decodeLog(iter.Value(), instant(ts))
+		if err != nil {
+			return nil, err
+		}
+		rev = append(rev, event)
+		if limit > 0 && len(rev) == limit {
+			break
+		}
+	}
+	if err := iter.Error(); err != nil {
+		return nil, fmt.Errorf("storage: iter: %w", err)
+	}
+	out := make([]model.LogEvent, len(rev))
+	for i := range rev {
+		out[len(rev)-1-i] = rev[i]
+	}
+	return out, nil
 }
 
 // ScanLogs calls fn for each event in the time range, ordered by time.

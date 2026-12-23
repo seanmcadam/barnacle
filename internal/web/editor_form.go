@@ -69,6 +69,8 @@ func applyGeneral(cfg *config.Config, v url.Values) error {
 	if timeout := strings.TrimSpace(v.Get("pingTimeout")); timeout != "" {
 		cfg.Ping.Timeout = timeout
 	}
+	cfg.SecureCookies = flagOn(v.Get("secureCookies"))
+	cfg.Probe.AllowCIDRs = splitList(v.Get("probeAllowCidrs"))
 	return prepareConfig(cfg)
 }
 
@@ -156,6 +158,7 @@ func applySyslog(cfg *config.Config, v url.Values) error {
 }
 
 func applyTraps(cfg *config.Config, v url.Values) error {
+	prev := cfg.Traps
 	cfg.Traps.Enabled = boolPtr(flagOn(v.Get("enabled")))
 	if listen := strings.TrimSpace(v.Get("listen")); listen != "" {
 		cfg.Traps.Listen = listen
@@ -167,6 +170,15 @@ func applyTraps(cfg *config.Config, v url.Values) error {
 	cfg.Traps.PrivProtocol = strings.TrimSpace(v.Get("privProtocol"))
 	cfg.Traps.PrivPass = v.Get("privPass")
 	cfg.Traps.EngineID = strings.TrimSpace(v.Get("engineId"))
+	if cfg.Traps.Community == "" {
+		cfg.Traps.Community = prev.Community
+	}
+	if cfg.Traps.AuthPass == "" {
+		cfg.Traps.AuthPass = prev.AuthPass
+	}
+	if cfg.Traps.PrivPass == "" {
+		cfg.Traps.PrivPass = prev.PrivPass
+	}
 	return prepareConfig(cfg)
 }
 

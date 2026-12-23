@@ -162,6 +162,27 @@ func TestSecureCookie(t *testing.T) {
 	}
 }
 
+func TestSecureCookiesOption(t *testing.T) {
+	hash := hashPassword(t, "secret")
+	a, err := New(Options{
+		Users: []User{{Name: "ada", Hash: string(hash)}},
+		Clock: clock.NewFake(time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)),
+		TTL:   time.Hour, SecureCookies: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	if err := a.Login(rec, req, "ada", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	cookie := findCookie(rec.Result(), auth.SessionCookie)
+	if cookie == nil || !cookie.Secure {
+		t.Fatalf("cookie %+v", cookie)
+	}
+}
+
 func TestLogout(t *testing.T) {
 	hash := hashPassword(t, "secret")
 	a := newAuth(t, hash, clock.NewFake(time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)), time.Hour)

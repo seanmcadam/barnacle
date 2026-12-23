@@ -45,6 +45,8 @@
 <label>Ping count <input name="pingCount" value="{{.Config.Ping.Count}}" inputmode="numeric"></label>
 <label>Ping period <input name="pingPeriod" value="{{.Config.Ping.Period}}"></label>
 <label>Ping timeout <input name="pingTimeout" value="{{.Config.Ping.Timeout}}"></label>
+<label><input type="checkbox" name="secureCookies" value="1" {{if .Config.SecureCookies}}checked{{end}}> Secure cookies (reverse-proxy TLS)</label>
+<label>Probe allow CIDRs <input name="probeAllowCidrs" value="{{range $i, $c := .Config.Probe.AllowCIDRs}}{{if $i}}, {{end}}{{$c}}{{end}}" placeholder="empty allows any LAN host"></label>
 <button type="submit">Save general</button>
 </form>
 </section>
@@ -166,13 +168,13 @@
 <label>Version
 <select name="snmpVersion"><option value=""></option><option value="2c"{{if eq .Form.SNMPVersion "2c"}} selected{{end}}>2c</option><option value="3"{{if eq .Form.SNMPVersion "3"}} selected{{end}}>3</option></select>
 </label>
-<label>Community <input name="community" value="{{.Form.Community}}"></label>
+<label>Community <input name="community" type="password" value="" placeholder="{{if .Form.CommunitySet}}Leave blank to keep existing{{end}}" autocomplete="new-password"></label>
 <label>Port <input name="snmpPort" value="{{.Form.SNMPPort}}" inputmode="numeric"></label>
 <label>User <input name="snmpUser" value="{{.Form.SNMPUser}}"></label>
 <label>Auth protocol
 <select name="authProtocol">
 <option value=""{{if eq .Form.AuthProtocol ""}} selected{{end}}></option>
-<option value="MD5"{{if eq .Form.AuthProtocol "MD5"}} selected{{end}}>MD5</option>
+<option value="MD5"{{if eq .Form.AuthProtocol "MD5"}} selected{{end}}>MD5 (deprecated)</option>
 <option value="SHA"{{if eq .Form.AuthProtocol "SHA"}} selected{{end}}>SHA</option>
 <option value="SHA256"{{if eq .Form.AuthProtocol "SHA256"}} selected{{end}}>SHA256</option>
 </select>
@@ -181,13 +183,14 @@
 <label>Priv protocol
 <select name="privProtocol">
 <option value=""{{if eq .Form.PrivProtocol ""}} selected{{end}}></option>
-<option value="DES"{{if eq .Form.PrivProtocol "DES"}} selected{{end}}>DES</option>
+<option value="DES"{{if eq .Form.PrivProtocol "DES"}} selected{{end}}>DES (deprecated)</option>
 <option value="AES"{{if eq .Form.PrivProtocol "AES"}} selected{{end}}>AES</option>
 </select>
 </label>
 <label>Priv password <input name="privPass" type="password" placeholder="leave blank to keep"></label>
 <label>Timeout <input name="snmpTimeout" value="{{.Form.SNMPTimeout}}"></label>
 <label>Retries <input name="snmpRetries" value="{{.Form.SNMPRetries}}" inputmode="numeric"></label>
+<p>New SNMPv3 agents should use SHA256 and AES. MD5 and DES are deprecated.</p>
 {{range .Form.Interfaces}}
 <p>
 <label>Interface <input name="iface" value="{{.Name}}"></label>
@@ -487,26 +490,27 @@
 <input type="hidden" name="section" value="syslog">
 <label><input type="checkbox" name="enabled" value="1" {{if .TrapsOn}}checked{{end}}> Enabled</label>
 <label>Listen <input name="listen" value="{{.Config.Traps.Listen}}"></label>
-<label>Community <input name="community" value="{{.Config.Traps.Community}}"></label>
+<label>Community <input name="community" type="password" value="" placeholder="{{if .Config.Traps.Community}}Leave blank to keep existing{{end}}" autocomplete="new-password"></label>
 <label>v3 user <input name="user" value="{{.Config.Traps.User}}"></label>
 <label>Auth protocol
 <select name="authProtocol">
 <option value=""{{if eq .Config.Traps.AuthProtocol ""}} selected{{end}}></option>
-<option value="MD5"{{if eq .Config.Traps.AuthProtocol "MD5"}} selected{{end}}>MD5</option>
+<option value="MD5"{{if eq .Config.Traps.AuthProtocol "MD5"}} selected{{end}}>MD5 (deprecated)</option>
 <option value="SHA"{{if eq .Config.Traps.AuthProtocol "SHA"}} selected{{end}}>SHA</option>
 <option value="SHA256"{{if eq .Config.Traps.AuthProtocol "SHA256"}} selected{{end}}>SHA256</option>
 </select>
 </label>
-<label>Auth password <input name="authPass" type="password" value="{{.Config.Traps.AuthPass}}"></label>
+<label>Auth password <input name="authPass" type="password" value="" placeholder="{{if .Config.Traps.AuthPass}}Leave blank to keep existing{{end}}" autocomplete="new-password"></label>
 <label>Priv protocol
 <select name="privProtocol">
 <option value=""{{if eq .Config.Traps.PrivProtocol ""}} selected{{end}}></option>
-<option value="DES"{{if eq .Config.Traps.PrivProtocol "DES"}} selected{{end}}>DES</option>
+<option value="DES"{{if eq .Config.Traps.PrivProtocol "DES"}} selected{{end}}>DES (deprecated)</option>
 <option value="AES"{{if eq .Config.Traps.PrivProtocol "AES"}} selected{{end}}>AES</option>
 </select>
 </label>
-<label>Priv password <input name="privPass" type="password" value="{{.Config.Traps.PrivPass}}"></label>
+<label>Priv password <input name="privPass" type="password" value="" placeholder="{{if .Config.Traps.PrivPass}}Leave blank to keep existing{{end}}" autocomplete="new-password"></label>
 <label>Engine ID <input name="engineId" value="{{.Config.Traps.EngineID}}"></label>
+<p>Enabled traps need a community or an SNMPv3 user. New SNMPv3 should use SHA256 and AES. MD5 and DES are deprecated.</p>
 <button type="submit">Save traps</button>
 </form>
 </section>

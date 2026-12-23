@@ -122,11 +122,11 @@ func writeKeeping(path string, data []byte, now time.Time) error {
 			return err
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		dropRevision(kept)
 		return saveErr(path, err)
 	}
-	if err := writeAtomic(path, data, 0o644); err != nil {
+	if err := writeAtomic(path, data, fileMode); err != nil {
 		dropRevision(kept)
 		return err
 	}
@@ -138,7 +138,7 @@ func writeKeeping(path string, data []byte, now time.Time) error {
 
 func keepRevision(path string, prev []byte, now time.Time) (string, error) {
 	dir := HistoryDir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return "", saveErr(path, err)
 	}
 	id := revisionID(now)
@@ -149,7 +149,7 @@ func keepRevision(path string, prev []byte, now time.Time) (string, error) {
 		}
 		name = filepath.Join(dir, fmt.Sprintf("%s-%d.json", id, n))
 	}
-	if err := writeAtomic(name, prev, 0o644); err != nil {
+	if err := writeAtomic(name, prev, fileMode); err != nil {
 		return "", err
 	}
 	return name, nil

@@ -571,7 +571,7 @@ func buildAuth(cfg config.Config, clk clock.Clock) (auth.Authenticator, auth.Log
 		for i, user := range cfg.Auth.Users {
 			users[i] = local.User{Name: user.Name, Hash: user.PasswordHash}
 		}
-		a, err := local.New(local.Options{Users: users, Clock: clk})
+		a, err := local.New(local.Options{Users: users, Clock: clk, SecureCookies: cfg.SecureCookies})
 		if err != nil {
 			return nil, nil, err
 		}

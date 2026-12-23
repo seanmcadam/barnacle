@@ -160,6 +160,11 @@
       }
     }
   ],
+  "traps": {
+    "enabled": true,
+    "listen": ":162",
+    "community": "public"
+  },
   "rules": [
     {
       "name": "integration",

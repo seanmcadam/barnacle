@@ -37,6 +37,10 @@ const (
 	maxTCPConns    = 256
 	acceptRetryMin = 5 * time.Millisecond
 	acceptRetryMax = time.Second
+	// Default ingest is generous for a busy LAN switch or two, and
+	// still drops a flood before it fills the store.
+	defaultIngestRate  = 2000
+	defaultIngestBurst = 4000
 )
 
 // LogWriter is the storage write the receiver is allowed to call.
@@ -60,6 +64,10 @@ type Receiver struct {
 	Rules  []alert.Rule
 	Alerts Alerter
 	Log    *log.Logger
+	// IngestRate is tokens per second. Zero uses defaultIngestRate.
+	IngestRate float64
+	// IngestBurst is the token bucket size. Zero uses defaultIngestBurst.
+	IngestBurst float64
 
 	mu     sync.Mutex
 	udp    listen.PacketConn
@@ -67,6 +75,10 @@ type Receiver struct {
 	conns  map[listen.Conn]struct{}
 	connWG sync.WaitGroup
 	idle   time.Duration // tests; 0 uses tcpIdle
+
+	rateMu sync.Mutex
+	tokens float64
+	filled time.Time
 }
 
 // Bind opens the configured sockets. Serve reads them until Close or the
@@ -371,6 +383,9 @@ func (r *Receiver) drain(ctx context.Context, buf []byte, remote net.Addr) ([]by
 }
 
 func (r *Receiver) ingest(ctx context.Context, payload []byte, remote net.Addr) error {
+	if !r.allowIngest() {
+		return nil
+	}
 	now := r.now()
 	msg, err := parse.ParseSyslog(payload, now)
 	if err != nil {
@@ -398,6 +413,37 @@ func (r *Receiver) ingest(ctx context.Context, payload []byte, remote net.Addr) 
 		}
 	}
 	return nil
+}
+
+func (r *Receiver) allowIngest() bool {
+	rate := r.IngestRate
+	if rate <= 0 {
+		rate = defaultIngestRate
+	}
+	burst := r.IngestBurst
+	if burst <= 0 {
+		burst = defaultIngestBurst
+	}
+	now := r.now()
+	r.rateMu.Lock()
+	defer r.rateMu.Unlock()
+	if r.filled.IsZero() {
+		r.tokens = burst
+		r.filled = now
+	}
+	elapsed := now.Sub(r.filled).Seconds()
+	if elapsed > 0 {
+		r.tokens += elapsed * rate
+		if r.tokens > burst {
+			r.tokens = burst
+		}
+		r.filled = now
+	}
+	if r.tokens < 1 {
+		return false
+	}
+	r.tokens--
+	return true
 }
 
 func (r *Receiver) now() time.Time {

@@ -66,10 +66,10 @@ func SaveNamed(dir, name string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return saveErr(dir, err)
 	}
-	return writeAtomic(filepath.Join(dir, name+".json"), data, 0o644)
+	return writeAtomic(filepath.Join(dir, name+".json"), data, fileMode)
 }
 
 // LoadNamed reads one named config.

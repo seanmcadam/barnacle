@@ -129,6 +129,7 @@ type Server struct {
 	configs    string
 	transport  probe.Transport
 	limiter    *probe.Limiter
+	outbound   chan struct{}
 	held       probeHold
 	scans      scanHold
 	counters   snmp.CounterHold
@@ -187,6 +188,7 @@ func New(opt Options) (*Server, error) {
 		sampleWait: opt.SampleWait,
 		resolve:    opt.Resolve,
 		limiter:    probe.NewLimiter(probe.RateWindow, clk),
+		outbound:   make(chan struct{}, outboundLimit),
 		tmpl:       tmpl,
 		static:     http.FileServer(http.FS(sub)),
 	}
