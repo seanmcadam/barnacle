@@ -161,12 +161,18 @@ type Suggestion struct {
 	Starlink  bool              `json:"-"`
 }
 
+// DeviceIdentity is the vendor, model, and device type matched from
+// scan facts. It stays in memory on the report for O3-3. Config and
+// the Pebble schema are unchanged.
+type DeviceIdentity = parse.DeviceIdentity
+
 // Report is the probe result. Suggestions are not saved.
 type Report struct {
-	Host        string       `json:"host"`
-	Device      string       `json:"device"`
-	Steps       []Step       `json:"steps"`
-	Suggestions []Suggestion `json:"suggestions"`
+	Host        string         `json:"host"`
+	Device      string         `json:"device"`
+	Identity    DeviceIdentity `json:"identity"`
+	Steps       []Step         `json:"steps"`
+	Suggestions []Suggestion   `json:"suggestions"`
 }
 
 // Run executes the probe steps. A failed step is recorded and the walk
@@ -226,11 +232,12 @@ func Run(ctx context.Context, opt Options) (Report, error) {
 	}
 	report.step("udp", strings.Join(udpDetail, ","), nil)
 
-	report.snmp(ctx, opt, udp[161])
-	report.ssh(ctx, opt, tcp[22])
-	report.http(ctx, opt, tcp)
+	snmpFacts, snmpOK := report.snmp(ctx, opt, udp[161])
+	banner := report.ssh(ctx, opt, tcp[22])
+	pages := report.http(ctx, opt, tcp)
 	report.dns(ctx, opt, udp[53] || tcp[53])
-	report.starlink(ctx, opt)
+	starlinkOK := report.starlink(ctx, opt)
+	report.identify(opt, snmpFacts, snmpOK, banner, pages, starlinkOK)
 	return report, nil
 }
 
@@ -365,11 +372,11 @@ func httpOK(facts HTTPFacts, err error) bool {
 	return err == nil && facts.Err == "" && facts.Status > 0
 }
 
-func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) {
+func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) (SNMPFacts, bool) {
 	ports := snmpPorts(opt.Host, opt.Config, portOpen)
 	if len(ports) == 0 {
 		r.step("snmp", "port closed", nil)
-		return
+		return SNMPFacts{}, false
 	}
 	var facts SNMPFacts
 	var last error
@@ -385,8 +392,9 @@ func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) {
 	}
 	if last != nil && !portOpen {
 		r.step("snmp", "", last)
-		return
+		return SNMPFacts{}, false
 	}
+	ok := last == nil
 	if last != nil {
 		r.step("snmp", "port open", last)
 		facts.Port = 161
@@ -399,21 +407,22 @@ func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) {
 		facts.Port = ports[0]
 	}
 	r.Suggestions = append(r.Suggestions, snmpSuggestion(r.Device, opt.Host, facts))
+	return facts, ok
 }
 
-func (r *Report) ssh(ctx context.Context, opt Options, open bool) {
+func (r *Report) ssh(ctx context.Context, opt Options, open bool) string {
 	user, port, keyID := sshLogin(opt, r.Device)
 	if !open && port != config.DefaultSSHPort {
 		opened, err := opt.Transport.TCPOpen(ctx, opt.Host, port)
 		if err != nil {
 			r.step("ssh", "", err)
-			return
+			return ""
 		}
 		open = opened
 	}
 	if !open {
 		r.step("ssh", "port closed", nil)
-		return
+		return ""
 	}
 	banner, err := opt.Transport.Banner(ctx, opt.Host, port)
 	if err != nil {
@@ -457,9 +466,10 @@ func (r *Report) ssh(ctx context.Context, opt Options, open bool) {
 		sug.Blocked = "add an SSH key and run preflight before saving"
 	}
 	r.Suggestions = append(r.Suggestions, sug)
+	return banner
 }
 
-func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) {
+func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) []parse.HTTPHint {
 	type webSite struct {
 		port    int
 		path    string
@@ -492,6 +502,7 @@ func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) {
 	}
 	wg.Wait()
 	var found []string
+	var pages []parse.HTTPHint
 	for _, got := range hits {
 		detail := httpDetail(got.url, got.facts)
 		if got.err != nil {
@@ -503,12 +514,16 @@ func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) {
 		}
 		found = append(found, got.name)
 		r.Suggestions = append(r.Suggestions, httpSuggestion(r.Device, got.name, got.url, got.facts))
+		if httpOK(got.facts, got.err) {
+			pages = append(pages, parse.HTTPHint{Server: got.facts.Server, Title: got.facts.Title})
+		}
 	}
 	if len(found) == 0 {
 		r.step("http", "no open http port", nil)
-		return
+		return nil
 	}
 	r.step("http", strings.Join(found, ","), nil)
+	return pages
 }
 
 func (r *Report) dns(ctx context.Context, opt Options, open bool) {
@@ -529,7 +544,7 @@ func (r *Report) dns(ctx context.Context, opt Options, open bool) {
 	r.Suggestions = append(r.Suggestions, dnsSuggestion(r.Device, opt.Host))
 }
 
-func (r *Report) starlink(ctx context.Context, opt Options) {
+func (r *Report) starlink(ctx context.Context, opt Options) bool {
 	addr := opt.StarlinkAddr
 	if addr == "" {
 		addr = StarlinkAddr
@@ -537,14 +552,51 @@ func (r *Report) starlink(ctx context.Context, opt Options) {
 	ok, err := opt.Transport.Starlink(ctx, addr)
 	if err != nil {
 		r.step("starlink", addr, err)
-		return
+		return false
 	}
 	if !ok {
 		r.step("starlink", addr+" no dish", nil)
-		return
+		return false
 	}
 	r.step("starlink", "Starlink device present", nil)
 	r.Suggestions = append(r.Suggestions, starlinkSuggestion())
+	return true
+}
+
+// identify records vendor, model, and device type from the facts the
+// scan already collected. An unmatched device stays unidentified.
+// Starlink identity applies only when the scanned host is the dish.
+func (r *Report) identify(opt Options, facts SNMPFacts, snmpOK bool, banner string, pages []parse.HTTPHint, starlinkOK bool) {
+	in := parse.IdentityFacts{SSHBanner: banner, HTTP: pages}
+	if snmpOK {
+		in.SysDescr = facts.SysDescr
+		in.SysObjectID = facts.SysObjectID
+	}
+	if starlinkOK && starlinkScanHost(opt) {
+		in.Starlink = true
+	}
+	r.Identity = parse.IdentifyDevice(in)
+	r.step("identify", r.Identity.Summary(), nil)
+}
+
+func starlinkScanHost(opt Options) bool {
+	addr := opt.StarlinkAddr
+	if addr == "" {
+		addr = StarlinkAddr
+	}
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	if sameHost(opt.Host, host) {
+		return true
+	}
+	want, err := model.CanonicalIP(strings.TrimSpace(opt.Host))
+	if err != nil {
+		return false
+	}
+	got, err := model.CanonicalIP(strings.TrimSpace(host))
+	return err == nil && got == want
 }
 
 func snmpPorts(host string, cfg config.Config, portOpen bool) []int {

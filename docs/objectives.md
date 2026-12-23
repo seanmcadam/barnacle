@@ -1088,6 +1088,24 @@ accepted heuristics match. An incomplete match stays unidentified.
 **Depends on.** O3-2. Device-fingerprinting heuristics and
 signatures. Where vendor, model, and device type live.
 
+Settled for this slice:
+
+- Identity lives in memory on `probe.Report` as `Identity`
+  (`Vendor`, `Model`, `Type`, `Source`). The Pebble schema and
+  config JSON are unchanged. Persistence is a later decision.
+- A field is filled only when a signature matches. SNMP
+  `sysObjectID` enterprise prefixes (`1.3.6.1.4.1.<pen>`) and
+  `sysDescr` patterns cover Cisco, Juniper, MikroTik, Ubiquiti,
+  Synology, QNAP, APC, HP, Aruba, Netgear, TP-Link, Fortinet,
+  Palo Alto, Net-SNMP/Linux, FreeBSD, pfSense, OPNsense, and
+  OpenWrt. HTTP `Server` / `<title>`, SSH banners, and Starlink
+  gRPC fill empty fields when SNMP is absent or incomplete.
+  Starlink identity applies only when the scanned host is the dish.
+- An unmatched or partial match leaves unmatched fields empty. The
+  scan still returns every general step and suggestion. The scan
+  report and the target `Last scan` section show the matched fields
+  or `Device unidentified`.
+
 **Verification.**
 
 - golden: an SNMP `sysDescr` / `sysObjectID` fixture yields the
@@ -1300,6 +1318,9 @@ These are undecided. Later work can settle them from this list.
 - Device-fingerprinting heuristics and signatures: which SNMP,
   SSH, HTTP, and other facts identify vendor, model, and device
   type, and what happens when identification is incomplete.
+  Settled in O3-3: SNMP `sysObjectID` / `sysDescr` are the primary
+  signatures, HTTP, SSH, and Starlink fill gaps, unmatched fields
+  stay empty, and identity stays on the in-memory scan report.
 - Device-specific checks offered after identification, and which
   general checks always run.
 - How discovered capabilities are saved into that IP's single
@@ -1315,6 +1336,9 @@ These are undecided. Later work can settle them from this list.
   series also feed a homepage graph group.
 - Where identified vendor, model, device type, and the capability
   list live: config, a Pebble blob keyed by the target IP, or both.
+  Settled for O3-3: vendor, model, and device type stay on the
+  in-memory `probe.Report`. Config and Pebble are unchanged. The
+  capability list is still O3-4.
 - Which of the three objectives ships in the first post-`v0.2.0`
   release, and which ships in the second. The
   [proposed release split](#proposed-release-split) is waiting on

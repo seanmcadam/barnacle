@@ -16,6 +16,15 @@
 <section class="metrics" id="last-scan">
 <h2>Last scan</h2>
 <p><a href="{{.ScanHref}}">View scan report</a> for {{.LastScan.Host}}</p>
+{{if .LastScan.Identity.Identified}}
+<ul class="identity">
+{{if .LastScan.Identity.Vendor}}<li>Vendor {{.LastScan.Identity.Vendor}}</li>{{end}}
+{{if .LastScan.Identity.Model}}<li>Model {{.LastScan.Identity.Model}}</li>{{end}}
+{{if .LastScan.Identity.Type}}<li>Type {{.LastScan.Identity.Type}}</li>{{end}}
+</ul>
+{{else}}
+<p class="identity">Device unidentified</p>
+{{end}}
 <table class="checks">
 <thead><tr><th>Step</th><th>Detail</th><th>Error</th></tr></thead>
 <tbody>
