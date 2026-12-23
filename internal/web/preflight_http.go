@@ -12,7 +12,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -88,6 +87,14 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if form.Port == 0 {
 		form.Port = config.DefaultSSHPort
+	}
+	if err := validSSHForm(form.Name, form.Address, form.User, form.Port); err != nil {
+		s.preflightError(w, r, http.StatusBadRequest, form, err.Error())
+		return
+	}
+	if form.KeyID == "" {
+		s.preflightError(w, r, http.StatusBadRequest, form, "name, address, user, and key id are required")
+		return
 	}
 	pem, err := s.privatePEM(form.KeyID)
 	if err != nil {
@@ -304,7 +311,7 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 			form.From = r.FormValue("from")
 		}
 		if raw := r.FormValue("port"); raw != "" {
-			n, err := strconv.Atoi(raw)
+			n, err := parseSSHFormPort(raw)
 			if err != nil {
 				return form, err
 			}
@@ -320,6 +327,13 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 	form.KeyID = strings.TrimSpace(form.KeyID)
 	if form.Name == "" || form.Address == "" || form.User == "" || form.KeyID == "" {
 		return form, errors.New("name, address, user, and key id are required")
+	}
+	if form.Port != 0 {
+		if err := validSSHForm(form.Name, form.Address, form.User, form.Port); err != nil {
+			return form, err
+		}
+	} else if err := validSSHForm(form.Name, form.Address, form.User, config.DefaultSSHPort); err != nil {
+		return form, err
 	}
 	return form, nil
 }

@@ -237,8 +237,8 @@ func (s *Server) probeHost(r *http.Request) (string, bool, error) {
 			return "", true, err
 		}
 		host := strings.TrimSpace(body.Host)
-		if host == "" {
-			return "", true, errors.New("probe: empty host")
+		if err := validProbeHost(host); err != nil {
+			return host, true, err
 		}
 		return host, true, nil
 	}
@@ -246,8 +246,8 @@ func (s *Server) probeHost(r *http.Request) (string, bool, error) {
 		return "", false, err
 	}
 	host := strings.TrimSpace(r.FormValue("host"))
-	if host == "" {
-		return "", false, errors.New("probe: empty host")
+	if err := validProbeHost(host); err != nil {
+		return host, false, err
 	}
 	return host, false, nil
 }

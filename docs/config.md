@@ -132,6 +132,13 @@ Hostnames are not looked up while the file is loaded. Two hostname
 targets may share the same spelling; the duplicate-address check
 applies only to literal IPs.
 
+A host that is not a literal IP must be an RFC 1123 hostname: labels of
+1–63 letters, digits, or hyphens, labels must not start or end with
+`-`, and an all-numeric last label or dotted-numeric form that is not a
+valid IP is rejected. Invalid IP-shaped strings such as `999.1.1.1`,
+`1.2.3`, `1.2.3.4.5`, and `::gggg` are rejected even where a hostname
+is allowed.
+
 ### Names
 
 Target names, check names, Starlink dish names, rule names, and local
@@ -185,13 +192,13 @@ on save.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `storagePath` | string | default `""` | any string; empty means ephemeral | Pebble directory for samples and events. A set path is created on boot. |
+| `storagePath` | string | default `""` | empty, or an absolute cleaned path of at most 256 bytes with no NUL and no `..` segments | Pebble directory for samples and events. Empty means ephemeral. A set path is created on boot. |
 | `timezone` | string | default `""` | empty, or an IANA zone name of at most 128 bytes with no NUL | Display zone. Empty uses the host zone. |
 | `clock` | string | default `"24"` | `"24"` or `"12"` | Home-page clock. |
 | `keyStore` | object | default keystore mode, empty keys | see [keyStore](#keystore) | How SSH private keys are stored. |
 | `notifier` | string | default `"null"` | `"null"` | Notification backend. `null` keeps alerts in the store and sends nothing. |
 | `auth` | object | default mode `"none"`, empty users | see [auth](#auth) | UI and API authentication. |
-| `listen` | string | default `":8080"` | `host:port`, port 0–65535, at most 256 bytes | HTTP bind address. |
+| `listen` | string | default `":8080"` | `host:port`, port 1–65535, at most 256 bytes; host empty, a literal IP, or an RFC 1123 hostname | HTTP bind address. |
 | `interval` | string | default `"30s"` | Go duration from 1s through 24h | Scheduler poll period. |
 | `retention` | object | metrics `"90d"`, events `"30d"` | see [retention](#retention) | How long samples and events stay. |
 | `ping` | object | count 5, period `"200ms"`, timeout `"500ms"` | see [ping](#ping) | fping burst used for every pinged target. |
@@ -218,9 +225,9 @@ on save.
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
 | `id` | string | required | valid key id; unique in the file | Key name. In keystore mode this is the file name under `keys/`. |
-| `privateKey` | string | omitted unless inline | must be empty unless `mode` is `"inline"` | Private key material. |
+| `privateKey` | string | omitted unless inline | must be empty unless `mode` is `"inline"`; when set, a PEM ed25519 private key | Private key material. Encrypted PEM is accepted as PEM; loading still needs the passphrase at use. |
 | `profile` | string | omitted means linux for a legacy key | `""`, `"linux"`, `"macos"`, or `"windows"` | Profile chosen when the key was generated, used to rebuild the `authorized_keys` line. |
-| `from` | string | omitted | empty, or comma-separated `authorized_keys` `from=` patterns | Optional source restriction. Each pattern is 1–128 characters from letters, digits, `. : * ? / - _`. The whole value is at most 256 bytes. |
+| `from` | string | omitted | empty, or comma-separated `authorized_keys` `from=` patterns | Optional source restriction. Each token is a valid IP, a valid CIDR, or a wildcard/hostname pattern. Malformed IP or CIDR tokens such as `999.1.1.1` or `192.0.2.0/99` are rejected. The whole value is at most 256 bytes. |
 | `smart` | boolean | omitted means SMART included for a legacy key | `true` or `false` | Whether the generated `authorized_keys` line includes SMART. |
 
 ## auth
@@ -235,7 +242,7 @@ on save.
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
 | `name` | string | required | valid user name; unique | Login name. |
-| `passwordHash` | string | required | bcrypt hash whose cost is between the bcrypt minimum and 14 | Password hash. A plaintext password is rejected. |
+| `passwordHash` | string | required | bcrypt hash whose cost is between the bcrypt minimum and 14 | Password hash. A plaintext password is rejected. The `/config` form requires 8–128 characters when setting or changing a password; a blank password keeps the stored hash. |
 
 ## retention
 
@@ -259,7 +266,7 @@ true. Grafana is not part of the Barnacle image.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `url` | string | default `""` | empty, or `http`/`https` URL with a host, no userinfo, query, or fragment, at most 256 bytes | Grafana base URL. |
+| `url` | string | default `""` | empty, or `http`/`https` URL whose host is a literal IP or RFC 1123 hostname, no userinfo, query, or fragment, at most 256 bytes | Grafana base URL. |
 | `orgId` | integer | default `1` (`0` is treated as omitted) | 1–10000 | Grafana organization. |
 | `dashboardUid` | string | default `"barnacle"` | token, at most 64 characters | Dashboard UID. |
 | `allowEmbedding` | boolean | default `false` | `true` or `false` | Whether Barnacle may embed d-solo panels. |
@@ -283,11 +290,11 @@ entry.
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
 | `name` | string | omitted | valid target name when set | Display name. When omitted, the address is the name used by `/device` URLs, the scheduler, and logs. |
-| `address` | string | required | 1–253 bytes; must not start with `-`; characters `A–Z a–z 0–9 . - _ : %` | Host or IP of the unit. Not rewritten to canonical form. |
+| `address` | string | required | literal IP, or RFC 1123 hostname such as `switch250` or `router.local`; at most 253 bytes | Host or IP of the unit. Not rewritten to canonical form. Invalid IP-shaped strings such as `999.1.1.1` are rejected. |
 | `dependsOn` | string | omitted | empty, or a literal IP of another pinged target | Upstream parent. Canonicalized on load. While that parent is down, this target is not checked. A disabled parent is skipped and the next enabled ancestor is used. |
 | `display` | string | default `"status"` | `"status"` or `"graph"` | `status` is a bingo tile. `graph` also draws saved metrics on the matching home graph when no `homeGraphs` groups exist. |
-| `downAfter` | integer | default `3` (`0` is treated as omitted) | at least 1 | Consecutive failures before the target is down. |
-| `upAfter` | integer | default `2` (`0` is treated as omitted) | at least 1 | Consecutive successes before the target is up. |
+| `downAfter` | integer | default `3` (`0` is treated as omitted) | 1–100 | Consecutive failures before the target is down. |
+| `upAfter` | integer | default `2` (`0` is treated as omitted) | 1–100 | Consecutive successes before the target is up. |
 | `latency` | object | omitted means no latency alert | see [threshold](#threshold) | Higher-is-worse threshold on average ping RTT, in milliseconds. |
 | `loss` | object | omitted means no loss alert | see [threshold](#threshold) | Higher-is-worse threshold on ping loss percent. |
 | `unreachable` | object | omitted means no unreachable alert | see [threshold](#threshold) | Higher-is-worse threshold on the unreachable sample (`0` answered, `1` did not). |
@@ -316,8 +323,11 @@ and DNS checks are separate collectors and are not gated by that ping.
 Used by `latency`, `loss`, `unreachable`, interface `bandwidth` and
 `errors`, check `slow`, and SMART `temperature`. Higher values are
 worse. `warn` must be less than or equal to `critical`. Both must be
-finite and at least 0. A sample at or above `critical` is critical. A
-sample at or above `warn` and below `critical` is a warning.
+finite and at least 0. Each field also has a maximum: latency and
+`slow` 60000 ms, loss 100, unreachable 1, bandwidth 1.25e10 octets/s,
+errors 1e6 errors/s, and SMART temperature 150 °C. A sample at or above
+`critical` is critical. A sample at or above `warn` and below `critical`
+is a warning.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
@@ -390,14 +400,14 @@ fields. Check `display` must be `"status"`.
 | `kind` | string | required | `"dns"` or `"http"` | Probe kind. |
 | `display` | string | default `"status"` | `"status"` | Check tile display. `"graph"` is rejected. |
 | `liveness` | boolean | default `false` | `true` or `false` | When true, a failure feeds up/down. When false, a failure still stores `probe_fail` and alerts, and the tile stays up. |
-| `downAfter` | integer | default `3` (`0` is treated as omitted) | at least 1 | Consecutive failures before the check is down. |
-| `upAfter` | integer | default `2` (`0` is treated as omitted) | at least 1 | Consecutive successes before the check is up. |
+| `downAfter` | integer | default `3` (`0` is treated as omitted) | 1–100 | Consecutive failures before the check is down. |
+| `upAfter` | integer | default `2` (`0` is treated as omitted) | 1–100 | Consecutive successes before the check is up. |
 | `timeout` | string | default `"5s"` | Go duration from 100ms through 1m | Probe timeout. |
-| `server` | string | required for DNS | DNS server: IP, hostname, or `host:port` with port 1–65535; at most 253 bytes | DNS server to query. |
+| `server` | string | required for DNS | DNS server: literal IP or RFC 1123 hostname, with optional `:port` 1–65535; at most 253 bytes | DNS server to query. Invalid IP-shaped strings are rejected. |
 | `query` | string | required for DNS | DNS name, or an IP when `type` is `PTR` | Name or address to look up. |
 | `type` | string | default `"A"` for DNS | `"A"`, `"AAAA"`, `"CNAME"`, `"MX"`, `"TXT"`, `"NS"`, `"PTR"` | Record type. |
 | `expected` | string | omitted | at most 1024 bytes; no CR, LF, or NUL | Expected answer. Empty accepts any successful answer. |
-| `url` | string | required for HTTP | `http` or `https` URL with a host, no userinfo or fragment, at most 2048 bytes | URL to request. A query string is allowed. |
+| `url` | string | required for HTTP | `http` or `https` URL whose host is a literal IP or RFC 1123 hostname, no userinfo or fragment, at most 2048 bytes | URL to request. A query string is allowed. |
 | `method` | string | default `"GET"` for HTTP | `"GET"`, `"HEAD"`, or `"POST"` | HTTP method. `HEAD` cannot use `match`. |
 | `status` | array of integers | default `[200]` for HTTP when omitted or `null` | 1–8 unique codes, each 100–599 | Accepted status codes. An empty array is rejected. |
 | `followRedirects` | boolean | default `false` | `true` or `false` | Follow redirects. |
@@ -424,8 +434,8 @@ below `warn` and above `critical` is a warning.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `warn` | number | required when the object is present | finite, `>= 0`, `>= critical` | Warning bound, in days. |
-| `critical` | number | required when the object is present | finite, `>= 0`, `<= warn` | Critical bound, in days. |
+| `warn` | number | required when the object is present | finite, `0`–`3650`, `>= critical` | Warning bound, in days. |
+| `critical` | number | required when the object is present | finite, `0`–`3650`, `<= warn` | Critical bound, in days. |
 
 ## starlink
 
@@ -435,18 +445,18 @@ Each dish is its own named collector. See also
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
 | `name` | string | required | valid target name; unique among monitors | Dish name. |
-| `address` | string | default `"192.168.100.1:9200"` | `host:port`, port 1–65535, at most 256 bytes | Dish gRPC endpoint. Behind NAT, use the forwarded `host:port`. |
+| `address` | string | default `"192.168.100.1:9200"` | `host:port`, port 1–65535, at most 256 bytes; host is a literal IP or RFC 1123 hostname | Dish gRPC endpoint. Behind NAT, use the forwarded `host:port`. |
 | `sourceIp` | string | omitted | empty, or a literal IP of the same family as the dish address when that address is an IP | Local bind address for the outbound dialer. |
 | `display` | string | default `"status"` | `"status"` or `"graph"` | Tile or graph display. |
-| `downAfter` | integer | default `3` (`0` is treated as omitted) | at least 1 | Consecutive failures before the dish is down. |
-| `upAfter` | integer | default `2` (`0` is treated as omitted) | at least 1 | Consecutive successes before the dish is up. |
+| `downAfter` | integer | default `3` (`0` is treated as omitted) | 1–100 | Consecutive failures before the dish is down. |
+| `upAfter` | integer | default `2` (`0` is treated as omitted) | 1–100 | Consecutive successes before the dish is up. |
 | `timeout` | string | default `"5s"` | Go duration from 100ms through 1m | One Handle RPC budget. |
 | `statusInterval` | string | default `"15s"` | Go duration from 1s through 24h | `get_status` poll period. |
 | `historyInterval` | string | default `"5m"` | Go duration from 1s through 24h | `get_history` poll period. |
 | `mapInterval` | string | default `"1h"` | Go duration from 1s through 24h | Obstruction-map poll period. |
 
-A hostname in `address` may use letters, digits, `.`, `-`, and `_`,
-must not start with `-`, and is at most 253 bytes.
+A hostname in `address` is an RFC 1123 name: labels of letters, digits,
+and hyphens, at most 63 bytes each, and at most 253 bytes overall.
 
 ## syslog
 
@@ -487,7 +497,7 @@ a higher number is less severe and does not fire.
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
 | `name` | string | required | valid target name; unique among rules | Rule name. |
-| `host` | string | omitted | empty, or 1–255 printable ASCII bytes | Host match. |
+| `host` | string | omitted | empty, a literal IP, or an RFC 1123 hostname | Host match. |
 | `severity` | integer | omitted | 0–7 | Least-severe syslog severity that still matches. |
 | `facility` | integer | omitted | 0–23 | Syslog facility. |
 | `oid` | string | omitted | empty, or a numeric OID of at most 128 bytes, optional leading `.` | Exact trap OID. |
@@ -514,15 +524,15 @@ after that ordering. A visit may choose another group with
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
 | `id` | string | required | token, at most 64 characters; unique | Group id used in `selectedGroup` and `?group=`. |
-| `title` | string | omitted allowed | any string | Label in the group picker. |
-| `order` | integer | default `0` | any integer | Sort key. |
+| `title` | string | required | 1–128 characters; no CR, LF, or NUL | Label in the group picker. |
+| `order` | integer | default `0` | -1000–1000 | Sort key. |
 | `graphs` | array | default `[]` | | Panels in the group. |
 
 ### homeGraphs.groups[].graphs[]
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `title` | string | omitted allowed | any string | Panel title. |
+| `title` | string | required | 1–128 characters; no CR, LF, or NUL | Panel title. |
 | `series` | array | default `[]` | | Lines on the panel. |
 
 ### homeGraphs.groups[].graphs[].series[]

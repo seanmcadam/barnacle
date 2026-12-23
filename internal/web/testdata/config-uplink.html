@@ -78,9 +78,22 @@
 <label>Community <input name="community" value=""></label>
 <label>Port <input name="snmpPort" value="" inputmode="numeric"></label>
 <label>User <input name="snmpUser" value=""></label>
-<label>Auth protocol <input name="authProtocol" value=""></label>
+<label>Auth protocol
+<select name="authProtocol">
+<option value="" selected></option>
+<option value="MD5">MD5</option>
+<option value="SHA">SHA</option>
+<option value="SHA256">SHA256</option>
+</select>
+</label>
 <label>Auth password <input name="authPass" type="password" placeholder="leave blank to keep"></label>
-<label>Priv protocol <input name="privProtocol" value=""></label>
+<label>Priv protocol
+<select name="privProtocol">
+<option value="" selected></option>
+<option value="DES">DES</option>
+<option value="AES">AES</option>
+</select>
+</label>
 <label>Priv password <input name="privPass" type="password" placeholder="leave blank to keep"></label>
 <label>Timeout <input name="snmpTimeout" value=""></label>
 <label>Retries <input name="snmpRetries" value="" inputmode="numeric"></label>
@@ -143,10 +156,28 @@
 </label>
 <label>Server <input name="server" value="192.0.2.1"></label>
 <label>Query <input name="query" value=""></label>
-<label>Type <input name="type" value="" placeholder="A"></label>
+<label>Type
+<select name="type">
+<option value="" selected></option>
+<option value="A">A</option>
+<option value="AAAA">AAAA</option>
+<option value="CNAME">CNAME</option>
+<option value="MX">MX</option>
+<option value="TXT">TXT</option>
+<option value="NS">NS</option>
+<option value="PTR">PTR</option>
+</select>
+</label>
 <label>Expected <input name="expected" value=""></label>
 <label>URL <input name="url" value="https://192.0.2.1/"></label>
-<label>Method <input name="method" value="" placeholder="GET"></label>
+<label>Method
+<select name="method">
+<option value="" selected></option>
+<option value="GET">GET</option>
+<option value="HEAD">HEAD</option>
+<option value="POST">POST</option>
+</select>
+</label>
 <label>Status <input name="status" value="" placeholder="200"></label>
 <label>Timeout <input name="timeout" value="" placeholder="5s"></label>
 <label>Down after <input name="downAfter" value="" inputmode="numeric"></label>
@@ -154,7 +185,13 @@
 <label><input type="checkbox" name="liveness" value="1"> Liveness</label>
 <label><input type="checkbox" name="follow" value="1"> Follow redirects</label>
 <label><input type="checkbox" name="skipVerify" value="1"> Skip TLS verify</label>
-<label>Match kind <input name="matchKind" value="" placeholder="substring"></label>
+<label>Match kind
+<select name="matchKind">
+<option value="" selected></option>
+<option value="substring">substring</option>
+<option value="regex">regex</option>
+</select>
+</label>
 <label>Match expression <input name="matchExpr" value=""></label>
 <label>Slow warn <input name="slowWarn" value=""></label>
 <label>Slow critical <input name="slowCritical" value=""></label>
