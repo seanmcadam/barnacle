@@ -228,6 +228,13 @@ func fromPDU(pdu gosnmp.SnmpPDU) Var {
 			v.OK = true
 		}
 		return v
+	case gosnmp.ObjectIdentifier:
+		if s, ok := pdu.Value.(string); ok && s != "" {
+			v.Text = strings.TrimPrefix(s, ".")
+			v.IsText = true
+			v.OK = true
+		}
+		return v
 	default:
 		u, ok := asUint(pdu.Value)
 		if !ok {

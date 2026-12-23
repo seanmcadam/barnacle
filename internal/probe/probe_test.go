@@ -29,6 +29,97 @@ import (
 )
 
 func TestProbe(t *testing.T) {
+	t.Run("probe: an open alternate web port is reported", func(t *testing.T) {
+		tr := &pfake.Transport{
+			TCP: map[int]bool{8000: true, 8006: true},
+			Pages: map[string]probe.HTTPFacts{
+				"http://192.0.2.10:8000/":  {Status: 200, Server: "lab", Title: "Admin"},
+				"https://192.0.2.10:8006/": {Status: 200, Server: "pve", Title: "Proxmox", CertOK: true, CertDays: 20},
+			},
+			HTTPFail: map[string]error{
+				"https://192.0.2.10:8000/": errors.New("http: server gave HTTP response to HTTPS client"),
+				"http://192.0.2.10:8006/":  errors.New("malformed HTTP response"),
+			},
+		}
+		report := run(t, tr)
+		if !tcpLists(report, "8000") || !tcpLists(report, "8006") {
+			t.Fatalf("tcp step %+v", report.Steps)
+		}
+		alt := find(t, report, "http-http-8000")
+		if alt.Check == nil || alt.Check.URL != "http://192.0.2.10:8000/" {
+			t.Fatalf("alternate %+v", alt)
+		}
+		tls := find(t, report, "http-https-8006")
+		if tls.Check == nil || tls.Check.URL != "https://192.0.2.10:8006/" {
+			t.Fatalf("tls alternate %+v", tls)
+		}
+		if !strings.Contains(tls.Detail, "certificate") {
+			t.Fatalf("tls detail %q", tls.Detail)
+		}
+		if !stepHas(report, "http/http-8000", "status 200") || !stepHas(report, "http/http-8000", "server lab") || !stepHas(report, "http/http-8000", "title Admin") {
+			t.Fatalf("http 8000 step %+v", report.Steps)
+		}
+		if !stepHas(report, "http/https-8006", "cert 20 days") {
+			t.Fatalf("https 8006 step %+v", report.Steps)
+		}
+		if !stepHas(report, "http", "http-8000") || !stepHas(report, "http", "https-8006") {
+			t.Fatalf("http summary %+v", report.Steps)
+		}
+	})
+
+	t.Run("probe: SNMP ifTable walk lists discovered interfaces", func(t *testing.T) {
+		report := runLive(t, "192.0.2.9", config.Config{}, &agentDialer{
+			acceptCommunity: "public",
+			ifName:          []string{"GigabitEthernet1/0/1", "GigabitEthernet1/0/2"},
+			sysObjectID:     "1.3.6.1.4.1.9.1.516",
+		})
+		if !stepHas(report, "snmp", "2 interfaces") || !stepHas(report, "snmp", "GigabitEthernet1/0/1") || !stepHas(report, "snmp", "GigabitEthernet1/0/2") {
+			t.Fatalf("snmp step %+v", report.Steps)
+		}
+		if !stepHas(report, "snmp", "1.3.6.1.4.1.9.1.516") {
+			t.Fatalf("sysObjectID missing %+v", report.Steps)
+		}
+		sug := find(t, report, "snmp")
+		if sug.Target.SNMP == nil || len(sug.Target.SNMP.Interfaces) != 2 || sug.Target.SNMP.Interfaces[0].Name != "GigabitEthernet1/0/1" {
+			t.Fatalf("interfaces %+v", sug.Target.SNMP)
+		}
+	})
+
+	t.Run("probe: SSH banner step runs when port 22 answers", func(t *testing.T) {
+		tr := &pfake.Transport{TCP: map[int]bool{22: true}, Ident: "SSH-2.0-OpenSSH_9.6"}
+		report := run(t, tr)
+		if !stepHas(report, "ssh", "SSH-2.0-OpenSSH_9.6") {
+			t.Fatalf("ssh step %+v", report.Steps)
+		}
+		sug := find(t, report, "ssh")
+		if sug.Detail != "SSH-2.0-OpenSSH_9.6" {
+			t.Fatalf("banner %+v", sug)
+		}
+		if sug.Blocked == "" {
+			t.Fatal("missing key should still record the banner and block save")
+		}
+
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err := gossh.NewSignerFromKey(priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed, err := probe.Run(context.Background(), probe.Options{
+			Host: "192.0.2.10", Transport: tr,
+			Runner: &fake.Runner{DialErr: errors.New("auth failed")},
+			Signer: signer, KeyID: "pi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stepHas(failed, "ssh", "SSH-2.0-OpenSSH_9.6") {
+			t.Fatalf("failed auth dropped the banner %+v", failed.Steps)
+		}
+	})
+
 	t.Run("probe: closed ports do not suggest SSH or SNMP", func(t *testing.T) {
 		report := run(t, &pfake.Transport{})
 		for _, sug := range report.Suggestions {
@@ -330,6 +421,29 @@ func targetNamed(t *testing.T, cfg config.Config, name string) config.Target {
 	}
 	t.Fatalf("missing target %s in %+v", name, cfg.Targets)
 	return config.Target{}
+}
+
+func tcpLists(report probe.Report, port string) bool {
+	for _, step := range report.Steps {
+		if step.Name != "tcp" {
+			continue
+		}
+		for _, item := range strings.Split(step.Detail, ",") {
+			if item == port {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stepHas(report probe.Report, name, want string) bool {
+	for _, step := range report.Steps {
+		if step.Name == name && strings.Contains(step.Detail, want) {
+			return true
+		}
+	}
+	return false
 }
 
 func find(t *testing.T, report probe.Report, id string) probe.Suggestion {

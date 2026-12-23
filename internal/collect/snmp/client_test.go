@@ -29,6 +29,7 @@ func TestFromPDU(t *testing.T) {
 		{name: "counter32", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Counter32, Value: uint(4)}, ok: true, uint: 4, oid: "1.2.3"},
 		{name: "string", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.OctetString, Value: "lo"}, ok: true, text: true, oid: "1.2.3"},
 		{name: "bytes", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.OctetString, Value: []byte("eth0")}, ok: true, text: true, oid: "1.2.3"},
+		{name: "object identifier", pdu: gosnmp.SnmpPDU{Name: "1.3.6.1.2.1.1.2.0", Type: gosnmp.ObjectIdentifier, Value: ".1.3.6.1.4.1.8072.3.2.10"}, ok: true, text: true, oid: "1.3.6.1.2.1.1.2.0"},
 		{name: "missing", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.NoSuchInstance, Value: nil}, oid: "1.2.3"},
 		{name: "big", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Counter64, Value: new(big.Int).SetUint64(99)}, ok: true, uint: 99, oid: "1.2.3"},
 		{name: "negative", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Integer, Value: int(-1)}, oid: "1.2.3"},
@@ -41,6 +42,9 @@ func TestFromPDU(t *testing.T) {
 			}
 			if tc.text && got.Text == "" {
 				t.Fatal("empty text")
+			}
+			if tc.name == "object identifier" && got.Text != "1.3.6.1.4.1.8072.3.2.10" {
+				t.Fatalf("object identifier %q", got.Text)
 			}
 		})
 	}

@@ -48,6 +48,12 @@ services:
     volumes:
       - ./snmpd.sh:/snmpd.sh:ro
     command: ["/bin/sh", "/snmpd.sh"]
+  sshd:
+    profiles: ["editor"]
+    image: alpine:3.25
+    volumes:
+      - ./sshd-probe.sh:/sshd-probe.sh:ro
+    command: ["/bin/sh", "/sshd-probe.sh"]
   grafana:
     profiles: ["snmp"]
     image: grafana/grafana:11.4.0

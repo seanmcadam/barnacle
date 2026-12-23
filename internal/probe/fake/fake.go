@@ -28,6 +28,7 @@ type Transport struct {
 	AgentErr  error
 	Ident     string
 	Pages     map[string]probe.HTTPFacts
+	HTTPFail  map[string]error
 	PageErr   error
 	Answer    bool
 	AnswerErr error
@@ -105,6 +106,9 @@ func (t *Transport) HTTP(ctx context.Context, rawURL string) (probe.HTTPFacts, e
 	}
 	if t.PageErr != nil {
 		return probe.HTTPFacts{}, t.PageErr
+	}
+	if err, ok := t.HTTPFail[rawURL]; ok {
+		return probe.HTTPFacts{Err: err.Error()}, err
 	}
 	if t.Pages == nil {
 		return probe.HTTPFacts{Status: 200}, nil

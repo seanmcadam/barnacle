@@ -1,9 +1,8 @@
 #!/bin/sh
 # Config editor. Add a device through the HTTP API, add a second, restore
 # the previous revision, and check the first device remains. Then probe
-# the HTTP target and the SNMP agent. The suggestion list should name
-# those services. SSH preflight on a suggestion is covered by the probe
-# unit tests; this stack has no sshd.
+# the HTTP target (including the alternate web port), the SNMP agent, and
+# the sshd fixture. The suggestion list should name those services.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -12,14 +11,14 @@ cd "$(dirname "$0")/.."
 prepare_ci_config
 
 compose() {
-  docker compose -f integration/compose.yaml --profile snmp "$@"
+  docker compose -f integration/compose.yaml --profile snmp --profile editor "$@"
 }
 
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 compose up -d
 
 cleanup() {
-  compose logs barnacle snmp web || true
+  compose logs barnacle snmp web sshd || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   remove_ci_dir "$CI_CONFIG_DIR"
 }
@@ -130,9 +129,40 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
+# webd.sh and sshd-probe.sh install packages at container start, so wait
+# until the alternate HTTP port and SSH banner port are actually listening.
+listen=0
+i=0
+while [ "$i" -lt 90 ]; do
+  web8000=0
+  ssh22=0
+  if compose exec -T barnacle wget -q -O /dev/null "http://web:8000/"; then
+    web8000=1
+  fi
+  if compose logs sshd 2>&1 | grep -q 'Server listening'; then
+    ssh22=1
+  fi
+  if [ "$web8000" = 1 ] && [ "$ssh22" = 1 ]; then
+    listen=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$listen" != 1 ]; then
+  echo "web:8000 or sshd:22 was not listening for the probe" >&2
+  exit 1
+fi
+
 web_probe="$(api -d '{"host":"web"}' "http://${addr}/api/probe")"
 printf '%s' "$web_probe" | grep -q '"kind": "http"'
+printf '%s' "$web_probe" | grep -q 'https://web'
+printf '%s' "$web_probe" | grep -q 'http://web:8000'
 snmp_probe="$(api -d '{"host":"snmp"}' "http://${addr}/api/probe")"
 printf '%s' "$snmp_probe" | grep -q '"kind": "snmp"'
+printf '%s' "$snmp_probe" | grep -q 'interfaces:'
+ssh_probe="$(api -d '{"host":"sshd"}' "http://${addr}/api/probe")"
+printf '%s' "$ssh_probe" | grep -q '"kind": "ssh"'
+printf '%s' "$ssh_probe" | grep -q 'SSH-2.0-'
 
 echo "editor ok"
