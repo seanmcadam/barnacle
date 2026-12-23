@@ -103,6 +103,38 @@ printf '%s\n' "$labels"
 printf '%s\n' "$labels" | grep -q '"target"'
 printf '%s\n' "$labels" | grep -q '"interface"'
 
+# On-demand scan of the SNMP switch records interface rates for the
+# canonical IP. The scheduled poll already wrote the same series; the
+# scan must still finish and keep those labels.
+cookie="$(mktemp)"
+scanpage="$(curl -fsS -c "$cookie" -b "$cookie" "http://${addr}/device/switch/scan")"
+csrf="$(printf '%s\n' "$scanpage" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -n 1)"
+if [ -z "$csrf" ]; then
+  echo "scan page had no csrf token" >&2
+  rm -f "$cookie"
+  exit 1
+fi
+scanbody="$(curl -fsS --max-time 30 -c "$cookie" -b "$cookie" -X POST "http://${addr}/device/switch/scan" \
+  --data-urlencode "csrf=${csrf}")"
+rm -f "$cookie"
+if ! printf '%s\n' "$scanbody" | grep -q 'snmp-rates' || ! printf '%s\n' "$scanbody" | grep -q 'interfaces:'; then
+  echo "on-demand scan did not record interface rates" >&2
+  printf '%s\n' "$scanbody" >&2
+  exit 1
+fi
+scan_start="$(date +%s)"
+scan_end="$((scan_start + 5))"
+scan_series="$(curl -fsS "http://${addr}/api/v1/query_range?query=if_in_octets_per_second%7Binterface%3D%22lo%22%7D&start=${start}&end=${scan_end}&step=1" || true)"
+if ! printf '%s' "$scan_series" | grep -q 'if_in_octets_per_second'; then
+  echo "query_range lost bandwidth after the on-demand scan" >&2
+  printf '%s\n' "$scan_series" >&2
+  exit 1
+fi
+if printf '%s' "$scan_series" | grep -Eq '"target":[[:space:]]*"switch"'; then
+  echo "on-demand scan labeled bandwidth with the config name" >&2
+  exit 1
+fi
+
 gaddr="$(compose port grafana 3000 | tr -d '[:space:]')"
 gready=0
 i=0

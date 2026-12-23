@@ -394,6 +394,10 @@ func (q quietLive) SNMPGet(ctx context.Context, host string, port int, facts pro
 	return q.live.SNMPGet(ctx, host, port, facts, oids)
 }
 
+func (q quietLive) SNMPCounters(ctx context.Context, host string, port int, facts probe.SNMPFacts, ifaces []snmp.Iface) ([]snmp.IfaceCounters, error) {
+	return q.live.SNMPCounters(ctx, host, port, facts, ifaces)
+}
+
 func (quietLive) StarlinkStatus(context.Context, string) (probe.StarlinkStatus, error) {
 	return probe.StarlinkStatus{}, errors.New("starlink: no dish")
 }

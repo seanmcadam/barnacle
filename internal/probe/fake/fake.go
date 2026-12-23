@@ -12,6 +12,9 @@ import (
 	"context"
 	"errors"
 
+	"sync"
+
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/probe"
@@ -42,6 +45,10 @@ type Transport struct {
 	DishStatus    probe.StarlinkStatus
 	DishStatusErr error
 	StatusCalls   int
+	CounterSnaps  [][]snmp.IfaceCounters
+	CounterErr    error
+	counterN      int
+	counterMu     sync.Mutex
 }
 
 var _ probe.Transport = (*Transport)(nil)
@@ -164,6 +171,40 @@ func (t *Transport) SNMPGet(ctx context.Context, host string, port int, _ probe.
 			continue
 		}
 		out[i] = probe.SNMPValue{OID: oid}
+	}
+	return out, nil
+}
+
+func (t *Transport) SNMPCounters(ctx context.Context, host string, port int, _ probe.SNMPFacts, ifaces []snmp.Iface) ([]snmp.IfaceCounters, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if t.CounterErr != nil {
+		return nil, t.CounterErr
+	}
+	t.counterMu.Lock()
+	defer t.counterMu.Unlock()
+	if len(t.CounterSnaps) == 0 {
+		return nil, nil
+	}
+	i := t.counterN
+	if i >= len(t.CounterSnaps) {
+		i = len(t.CounterSnaps) - 1
+	}
+	t.counterN++
+	got := append([]snmp.IfaceCounters(nil), t.CounterSnaps[i]...)
+	if len(ifaces) == 0 {
+		return got, nil
+	}
+	want := map[string]bool{}
+	for _, iface := range ifaces {
+		want[iface.Name] = true
+	}
+	out := make([]snmp.IfaceCounters, 0, len(got))
+	for _, item := range got {
+		if want[item.Name] {
+			out = append(out, item)
+		}
 	}
 	return out, nil
 }

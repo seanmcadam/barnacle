@@ -22,14 +22,19 @@ import (
 
 // Snapshot is one poll of an agent. IfNameErr and IfDescrErr fail that walk.
 type Snapshot struct {
-	IfName     map[int]string
-	IfDescr    map[int]string
-	IfNameErr  error
-	IfDescrErr error
-	InOctets   map[int]uint64
-	OutOctets  map[int]uint64
-	InErrors   map[int]uint64
-	OutErrors  map[int]uint64
+	IfName      map[int]string
+	IfDescr     map[int]string
+	IfNameErr   error
+	IfDescrErr  error
+	InOctets    map[int]uint64
+	OutOctets   map[int]uint64
+	InOctets32  map[int]uint64
+	OutOctets32 map[int]uint64
+	InErrors    map[int]uint64
+	OutErrors   map[int]uint64
+	// MissingHC hides ifHCInOctets and ifHCOutOctets so a read falls
+	// back to the 32-bit ifTable counters.
+	MissingHC bool
 }
 
 // Dialer returns snapshots in order. Gets records every Get OID list.
@@ -140,9 +145,25 @@ func (c *client) lookup(oid string) snmp.Var {
 	var table map[int]uint64
 	switch kind {
 	case snmp.OIDIfHCInOctets:
+		if c.snap.MissingHC {
+			return v
+		}
 		table = c.snap.InOctets
 	case snmp.OIDIfHCOutOctets:
+		if c.snap.MissingHC {
+			return v
+		}
 		table = c.snap.OutOctets
+	case snmp.OIDIfInOctets:
+		table = c.snap.InOctets32
+		if table == nil {
+			table = c.snap.InOctets
+		}
+	case snmp.OIDIfOutOctets:
+		table = c.snap.OutOctets32
+		if table == nil {
+			table = c.snap.OutOctets
+		}
 	case snmp.OIDIfInErrors:
 		table = c.snap.InErrors
 	case snmp.OIDIfOutErrors:
@@ -160,7 +181,7 @@ func (c *client) lookup(oid string) snmp.Var {
 }
 
 func splitCounter(oid string) (int, string, bool) {
-	for _, base := range []string{snmp.OIDIfHCInOctets, snmp.OIDIfHCOutOctets, snmp.OIDIfInErrors, snmp.OIDIfOutErrors} {
+	for _, base := range []string{snmp.OIDIfHCInOctets, snmp.OIDIfHCOutOctets, snmp.OIDIfInOctets, snmp.OIDIfOutOctets, snmp.OIDIfInErrors, snmp.OIDIfOutErrors} {
 		prefix := base + "."
 		if !strings.HasPrefix(oid, prefix) {
 			continue

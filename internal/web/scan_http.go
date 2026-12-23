@@ -8,13 +8,16 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/probe"
 )
 
@@ -125,14 +128,144 @@ func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
 		s.failScan(w, r, target, key, host, err)
 		return
 	}
+	extendWriteDeadline(w, scanWriteBudget)
 	opt := s.probeOptions(host)
 	report, err := probe.Run(r.Context(), opt)
 	if err != nil {
 		s.failScan(w, r, target, key, host, err)
 		return
 	}
+	s.recordScanSamples(r.Context(), key, host, &report)
 	s.scans.put(key, report, s.now())
 	s.render(w, "scan", s.scanView(w, r, target, key, host, "", "", nil, &report))
+}
+
+// recordScanSamples reads interface counters after a successful SNMP
+// walk and writes rate samples for this target's canonical IP.
+// Ad-hoc /probe does not call this. A missing or failed SNMP walk
+// leaves the scan report unchanged.
+func (s *Server) recordScanSamples(ctx context.Context, key, host string, report *probe.Report) {
+	if report == nil || report.SNMP == nil {
+		return
+	}
+	ip, err := model.CanonicalIP(key)
+	if err != nil {
+		return
+	}
+	facts := *report.SNMP
+	ifaces := scanIfaces(facts)
+	if len(ifaces) == 0 {
+		report.AddStep("snmp-rates", "no valid interface names", nil)
+		return
+	}
+	port := facts.Port
+	if port == 0 {
+		port = config.DefaultSNMPPort
+	}
+	tr := s.transport
+	if tr == nil {
+		tr = probe.Live{}
+	}
+	read := func() ([]snmp.IfaceCounters, error) {
+		return tr.SNMPCounters(ctx, host, port, facts, ifaces)
+	}
+	first, err := read()
+	if err != nil {
+		report.AddStep("snmp-rates", "", err)
+		return
+	}
+	if len(first) == 0 {
+		return
+	}
+	now := s.now()
+	var samples []model.Sample
+	var rates []snmp.IfaceRate
+	if prev, at, ok := s.counters.Previous(ip, now); ok {
+		samples, rates = snmp.RatesFromCounters(ip, prev, first, now.Sub(at), now)
+	}
+	if len(samples) == 0 {
+		if err := s.waitSample(ctx, snmp.SampleInterval); err != nil {
+			s.counters.Put(ip, now, first)
+			report.Interfaces = ratesOrHeld(first)
+			report.AddStep("snmp-rates", "", err)
+			return
+		}
+		second, secondErr := read()
+		later := s.now()
+		if secondErr != nil || len(second) == 0 {
+			s.counters.Put(ip, now, first)
+			report.Interfaces = ratesOrHeld(first)
+			if secondErr != nil {
+				report.AddStep("snmp-rates", "", secondErr)
+				return
+			}
+			report.AddStep("snmp-rates", "no interface counters", nil)
+			return
+		}
+		samples, rates = snmp.RatesFromCounters(ip, first, second, later.Sub(now), later)
+		s.counters.Put(ip, later, second)
+		now = later
+	} else {
+		s.counters.Put(ip, now, first)
+	}
+	report.Interfaces = rates
+	if len(samples) > 0 {
+		if err := s.store.AppendSamples(ctx, samples); err != nil {
+			report.AddStep("snmp-rates", "", err)
+			return
+		}
+	}
+	report.AddStep("snmp-rates", snmp.SampleDetail(rates), nil)
+}
+
+func (s *Server) waitSample(ctx context.Context, d time.Duration) error {
+	if s.sampleWait != nil {
+		return s.sampleWait(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func scanIfaces(facts probe.SNMPFacts) []snmp.Iface {
+	n := len(facts.Interfaces)
+	if n > 64 {
+		n = 64
+	}
+	out := make([]snmp.Iface, 0, n)
+	seen := map[string]struct{}{}
+	for i := 0; i < n; i++ {
+		name := strings.TrimSpace(facts.Interfaces[i])
+		if err := config.ValidIface(name); err != nil {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		index := 0
+		if i < len(facts.Indexes) {
+			index = facts.Indexes[i]
+		}
+		if index <= 0 {
+			index = i + 1
+		}
+		out = append(out, snmp.Iface{Name: name, Index: index})
+	}
+	return out
+}
+
+func ratesOrHeld(curr []snmp.IfaceCounters) []snmp.IfaceRate {
+	out := make([]snmp.IfaceRate, 0, len(curr))
+	for _, item := range curr {
+		out = append(out, snmp.IfaceRate{Name: item.Name})
+	}
+	return out
 }
 
 func (s *Server) scanApply(w http.ResponseWriter, r *http.Request) {
