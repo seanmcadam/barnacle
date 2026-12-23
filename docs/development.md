@@ -47,8 +47,10 @@ Check names are unique in the file. Ping, SNMP, SSH, and host series keep `{targ
 and the labels they already had. SNMP interface series also carry
 `interface`. Each attempted SNMP poll writes `snmp_ok` with those
 labels: 1 when that interface was read, 0 when it was not. `dependsOn` is one canonical
-IP and is omitted when there is no parent. A unit that is not pinged
-stores `"ping": false`. Homepage graph groups live in `homeGraphs`.
+IP and is omitted when there is no parent. A disabled parent is skipped
+and the child uses the next enabled ancestor. A unit that is not pinged
+stores `"ping": false`. `"disabled": true` stops that target's ping,
+SNMP, SSH, SMART, and nested DNS and HTTP checks. Homepage graph groups live in `homeGraphs`.
 A DNS or HTTP series may set `check`. When `check` is omitted and the
 target has exactly one matching check, that check is used.
 Host stats, Starlink, syslog, retention, and the trap listener stay
@@ -57,7 +59,9 @@ loads. Loading does not rewrite the file. The next save writes the
 per-IP shape. Two entries with the same canonical IP are rejected.
 Hostnames are not looked up while the file is loaded.
 
-The home page starts with one traffic light per target entry. The
+The home page starts with one traffic light per target entry. Each
+light has a Disable checkbox. Checking it writes `"disabled": true`
+and greys that light. The same checkbox is on `/device/<ip>`. The
 status bar is below those lights. A pinged target is red only when
 it is down. Latency at or above that target's warn threshold, a
 failing nested check, or another warn condition on a reachable

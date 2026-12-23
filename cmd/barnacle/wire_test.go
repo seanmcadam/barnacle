@@ -766,6 +766,104 @@ func TestDeviceReachability(t *testing.T) {
 	})
 }
 
+func TestDisabledCollectors(t *testing.T) {
+	when := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+
+	t.Run("scheduler: a disabled target is not pinged and writes no outage", func(t *testing.T) {
+		store := openGateStore(t)
+		cfg := config.Default()
+		cfg.Interval = "30s"
+		cfg.Ping.Count = 1
+		cfg.Ping.Period = "50ms"
+		cfg.Ping.Timeout = "200ms"
+		cfg.Targets = []config.Target{
+			{Name: "pi", Address: "192.0.2.11", Display: config.DisplayStatus, DownAfter: 1, UpAfter: 1},
+			{Name: "nas", Address: "192.0.2.12", Display: config.DisplayStatus, DownAfter: 1, UpAfter: 1, Disabled: true, SNMP: &config.SNMP{
+				Port: 161, Version: "2c", Community: "public", Timeout: "5s", Retries: 1,
+				Interfaces: []config.Interface{{Name: "eth0", Index: 1}},
+			}},
+		}
+		cfg.SetCheck(config.Check{Name: "nas-http", Kind: config.KindHTTP, URL: "http://192.0.2.12/"})
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		pinger := &addressPing{out: map[string][]byte{
+			"192.0.2.11": pingLine("192.0.2.11", true),
+			"192.0.2.12": pingLine("192.0.2.12", false),
+		}}
+		dialer := fake.New(fake.Snapshot{})
+		sched, err := buildSchedulerWith(cfg, store, clock.NewFake(when), nil, pinger, dialer, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.11") != 1 {
+			t.Fatalf("enabled target pings %v", pinger.got)
+		}
+		if pinger.count("192.0.2.12") != 0 {
+			t.Fatalf("disabled target was pinged: %v", pinger.got)
+		}
+		if len(dialer.Gets) != 0 || len(dialer.Walks) != 0 {
+			t.Fatalf("disabled snmp gets %d walks %d", len(dialer.Gets), len(dialer.Walks))
+		}
+		outages, err := store.ListOutages(ctx, "192.0.2.12")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 0 {
+			t.Fatalf("disabled outages %+v", outages)
+		}
+		alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, alert := range alerts {
+			if alert.Target == "192.0.2.12" || alert.Target == "nas" || alert.Target == "nas-http" {
+				t.Fatalf("disabled alert %+v", alert)
+			}
+		}
+	})
+
+	t.Run("scheduler: a child of a disabled parent is still pinged", func(t *testing.T) {
+		store := openGateStore(t)
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.1", Start: when.Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.Interval = "30s"
+		cfg.Ping.Count = 1
+		cfg.Ping.Period = "50ms"
+		cfg.Ping.Timeout = "200ms"
+		cfg.Targets = []config.Target{
+			{Name: "gateway", Address: "192.0.2.1", Display: config.DisplayStatus, DownAfter: 1, UpAfter: 1, Disabled: true},
+			{Name: "camera", Address: "192.0.2.10", Display: config.DisplayStatus, DownAfter: 1, UpAfter: 1, DependsOn: "192.0.2.1"},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		pinger := &addressPing{out: map[string][]byte{
+			"192.0.2.1":  pingLine("192.0.2.1", false),
+			"192.0.2.10": pingLine("192.0.2.10", true),
+		}}
+		sched, err := buildSchedulerWith(cfg, store, clock.NewFake(when), nil, pinger, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if pinger.count("192.0.2.1") != 0 {
+			t.Fatalf("disabled gateway pinged: %v", pinger.got)
+		}
+		if pinger.count("192.0.2.10") != 1 {
+			t.Fatalf("child skipped behind disabled parent: %v", pinger.got)
+		}
+	})
+}
+
 func TestSchedulerDependsOnPingOnly(t *testing.T) {
 	ctx := context.Background()
 	when := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)

@@ -334,9 +334,12 @@ type Ping struct {
 // uplink graph only when Display is graph.
 // DependsOn names one upstream device by canonical IP. While that
 // device is down, this target is not checked. Empty means no parent
-// and is omitted from the file.
+// and is omitted from the file. A disabled parent is skipped: the
+// child uses the next enabled ancestor, or no parent.
 // Ping nil or true means fping runs. False is a unit that is not pinged,
 // which is how a DNS or HTTP check with no ping target is stored.
+// Disabled stops ping, SNMP, SSH, SMART, and the nested DNS and HTTP
+// checks. False is omitted from the file.
 // Checks are the DNS and HTTP probes collected on this address.
 // SSH is agentless collection for this PC. Nil means the target is not
 // an SSH monitor. When ping runs, it stays the liveness check for SNMP
@@ -356,6 +359,7 @@ type Target struct {
 	SNMP          *SNMP      `json:"snmp,omitempty"`
 	SSH           *SSH       `json:"ssh,omitempty"`
 	Ping          *bool      `json:"ping,omitempty"`
+	Disabled      bool       `json:"disabled,omitempty"`
 	Checks        []Check    `json:"checks,omitempty"`
 }
 
@@ -1868,9 +1872,15 @@ func validTargetName(name string) error {
 // a mapped or fully spelled parent finds the upstream address. Call it
 // on a prepared config. An unknown parent or a cycle is rejected by
 // validation and is not given a scheduler edge here when the parent IP
-// matches nothing.
+// matches nothing. A disabled parent is not a scheduler edge: the walk
+// continues to that parent's own upstream, so a child is not held
+// because a disabled device is missing from the collector set.
 func (c Config) Parents() map[string]string {
 	byIP, dup := c.targetIPs()
+	byName := make(map[string]Target, len(c.Targets))
+	for _, target := range c.Targets {
+		byName[target.ScheduleName()] = target
+	}
 	out := make(map[string]string)
 	for _, target := range c.Targets {
 		ip, ok := canonicalParent(target.DependsOn)
@@ -1884,9 +1894,46 @@ func (c Config) Parents() map[string]string {
 		if !found || parent == "" {
 			continue
 		}
+		parent = enabledAncestor(parent, byName, byIP, dup)
+		if parent == "" {
+			continue
+		}
 		out[target.ScheduleName()] = parent
 	}
 	return out
+}
+
+// enabledAncestor walks from name through disabled parents. The first
+// enabled ancestor is returned. An empty result means every ancestor on
+// that walk is disabled or missing.
+func enabledAncestor(name string, byName map[string]Target, byIP map[string]string, dup map[string]struct{}) string {
+	seen := map[string]struct{}{}
+	for name != "" {
+		if _, loop := seen[name]; loop {
+			return ""
+		}
+		seen[name] = struct{}{}
+		target, ok := byName[name]
+		if !ok {
+			return name
+		}
+		if !target.Disabled {
+			return name
+		}
+		ip, ok := canonicalParent(target.DependsOn)
+		if !ok || ip == "" {
+			return ""
+		}
+		if _, bad := dup[ip]; bad {
+			return ""
+		}
+		next, found := byIP[ip]
+		if !found {
+			return ""
+		}
+		name = next
+	}
+	return ""
 }
 
 // canonicalParent trims a dependsOn value. An empty value is no parent.

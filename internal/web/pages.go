@@ -134,17 +134,21 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	token := s.csrfToken(w, r)
 	view.Uplink.CSRF = token
 	view.Bandwidth.CSRF = token
+	view.CSRF = token
+	view.Next = safeNext(r.URL.RequestURI())
 	s.render(w, "home", view)
 }
 
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if target, ok := findConfiguredTarget(s.config(), name); ok {
+	if target, ok := s.configuredTarget(name); ok {
 		view, err := s.loadTarget(r, target)
 		if err != nil {
 			s.fail(w, "device", err)
 			return
 		}
+		view.CSRF = s.csrfToken(w, r)
+		view.Next = safeNext(r.URL.RequestURI())
 		s.render(w, "target", view)
 		return
 	}
