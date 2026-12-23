@@ -9,8 +9,23 @@
 <p class="state">{{.State}}</p>
 <p class="detail">{{.Detail}}</p>
 <p class="mode">{{.Mode}}</p>
+<p class="scan-entry"><a href="{{.ScanHref}}">Scan</a></p>
 </div>
 </header>
+{{if .LastScan}}
+<section class="metrics" id="last-scan">
+<h2>Last scan</h2>
+<p><a href="{{.ScanHref}}">View scan report</a> for {{.LastScan.Host}}</p>
+<table class="checks">
+<thead><tr><th>Step</th><th>Detail</th><th>Error</th></tr></thead>
+<tbody>
+{{range .LastScan.Steps}}<tr>
+<td>{{.Name}}</td><td>{{.Detail}}</td><td>{{.Err}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+</section>
+{{end}}
 <h2>Downtime</h2>
 <ul>
 <li>day {{.Day}}</li>

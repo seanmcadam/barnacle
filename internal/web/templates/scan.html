@@ -1,0 +1,35 @@
+{{define "scan"}}{{template "head" .}}
+<main class="page">
+<p class="back"><a href="{{.BackHref}}">{{.Label}}</a> <a href="/">Home</a> <a href="/probe">Probe</a></p>
+<h1>Scan {{.Label}}</h1>
+<p class="addr">{{.Host}}</p>
+<p>This scan is locked to the target address. Saved SNMP and SSH settings for this target are used as defaults and are not shown here.</p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button type="submit">Scan</button>
+</form>
+{{if .Report}}
+<h2>Last scan</h2>
+<table class="checks">
+<thead><tr><th>Step</th><th>Detail</th><th>Error</th></tr></thead>
+<tbody>
+{{range .Report.Steps}}<tr>
+<td>{{.Name}}</td><td>{{.Detail}}</td><td>{{.Err}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{if .Report.Suggestions}}
+<h2>Suggestions</h2>
+<p>These results stay on this target. Apply checked monitors from <a href="/probe">Probe</a>.</p>
+{{range .Report.Suggestions}}
+<fieldset>
+<legend>{{.Title}}</legend>
+<p>{{.Detail}}</p>
+{{if .Blocked}}<p class="error">{{.Blocked}}</p>{{end}}
+</fieldset>
+{{end}}
+{{end}}
+{{end}}
+</main>
+{{template "foot" .}}{{end}}

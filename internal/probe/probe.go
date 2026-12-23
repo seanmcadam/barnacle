@@ -25,6 +25,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/preflight"
 	gossh "golang.org/x/crypto/ssh"
@@ -442,6 +443,20 @@ func sameHost(a, b string) bool {
 	return strings.EqualFold(strings.TrimSuffix(a, "."), strings.TrimSuffix(b, "."))
 }
 
+// hostMatchesTarget reports whether host is the configured address of
+// target. Canonical IP spellings of the same address match.
+func hostMatchesTarget(host string, target config.Target) bool {
+	if sameHost(target.Address, host) {
+		return true
+	}
+	want, err := model.CanonicalIP(strings.TrimSpace(host))
+	if err != nil {
+		return false
+	}
+	got, err := model.CanonicalIP(strings.TrimSpace(target.Address))
+	return err == nil && got == want
+}
+
 func deviceName(host, reverse string) string {
 	raw := strings.TrimSuffix(reverse, ".")
 	if raw == "" {
@@ -644,28 +659,42 @@ func snmpSuggestion(device, host string, facts SNMPFacts) Suggestion {
 	}
 }
 
-// sshLogin is the login the probe should try. A target already named for
-// this device keeps its saved user, port, and key. A new host uses the
-// barnacle account on port 22 and the key the caller supplied.
+// sshLogin is the login the probe should try. A target whose address is
+// the scanned host keeps its saved user, port, and key. A reverse-DNS
+// name match is the fallback. A new host uses the barnacle account on
+// port 22 and the key the caller supplied.
 func sshLogin(opt Options, device string) (user string, port int, keyID string) {
 	user = "barnacle"
 	port = config.DefaultSSHPort
 	keyID = opt.KeyID
+	var named, addressed *config.SSH
 	for i := range opt.Config.Targets {
 		target := opt.Config.Targets[i]
-		if target.Name != device || target.SSH == nil {
+		if target.SSH == nil {
 			continue
 		}
-		if target.SSH.User != "" {
-			user = target.SSH.User
+		if addressed == nil && hostMatchesTarget(opt.Host, target) {
+			addressed = target.SSH
 		}
-		if target.SSH.Port != 0 {
-			port = target.SSH.Port
+		if named == nil && target.Name == device {
+			named = target.SSH
 		}
-		if target.SSH.KeyID != "" {
-			keyID = target.SSH.KeyID
-		}
-		break
+	}
+	ssh := addressed
+	if ssh == nil {
+		ssh = named
+	}
+	if ssh == nil {
+		return user, port, keyID
+	}
+	if ssh.User != "" {
+		user = ssh.User
+	}
+	if ssh.Port != 0 {
+		port = ssh.Port
+	}
+	if ssh.KeyID != "" {
+		keyID = ssh.KeyID
 	}
 	return user, port, keyID
 }

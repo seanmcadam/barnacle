@@ -123,6 +123,7 @@ type Server struct {
 	transport  probe.Transport
 	limiter    *probe.Limiter
 	held       probeHold
+	scans      scanHold
 	resolve    func(context.Context, string) (string, error)
 	keysMu     sync.Mutex
 	resolved   map[string]resolvedAddr
@@ -236,6 +237,8 @@ func (s *Server) routes() http.Handler {
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", s.home)
 	protected.HandleFunc("GET /device/{name}", s.device)
+	protected.HandleFunc("GET /device/{name}/scan", s.scanPage)
+	protected.HandleFunc("POST /device/{name}/scan", s.scanPost)
 	protected.HandleFunc("GET /device/{name}/interface/{iface...}", s.ifacePage)
 	protected.HandleFunc("GET /device/{name}/obstruction.png", s.obstructionPNG)
 	protected.HandleFunc("GET /report", s.report)
