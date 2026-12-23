@@ -158,12 +158,12 @@ func TestDisableTarget(t *testing.T) {
 			DownAfter: 3, UpAfter: 2, Disabled: true,
 		}}
 		h, path := editorHandler(t, cfg)
-		token := csrfOf(t, editorGet(t, h, "/config?edit=nas"))
+		token := csrfOf(t, editorGet(t, h, "/config?section=targets&edit=nas"))
 		keep := postFormCookie(t, h, "/config/target", token, url.Values{
-			"csrf": {token}, "orig_name": {"nas"}, "name": {"nas"}, "address": {"192.0.2.12"},
+			"csrf": {token}, "section": {"targets"}, "orig_name": {"nas"}, "name": {"nas"}, "address": {"192.0.2.12"},
 			"display": {"status"}, "pingSet": {"1"}, "ping": {"1"},
 		})
-		if keep.StatusCode != http.StatusOK {
+		if keep.StatusCode != http.StatusSeeOther {
 			t.Fatalf("keep %d %s", keep.StatusCode, readBody(t, keep))
 		}
 		saved, err := os.ReadFile(path)
@@ -173,12 +173,12 @@ func TestDisableTarget(t *testing.T) {
 		if !strings.Contains(string(saved), `"disabled": true`) {
 			t.Fatalf("edit dropped disabled\n%s", saved)
 		}
-		token = csrfOf(t, editorGet(t, h, "/config?edit=nas"))
+		token = csrfOf(t, editorGet(t, h, "/config?section=targets&edit=nas"))
 		clear := postFormCookie(t, h, "/config/target", token, url.Values{
-			"csrf": {token}, "orig_name": {"nas"}, "name": {"nas"}, "address": {"192.0.2.12"},
+			"csrf": {token}, "section": {"targets"}, "orig_name": {"nas"}, "name": {"nas"}, "address": {"192.0.2.12"},
 			"display": {"status"}, "pingSet": {"1"}, "ping": {"1"}, "disabledSet": {"1"},
 		})
-		if clear.StatusCode != http.StatusOK {
+		if clear.StatusCode != http.StatusSeeOther {
 			t.Fatalf("clear %d %s", clear.StatusCode, readBody(t, clear))
 		}
 		saved, err = os.ReadFile(path)
