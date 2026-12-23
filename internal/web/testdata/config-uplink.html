@@ -7,7 +7,7 @@
 <input type="hidden" name="csrf" value="csrf">
 <input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="gw">
-<p>gw 192.0.2.1 graph ping avg, loss <a href="/config?edit=gw">Edit</a> <button type="submit">Delete</button></p>
+<p>gw 192.0.2.1 graph ping avg, loss <a href="/config?section=targets&amp;edit=gw">Edit</a> <button type="submit">Delete</button></p>
 </form>
 
 </div>
@@ -18,7 +18,7 @@
 <input type="hidden" name="csrf" value="csrf">
 <input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="dish">
-<p>dish 192.168.100.1 status ping min, max <a href="/config?edit=dish">Edit</a> <button type="submit">Delete</button></p>
+<p>dish 192.168.100.1 status ping min, max <a href="/config?section=targets&amp;edit=dish">Edit</a> <button type="submit">Delete</button></p>
 </form>
 
 </div>
@@ -125,6 +125,9 @@
 </fieldset>
 <button type="submit">Save target</button>
 </form>
+
+
+<p class="scan-entry">Scan this target to list discovered SNMP interfaces. <a href="/device/192.0.2.1/scan">Scan</a></p>
 
 <h3>Checks on gw</h3>
 

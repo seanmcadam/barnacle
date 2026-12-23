@@ -280,6 +280,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("POST /config/host", s.configHost)
 	protected.HandleFunc("POST /config/target", s.configTarget)
 	protected.HandleFunc("POST /config/target/delete", s.configTargetDelete)
+	protected.HandleFunc("POST /config/target/interface", s.configTargetIface)
 	protected.HandleFunc("POST /config/check", s.configCheck)
 	protected.HandleFunc("POST /config/check/delete", s.configCheckDelete)
 	protected.HandleFunc("POST /config/starlink", s.configStarlink)

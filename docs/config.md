@@ -339,7 +339,7 @@ SNMP requires at least one interface. Version `"1"` is rejected.
 | `privPass` | string | required when `privProtocol` is set | 8–128 bytes | SNMPv3 privacy passphrase. Requires `privProtocol`. |
 | `timeout` | string | default `"2s"` | Go duration from 100ms through 30s | One request timeout. |
 | `retries` | integer | default `1` (`0` is treated as omitted) | 1–5 | Retry count. |
-| `interfaces` | array | required, at least one | unique names; unique non-zero indexes | Interfaces to poll. |
+| `interfaces` | array | required, at least one | unique names; unique non-zero indexes | Interfaces to poll. After a target scan, the `/config` edit screen can enable or disable discovered names in this list. |
 
 v2c rejects `user`, `authProtocol`, `authPass`, `privProtocol`, and
 `privPass`. v3 does not use `community` for authentication.

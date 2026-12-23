@@ -87,6 +87,8 @@ type targetForm struct {
 	SNMPTimeout         string
 	SNMPRetries         string
 	Interfaces          []ifaceForm
+	ScanIfaces          []scanIfaceRow
+	ScanHref            string
 	SSHOn               bool
 	SSHUser             string
 	SSHPort             string
@@ -204,6 +206,7 @@ func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText stri
 	}
 	view.Targets = targetRows(cfg)
 	view.Form = targetFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("edit")), strings.TrimSpace(r.URL.Query().Get("check")))
+	s.fillScanIfaces(&view.Form)
 	view.StarlinkForm = starlinkFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("starlink")))
 	view.HomeGraphsJSON = homeGraphsJSON(cfg.HomeGraphs)
 	view.Section = configSectionFromRequest(r)
