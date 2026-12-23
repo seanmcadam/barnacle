@@ -13,6 +13,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type ifaceView struct {
 	State      string
 	Detail     string
 	TargetHref string
+	ScanHref   string
 	Self       string
 	Range      string
 	Skip       string
@@ -48,9 +50,20 @@ func (s *Server) ifacePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target, ok := findConfiguredTarget(s.config(), name)
-	if !ok || !configuredInterface(target, iface) {
+	if !ok {
 		http.NotFound(w, r)
 		return
+	}
+	if !configuredInterface(target, iface) {
+		recorded, err := s.recordedInterface(r.Context(), s.pageTargetKey(target), iface)
+		if err != nil {
+			s.fail(w, "interface", err)
+			return
+		}
+		if !recorded {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	view, err := s.loadIface(r, target, iface)
 	if err != nil {
@@ -58,6 +71,83 @@ func (s *Server) ifacePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "iface", view)
+}
+
+// recordedIfaceNames returns interface names that have a stored
+// bandwidth or error rate series for key. Names that fail ValidIface
+// are dropped. The result is sorted.
+func recordedIfaceNames(series []model.Series, key string) []string {
+	if key == "" {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	var names []string
+	for _, item := range series {
+		if labelValue(item, model.LabelTarget) != key || !ifaceRateMetric(item.Name) {
+			continue
+		}
+		name := labelValue(item, model.LabelInterface)
+		if err := config.ValidIface(name); err != nil {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func mergeIfaceNames(target config.Target, recorded []string) []string {
+	seen := map[string]struct{}{}
+	var names []string
+	if target.SNMP != nil {
+		for _, iface := range target.SNMP.Interfaces {
+			if iface.Name == "" {
+				continue
+			}
+			if _, ok := seen[iface.Name]; ok {
+				continue
+			}
+			seen[iface.Name] = struct{}{}
+			names = append(names, iface.Name)
+		}
+	}
+	for _, name := range recorded {
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	return names
+}
+
+func (s *Server) recordedInterface(ctx context.Context, key, name string) (bool, error) {
+	if key == "" || name == "" {
+		return false, nil
+	}
+	series, err := s.store.ListSeries(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range recordedIfaceNames(series, key) {
+		if item == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func ifaceRateMetric(name string) bool {
+	switch name {
+	case model.MetricIfInOctets, model.MetricIfOutOctets, model.MetricIfInErrors, model.MetricIfOutErrors:
+		return true
+	default:
+		return false
+	}
 }
 
 func configuredInterface(target config.Target, name string) bool {
@@ -84,6 +174,7 @@ func (s *Server) loadIface(r *http.Request, target config.Target, iface string) 
 	}
 	span := pageRange(r)
 	self := interfaceHref(ref, iface)
+	scanKey, _ := s.scanIdentity(target)
 	view := ifaceView{
 		Title:      page.Label + " " + iface,
 		Label:      page.Label,
@@ -93,6 +184,7 @@ func (s *Server) loadIface(r *http.Request, target config.Target, iface string) 
 		State:      page.State,
 		Detail:     page.Detail,
 		TargetHref: targetHref(ref),
+		ScanHref:   scanHref(scanRef(scanKey, target)),
 		Self:       self,
 		Range:      span,
 		Skip:       page.InterfaceNote,

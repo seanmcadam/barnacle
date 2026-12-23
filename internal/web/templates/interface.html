@@ -1,6 +1,6 @@
 {{define "iface"}}{{template "head" .}}
 <main class="page">
-<p class="back"><a href="{{.TargetHref}}">{{.Label}}</a> <a href="/">Home</a></p>
+<p class="back"><a href="{{.TargetHref}}">{{.Label}}</a>{{if .ScanHref}} <a href="{{.ScanHref}}">Scan</a>{{end}} <a href="/">Home</a></p>
 <header class="target-head light-{{.Tone}}">
 <span class="lamp" aria-hidden="true"></span>
 <div>
