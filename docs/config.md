@@ -284,7 +284,7 @@ entry.
 | --- | --- | --- | --- | --- |
 | `name` | string | omitted | valid target name when set | Display name. When omitted, the address is the name used by `/device` URLs, the scheduler, and logs. |
 | `address` | string | required | 1–253 bytes; must not start with `-`; characters `A–Z a–z 0–9 . - _ : %` | Host or IP of the unit. Not rewritten to canonical form. |
-| `dependsOn` | string | omitted | empty, or a literal IP of another pinged target | Upstream parent. Canonicalized on load. While that parent is down, this target is not checked. |
+| `dependsOn` | string | omitted | empty, or a literal IP of another pinged target | Upstream parent. Canonicalized on load. While that parent is down, this target is not checked. A disabled parent is skipped and the next enabled ancestor is used. |
 | `display` | string | default `"status"` | `"status"` or `"graph"` | `status` is a bingo tile. `graph` also draws saved metrics on the matching home graph when no `homeGraphs` groups exist. |
 | `downAfter` | integer | default `3` (`0` is treated as omitted) | at least 1 | Consecutive failures before the target is down. |
 | `upAfter` | integer | default `2` (`0` is treated as omitted) | at least 1 | Consecutive successes before the target is up. |
@@ -295,6 +295,7 @@ entry.
 | `snmp` | object | omitted means no SNMP | see [snmp](#snmp) | SNMP agent on this address. |
 | `ssh` | object | omitted means no SSH | see [ssh](#ssh) | Agentless SSH collection for this PC. |
 | `ping` | boolean | omitted or `null` means ping | `true` or `false` | Whether fping runs. `false` stores a unit that is not pinged, including a DNS or HTTP check with no ping target. |
+| `disabled` | boolean | default `false` (omitted) | `true` or `false` | When true, ping, SNMP, SSH, SMART, and the nested DNS and HTTP checks are not run. The target stays on the home page, greyed out, and does not open new outages or collector alerts. A child whose `dependsOn` names a disabled parent uses the next enabled ancestor. |
 | `checks` | array | omitted | see [checks](#checks) | DNS and HTTP probes collected on this address. |
 
 A pinged target's schedule name (the stored name, or the address when

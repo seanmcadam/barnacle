@@ -358,6 +358,9 @@ func targetFromForm(v url.Values) (config.Target, error) {
 			target.Ping = boolPtr(false)
 		}
 	}
+	if formHas(v, "disabledSet") {
+		target.Disabled = flagOn(v.Get("disabled"))
+	}
 	if display := strings.TrimSpace(v.Get("display")); display != "" {
 		target.Display = display
 	}
@@ -568,6 +571,9 @@ func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
 	}
 	if !formHas(v, "pingSet") {
 		dst.Ping = prev.Ping
+	}
+	if !formHas(v, "disabledSet") {
+		dst.Disabled = prev.Disabled
 	}
 	dst.Checks = append([]config.Check(nil), prev.Checks...)
 	if dst.Unreachable == nil && !formHas(v, "unreachableWarn") && !formHas(v, "unreachableCritical") {

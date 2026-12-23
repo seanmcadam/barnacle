@@ -1177,3 +1177,68 @@ func TestDependsOn(t *testing.T) {
 		}
 	})
 }
+
+func TestDisabled(t *testing.T) {
+	t.Run("config: disabled round-trips as pretty JSON and false is omitted", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte(`{"targets":[{"name":"nas","address":"192.0.2.12","disabled":true},{"name":"pi","address":"192.0.2.11"}]}` + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.Targets[0].Disabled || cfg.Targets[1].Disabled {
+			t.Fatalf("disabled %#v %#v", cfg.Targets[0].Disabled, cfg.Targets[1].Disabled)
+		}
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertPretty(t, data)
+		if !bytes.Contains(data, []byte(`"disabled": true`)) {
+			t.Fatalf("disabled missing\n%s", data)
+		}
+		if bytes.Contains(data, []byte(`"disabled": false`)) {
+			t.Fatalf("false disabled was written\n%s", data)
+		}
+		again, err := Unmarshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !again.Targets[0].Disabled || again.Targets[1].Disabled {
+			t.Fatalf("reload %#v %#v", again.Targets[0].Disabled, again.Targets[1].Disabled)
+		}
+	})
+
+	t.Run("config: a disabled parent is skipped in Parents", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte(`{
+  "targets": [
+    {"name": "gateway", "address": "192.0.2.1"},
+    {"name": "switch", "address": "192.0.2.2", "dependsOn": "192.0.2.1", "disabled": true},
+    {"name": "camera", "address": "192.0.2.3", "dependsOn": "192.0.2.2"}
+  ]
+}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parents := cfg.Parents()
+		if parents["switch"] != "gateway" {
+			t.Fatalf("switch parent %q", parents["switch"])
+		}
+		if parents["camera"] != "gateway" {
+			t.Fatalf("camera parent %q, want gateway after skipping disabled switch", parents["camera"])
+		}
+	})
+
+	t.Run("config: a disabled root leaves the child with no parent", func(t *testing.T) {
+		cfg, err := Unmarshal([]byte(`{
+  "targets": [
+    {"name": "gateway", "address": "192.0.2.1", "disabled": true},
+    {"name": "camera", "address": "192.0.2.3", "dependsOn": "192.0.2.1"}
+  ]
+}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parent := cfg.Parents()["camera"]; parent != "" {
+			t.Fatalf("camera parent %q", parent)
+		}
+	})
+}

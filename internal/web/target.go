@@ -51,6 +51,10 @@ type targetView struct {
 	Sections       []capabilityView
 	ScanHref       string
 	LastScan       *probe.Report
+	CSRF           string
+	Next           string
+	Disabled       bool
+	ToggleHref     string
 }
 
 type capabilityView struct {
@@ -97,16 +101,22 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 	if err != nil {
 		return targetView{}, err
 	}
-	in, _, err := s.lightInput(ctx, target, key, deviceOutages, now, sampleStart, sampleEnd, latest)
-	if err != nil {
-		return targetView{}, err
+	var viewLight lightView
+	if target.Disabled {
+		viewLight = s.lightView(target, key, disabledLight())
+		gated = false
+	} else {
+		in, _, err := s.lightInput(ctx, target, key, deviceOutages, now, sampleStart, sampleEnd, latest)
+		if err != nil {
+			return targetView{}, err
+		}
+		if gated {
+			in.Gated = true
+			in.Upstream = upstreamText(now, since)
+		}
+		light := decideLight(in)
+		viewLight = s.lightView(target, key, light)
 	}
-	if gated {
-		in.Gated = true
-		in.Upstream = upstreamText(now, since)
-	}
-	light := decideLight(in)
-	viewLight := s.lightView(target, key, light)
 
 	pingFailed := false
 	if target.Pinged() && key != "" && !gated {
@@ -186,6 +196,8 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 		Links:          links,
 		Sections:       sections,
 		ScanHref:       scanHref(scanRef(scanKey, target)),
+		Disabled:       target.Disabled,
+		ToggleHref:     viewLight.ToggleHref,
 	}
 	if held, ok := s.scans.get(scanKey); ok {
 		report := held.report
@@ -219,6 +231,13 @@ func (s *Server) targetGate(ctx context.Context, cfg config.Config, key string) 
 	}
 	down := make(map[string]time.Time)
 	depends := make(map[string]string)
+	disabledParent := make(map[string]string)
+	for _, target := range cfg.Targets {
+		id := s.pageKey(target.Address)
+		if id != "" && target.Disabled {
+			disabledParent[id] = target.DependsOn
+		}
+	}
 	for _, target := range cfg.Targets {
 		id := s.pageKey(target.Address)
 		if id == "" {
@@ -228,11 +247,14 @@ func (s *Server) targetGate(ctx context.Context, cfg config.Config, key string) 
 		if err != nil {
 			return false, time.Time{}, err
 		}
+		if target.Disabled {
+			continue
+		}
 		if start, ok := openOutageStart(outages); ok {
 			down[id] = start
 		}
 		if target.DependsOn != "" {
-			depends[id] = target.DependsOn
+			depends[id] = skipDisabledDepends(target.DependsOn, disabledParent)
 		}
 	}
 	gated, since := gateFrom(depends, down)
@@ -523,6 +545,25 @@ func (s *Server) targetLinks(ctx context.Context, target config.Target, key stri
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// configuredTarget finds a target by schedule name, stored name, address,
+// canonical literal IP, or the resolved IP of a hostname target.
+func (s *Server) configuredTarget(ref string) (config.Target, bool) {
+	cfg := s.config()
+	if target, ok := findConfiguredTarget(cfg, ref); ok {
+		return target, true
+	}
+	ip := collect.LiteralIdentity(ref)
+	if ip == "" {
+		return config.Target{}, false
+	}
+	for _, target := range cfg.Targets {
+		if s.pageKey(target.Address) == ip {
+			return target, true
+		}
+	}
+	return config.Target{}, false
 }
 
 func findConfiguredTarget(cfg config.Config, ref string) (config.Target, bool) {

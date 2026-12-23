@@ -3,7 +3,14 @@
 <section class="lights" id="lights" aria-label="Target status">
 <h2>Targets</h2>
 <ul class="lamps">
-{{range .Lights}}<li><a class="light light-{{.Tone}}" href="{{.Href}}" data-reason="{{.Reason}}" title="{{.Title}}" aria-label="{{.Label}}, {{.State}}, {{.Detail}}"><span class="lamp" aria-hidden="true"></span><span class="name">{{.Label}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="state">{{.State}}</span><span class="detail">{{.Detail}}</span></a></li>
+{{range .Lights}}<li class="lamp-row{{if .Disabled}} lamp-disabled{{end}}"><a class="light light-{{.Tone}}" href="{{.Href}}" data-reason="{{.Reason}}" title="{{.Title}}" aria-label="{{.Label}}, {{.State}}, {{.Detail}}"><span class="lamp" aria-hidden="true"></span><span class="name">{{.Label}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="state">{{.State}}</span><span class="detail">{{.Detail}}</span></a>
+<form class="disable-check" method="post" action="{{.ToggleHref}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="next" value="{{$.Next}}">
+<input type="hidden" name="disabled" value="0">
+<label><input type="checkbox" name="disabled" value="1"{{if .Disabled}} checked{{end}}> Disable</label>
+<button type="submit">Save</button>
+</form></li>
 {{end}}</ul>
 </section>
 <ol class="status" id="status" aria-label="System status">
@@ -52,4 +59,5 @@
 {{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
 {{if .Charts}}{{template "charts" .}}{{end}}
 </main>
+<script src="/static/disable.js"></script>
 {{template "foot" .}}{{end}}

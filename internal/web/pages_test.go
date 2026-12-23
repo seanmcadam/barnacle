@@ -49,7 +49,7 @@ func TestDetailAndReport(t *testing.T) {
 				t.Fatalf("missing %q\n%s", part, body)
 			}
 		}
-		testutil.Golden(t, filepath.Join("testdata", "detail.html"), []byte(body))
+		testutil.Golden(t, filepath.Join("testdata", "detail.html"), []byte(stableCSRF(body)))
 		if code, page := get(t, h, "/device/missing"); code != http.StatusNotFound {
 			t.Fatalf("missing device %d %s", code, page)
 		}

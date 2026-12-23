@@ -76,6 +76,7 @@ type targetForm struct {
 	UnreachableCritical string
 	Uplink              []boxView
 	Ping                bool
+	Disabled            bool
 	Parents             []parentOption
 	SNMPOn              bool
 	SNMPVersion         string
@@ -157,6 +158,7 @@ type targetRow struct {
 	Display   string
 	DependsOn string
 	Pinged    bool
+	Disabled  bool
 	Uplink    []string
 	Checks    []config.Check
 }
@@ -252,7 +254,7 @@ func targetRows(cfg config.Config) []targetRow {
 		out = append(out, targetRow{
 			Key: key, EditQuery: url.QueryEscape(key), Label: label,
 			Address: target.Address, Display: target.Display, DependsOn: target.DependsOn,
-			Pinged: target.Pinged(), Uplink: target.UplinkMetrics, Checks: target.Checks,
+			Pinged: target.Pinged(), Disabled: target.Disabled, Uplink: target.UplinkMetrics, Checks: target.Checks,
 		})
 	}
 	return out
@@ -289,6 +291,7 @@ func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 		form.UnreachableWarn, form.UnreachableCritical = formatThreshold(target.Unreachable)
 		form.Uplink = uplinkBoxes(target.UplinkMetrics)
 		form.Ping = target.Pinged()
+		form.Disabled = target.Disabled
 		form.Parents = parentOptions(cfg, target.ScheduleName(), target.DependsOn)
 		form.Checks = target.Checks
 		form.CheckForm = checkForm{Kind: config.KindHTTP, Server: target.Address, URL: "https://" + target.Address + "/"}
@@ -479,17 +482,28 @@ func (s *Server) configTarget(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		var target config.Target
-		if err := json.NewDecoder(io.LimitReader(r.Body, maxUpload)).Decode(&target); err != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, maxUpload))
+		if err != nil {
 			writeSave(w, ApplyResult{}, err)
 			return
 		}
+		var target config.Target
+		if err := json.Unmarshal(raw, &target); err != nil {
+			writeSave(w, ApplyResult{}, err)
+			return
+		}
+		var keys map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &keys)
+		_, hasDisabled := keys["disabled"]
 		note, err := s.commit(r.Context(), func(cfg *config.Config) error {
 			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && target.Ping == nil {
 				target.Ping = prev.Ping
 			}
 			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && target.Checks == nil {
 				target.Checks = prev.Checks
+			}
+			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && !hasDisabled {
+				target.Disabled = prev.Disabled
 			}
 			return upsertTarget(cfg, target)
 		})

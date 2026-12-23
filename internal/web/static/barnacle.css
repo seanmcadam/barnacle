@@ -114,6 +114,12 @@ a.light-gated { background: #e7e5e4; }
 a.light-gated .lamp { border-radius: 50%; background: #fff; border-style: dashed; }
 a.light-unknown { background: #f5f5f4; }
 a.light-unknown .lamp { border-radius: 50%; background: #fff; border-style: dotted; }
+a.light-disabled { background: #d6d3d1; color: #57534e; border-color: #a8a29e; filter: grayscale(1); }
+a.light-disabled .lamp { border-radius: 50%; background: #a8a29e; border-color: #78716c; }
+li.lamp-row { display: flex; flex-direction: column; gap: 0.2rem; min-width: 10.5rem; max-width: 16rem; }
+form.disable-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin: 0; font-size: 0.75rem; color: #44403c; }
+form.disable-check label { display: inline; margin: 0; }
+form.disable-check button { font-size: 0.75rem; padding: 0.1rem 0.4rem; }
 main.login, main.page { padding-bottom: 2rem; }
 p.empty { margin: 1.25rem 0 0; color: #78716c; }
 h1 { font-size: 1.25rem; }
@@ -190,6 +196,8 @@ header.light-gated { background: #e7e5e4; }
 header.light-gated .lamp { border-radius: 50%; background: #fff; border-style: dashed; }
 header.light-unknown { background: #f5f5f4; }
 header.light-unknown .lamp { border-radius: 50%; background: #fff; border-style: dotted; }
+header.light-disabled { background: #d6d3d1; color: #57534e; border-color: #a8a29e; filter: grayscale(1); }
+header.light-disabled .lamp { border-radius: 50%; background: #a8a29e; border-color: #78716c; }
 p.note-line { margin: 0.35rem 0 0.75rem; }
 p.scan-entry { margin: 0.5rem 0 0; }
 td.nodata, p.iface-state.nodata { background: #f5f5f4; }
@@ -247,6 +255,7 @@ textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; f
   input, select, textarea, button { width: 100%; }
   input[type="checkbox"] { width: auto; }
   a.light { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
+  li.lamp-row { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
   nav.ranges a, nav.groups a, nav.config-sections a { display: inline-block; margin: 0.15rem 0.5rem 0.15rem 0; }
   th, td { padding: 0.3rem 0.4rem; }
   main.page table, main.page thead, main.page tbody, main.page tr, main.page th, main.page td { display: block; width: 100%; }
