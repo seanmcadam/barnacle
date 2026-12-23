@@ -1199,6 +1199,30 @@ bandwidth and error samples under the canonical IP.
 beside the scan. Whether on-demand samples share the existing rate
 metric names.
 
+Settled for this slice:
+
+- A successful SNMP walk on `/device/<id>/scan` reads counters for
+  every discovered interface whose real name passes
+  `config.ValidIface`, including names such as `GigabitEthernet1/0/1`.
+  Bandwidth prefers 64-bit `ifHCInOctets` / `ifHCOutOctets` and falls
+  back to 32-bit `ifInOctets` / `ifOutOctets`. Errors use 32-bit
+  `ifInErrors` / `ifOutErrors`. Rates use the existing `CounterRate`
+  wrap math.
+- The first scan of an IP takes two counter reads one second apart
+  inside the scan write budget. A later scan of the same canonical IP
+  forms a delta against the snapshot held from the previous scan when
+  that snapshot is less than two minutes old; otherwise it takes two
+  reads again. A wrap stays non-negative. A reboot reset, a width
+  change, or a non-positive interval writes no rate for that counter.
+- Samples use the existing series
+  `if_in_octets_per_second`, `if_out_octets_per_second`,
+  `if_in_errors_per_second`, and `if_out_errors_per_second` labeled
+  `{target="<canonical-ip>", interface="<name>"}`. The Pebble schema
+  marker stays `v0.3.0-checks`. Scheduled SNMP polling is unchanged
+  and writes the same series. `/probe` of an arbitrary address does
+  not write these samples. The in-memory scan report lists sampled
+  interface names and rates and does not include SNMP secrets.
+
 **Verification.**
 
 - `snmp: an on-demand walk stores ifHC octet rates and error rates for each discovered interface`

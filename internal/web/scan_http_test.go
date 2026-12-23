@@ -9,8 +9,10 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,11 +21,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	sshfake "github.com/seanmcadam/barnacle/internal/collect/ssh/fake"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
 	"github.com/seanmcadam/barnacle/internal/keystore/mem"
+	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/probe"
 	"github.com/seanmcadam/barnacle/internal/probe/fake"
@@ -287,6 +291,178 @@ func TestTargetScan(t *testing.T) {
 		}
 		if strings.Contains(target, "s3cret-scan") {
 			t.Fatalf("target page leaked community\n%s", target)
+		}
+	})
+
+	t.Run("scan: POST records interface bandwidth and error samples for the canonical IP", func(t *testing.T) {
+		f := scanFixture(t)
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				SysDescr: "lab switch", Interfaces: []string{"GigabitEthernet1/0/1", "eth0"},
+				Indexes: []int{7, 1},
+				Port:    161, Version: config.SNMPV2c, Community: "s3cret-scan",
+			},
+			CounterSnaps: [][]snmp.IfaceCounters{
+				{
+					{Name: "GigabitEthernet1/0/1", Index: 7, InOctets: 1000, OutOctets: 2000, InWidth: 64, OutWidth: 64, InErrors: 1, OutErrors: 2, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+					{Name: "eth0", Index: 1, InOctets: 500, OutOctets: 800, InWidth: 64, OutWidth: 64, InErrors: 0, OutErrors: 1, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+				},
+				{
+					{Name: "GigabitEthernet1/0/1", Index: 7, InOctets: 3000, OutOctets: 5000, InWidth: 64, OutWidth: 64, InErrors: 3, OutErrors: 6, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+					{Name: "eth0", Index: 1, InOctets: 1500, OutOctets: 1800, InWidth: 64, OutWidth: 64, InErrors: 2, OutErrors: 3, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+				},
+			},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		if !strings.Contains(body, "snmp-rates") || !strings.Contains(body, "GigabitEthernet1/0/1") {
+			t.Fatalf("scan missing interface samples\n%s", body)
+		}
+		if strings.Contains(body, "s3cret-scan") {
+			t.Fatalf("scan leaked community\n%s", body)
+		}
+		series := snmp.Series(model.MetricIfInOctets, "192.0.2.1", "GigabitEthernet1/0/1")
+		got, err := f.store.QuerySamples(context.Background(), series, f.now.Add(-time.Minute), f.now.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Value != 2000 {
+			t.Fatalf("stored inbound %+v", got)
+		}
+		errSeries := snmp.Series(model.MetricIfOutErrors, "192.0.2.1", "eth0")
+		errs, err := f.store.QuerySamples(context.Background(), errSeries, f.now.Add(-time.Minute), f.now.Add(time.Minute))
+		if err != nil || len(errs) != 1 || errs[0].Value != 2 {
+			t.Fatalf("stored errors %+v err=%v", errs, err)
+		}
+		named := snmp.Series(model.MetricIfInOctets, "gateway", "GigabitEthernet1/0/1")
+		wrong, err := f.store.QuerySamples(context.Background(), named, f.now.Add(-time.Minute), f.now.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(wrong) != 0 {
+			t.Fatalf("series keyed by config name %+v", wrong)
+		}
+	})
+
+	t.Run("scan: a hostname target still samples SNMP on the saved port", func(t *testing.T) {
+		f := scanFixture(t)
+		f.cfg.Targets[0].Address = "snmp"
+		f.cfg.Targets[0].SNMP.Port = 1161
+		f.resolve = func(_ context.Context, host string) (string, error) {
+			if host == "snmp" {
+				return "192.0.2.1", nil
+			}
+			return "", errors.New("no such host")
+		}
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			Agent: probe.SNMPFacts{
+				SysDescr: "lab switch", Interfaces: []string{"lo"}, Indexes: []int{1},
+				Port: 1161, Version: config.SNMPV2c, Community: "s3cret-scan",
+			},
+			CounterSnaps: [][]snmp.IfaceCounters{
+				{{Name: "lo", Index: 1, InOctets: 1000, OutOctets: 2000, InWidth: 64, OutWidth: 64, InErrors: 1, OutErrors: 2, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true}},
+				{{Name: "lo", Index: 1, InOctets: 2500, OutOctets: 4000, InWidth: 64, OutWidth: 64, InErrors: 3, OutErrors: 4, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true}},
+			},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/gateway/scan"))
+		scanned := postFormCookie(t, h, "/device/gateway/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		if strings.Contains(body, "<td>snmp</td><td>port closed</td>") || !strings.Contains(body, "snmp-rates") || !strings.Contains(body, "interfaces:") {
+			t.Fatalf("hostname target missed saved SNMP port\n%s", body)
+		}
+		tr := f.transport.(*fake.Transport)
+		if len(tr.SNMPPorts) == 0 || tr.SNMPPorts[0] != 1161 {
+			t.Fatalf("scan snmp ports %v, want 1161", tr.SNMPPorts)
+		}
+		series := snmp.Series(model.MetricIfInOctets, "192.0.2.1", "lo")
+		got, err := f.store.QuerySamples(context.Background(), series, f.now.Add(-time.Minute), f.now.Add(time.Minute))
+		if err != nil || len(got) != 1 || got[0].Value != 1500 {
+			t.Fatalf("stored %+v err=%v", got, err)
+		}
+	})
+
+	t.Run("scan: SNMP absent or failed does not break the scan or write samples", func(t *testing.T) {
+		f := scanFixture(t)
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK || !strings.Contains(body, "reachable") {
+			t.Fatalf("scan without SNMP %d %s", scanned.StatusCode, body)
+		}
+		series := snmp.Series(model.MetricIfInOctets, "192.0.2.1", "eth0")
+		got, err := f.store.QuerySamples(context.Background(), series, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("absent SNMP wrote %+v", got)
+		}
+
+		failed := scanFixture(t)
+		failed.transport = &fake.Transport{
+			Burst:    parse.Burst{Reachable: true, Avg: 4},
+			UDP:      map[int]bool{161: true},
+			AgentErr: errors.New("snmp: timeout"),
+		}
+		fh := failed.handler(t)
+		csrf = csrfOf(t, editorGet(t, fh, "/device/192.0.2.1/scan"))
+		scanned = postFormCookie(t, fh, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body = string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK || !strings.Contains(body, "reachable") {
+			t.Fatalf("scan with SNMP failure %d %s", scanned.StatusCode, body)
+		}
+		got, err = failed.store.QuerySamples(context.Background(), series, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("failed SNMP wrote %+v", got)
+		}
+	})
+
+	t.Run("scan: ad-hoc /probe does not write interface samples", func(t *testing.T) {
+		f := scanFixture(t)
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				SysDescr: "lab switch", Interfaces: []string{"eth0"}, Indexes: []int{1},
+				Port: 161, Version: config.SNMPV2c, Community: "s3cret-scan",
+			},
+			CounterSnaps: [][]snmp.IfaceCounters{
+				{{Name: "eth0", Index: 1, InOctets: 1000, OutOctets: 2000, InWidth: 64, OutWidth: 64, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true}},
+				{{Name: "eth0", Index: 1, InOctets: 3000, OutOctets: 4000, InWidth: 64, OutWidth: 64, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true}},
+			},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/probe"))
+		probed := postFormCookie(t, h, "/probe", csrf, url.Values{"csrf": {csrf}, "host": {"192.0.2.1"}})
+		if probed.StatusCode != http.StatusOK {
+			t.Fatalf("probe %d %s", probed.StatusCode, readBody(t, probed))
+		}
+		series := snmp.Series(model.MetricIfInOctets, "192.0.2.1", "eth0")
+		got, err := f.store.QuerySamples(context.Background(), series, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("adhoc probe wrote %+v", got)
 		}
 	})
 

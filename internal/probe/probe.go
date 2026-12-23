@@ -24,6 +24,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
@@ -163,6 +165,7 @@ type Transport interface {
 	DNS(ctx context.Context, server string) (bool, error)
 	Starlink(ctx context.Context, addr string) (bool, error)
 	SNMPGet(ctx context.Context, host string, port int, facts SNMPFacts, oids []string) ([]SNMPValue, error)
+	SNMPCounters(ctx context.Context, host string, port int, facts SNMPFacts, ifaces []snmp.Iface) ([]snmp.IfaceCounters, error)
 	StarlinkStatus(ctx context.Context, addr string) (StarlinkStatus, error)
 }
 
@@ -216,12 +219,16 @@ type DeviceIdentity = parse.DeviceIdentity
 // DeviceChecks stay in memory for O3-5. Config and the Pebble schema
 // are unchanged.
 type Report struct {
-	Host         string         `json:"host"`
-	Device       string         `json:"device"`
-	Identity     DeviceIdentity `json:"identity"`
-	DeviceChecks []DeviceCheck  `json:"deviceChecks,omitempty"`
-	Steps        []Step         `json:"steps"`
-	Suggestions  []Suggestion   `json:"suggestions"`
+	Host         string           `json:"host"`
+	Device       string           `json:"device"`
+	Identity     DeviceIdentity   `json:"identity"`
+	DeviceChecks []DeviceCheck    `json:"deviceChecks,omitempty"`
+	Interfaces   []snmp.IfaceRate `json:"interfaces,omitempty"`
+	Steps        []Step           `json:"steps"`
+	Suggestions  []Suggestion     `json:"suggestions"`
+	// SNMP is the agent facts from this walk, including credentials
+	// used for a later counter read. It is not written to JSON or HTML.
+	SNMP *SNMPFacts `json:"-"`
 }
 
 // Run executes the probe steps. A failed step is recorded and the walk
@@ -282,6 +289,10 @@ func Run(ctx context.Context, opt Options) (Report, error) {
 	report.step("udp", strings.Join(udpDetail, ","), nil)
 
 	snmpFacts, snmpOK := report.snmp(ctx, opt, udp[161])
+	if snmpOK {
+		held := snmpFacts
+		report.SNMP = &held
+	}
 	banner := report.ssh(ctx, opt, tcp[22])
 	hits := report.http(ctx, opt, tcp)
 	report.dns(ctx, opt, udp[53] || tcp[53])
@@ -297,6 +308,12 @@ func (r *Report) step(name, detail string, err error) {
 		st.Err = err.Error()
 	}
 	r.Steps = append(r.Steps, st)
+}
+
+// AddStep records one scan or probe step. The on-demand scan uses it
+// after the walk to note interface rate sampling.
+func (r *Report) AddStep(name, detail string, err error) {
+	r.step(name, detail, err)
 }
 
 // scanTCP dials every port at once. Closed and filtered ports then cost
@@ -664,7 +681,7 @@ func snmpPorts(host string, cfg config.Config, portOpen bool) []int {
 	}
 	seen := map[int]bool{config.DefaultSNMPPort: portOpen}
 	for _, target := range cfg.Targets {
-		if target.SNMP == nil || !sameHost(target.Address, host) {
+		if target.SNMP == nil || !hostMatchesTarget(host, target) {
 			continue
 		}
 		port := target.SNMP.Port
@@ -685,17 +702,27 @@ func sameHost(a, b string) bool {
 }
 
 // hostMatchesTarget reports whether host is the configured address of
-// target. Canonical IP spellings of the same address match.
+// target. Canonical IP spellings of the same address match. A scan
+// locked to the canonical IP also matches a target whose address is a
+// hostname that resolves to that IP, so the saved SNMP port is used.
 func hostMatchesTarget(host string, target config.Target) bool {
 	if sameHost(target.Address, host) {
 		return true
 	}
-	want, err := model.CanonicalIP(strings.TrimSpace(host))
-	if err != nil {
-		return false
+	want := targetIdentity(host)
+	got := targetIdentity(target.Address)
+	return want != "" && want == got
+}
+
+func targetIdentity(address string) string {
+	if ip := collect.LiteralIdentity(address); ip != "" {
+		return ip
 	}
-	got, err := model.CanonicalIP(strings.TrimSpace(target.Address))
-	return err == nil && got == want
+	ip, err := collect.ResolveIdentity(context.Background(), address, nil)
+	if err != nil {
+		return ""
+	}
+	return ip
 }
 
 func deviceName(host, reverse string) string {

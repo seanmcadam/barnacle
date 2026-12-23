@@ -32,6 +32,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/auth"
 	"github.com/seanmcadam/barnacle/internal/clock"
+	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
@@ -60,6 +61,9 @@ const (
 	// smartWriteBudget covers SMART disk reads after the opening
 	// preflight session, which have their own timeout per disk.
 	smartWriteBudget = 2 * time.Minute
+	// scanWriteBudget covers the 15s scan plus the on-demand SNMP
+	// counter pause and the two counter reads.
+	scanWriteBudget = 20 * time.Second
 )
 
 // Options configures a Server. Store and Auth are required.
@@ -99,6 +103,9 @@ type Options struct {
 	// Resolve turns a hostname into an IP. Nil uses the host resolver.
 	// IP literals never reach Resolve. The result is canonicalized.
 	Resolve func(context.Context, string) (string, error)
+	// SampleWait pauses between the two on-demand counter reads.
+	// Nil sleeps for the interval, or until ctx is done.
+	SampleWait func(context.Context, time.Duration) error
 }
 
 // Server serves the web UI. It reads the store and does not poll.
@@ -124,6 +131,8 @@ type Server struct {
 	limiter    *probe.Limiter
 	held       probeHold
 	scans      scanHold
+	counters   snmp.CounterHold
+	sampleWait func(context.Context, time.Duration) error
 	resolve    func(context.Context, string) (string, error)
 	keysMu     sync.Mutex
 	resolved   map[string]resolvedAddr
@@ -175,6 +184,7 @@ func New(opt Options) (*Server, error) {
 		apply:      opt.Apply,
 		configs:    opt.Configs,
 		transport:  opt.Transport,
+		sampleWait: opt.SampleWait,
 		resolve:    opt.Resolve,
 		limiter:    probe.NewLimiter(probe.RateWindow, clk),
 		tmpl:       tmpl,

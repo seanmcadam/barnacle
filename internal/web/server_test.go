@@ -80,6 +80,10 @@ func (f *fixture) handler(t *testing.T) http.Handler {
 		Extra:      f.extra,
 		Resolve:    f.resolve,
 		Transport:  f.transport,
+		SampleWait: func(ctx context.Context, d time.Duration) error {
+			f.clk.Advance(d)
+			return ctx.Err()
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
