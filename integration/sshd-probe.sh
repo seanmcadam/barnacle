@@ -10,7 +10,6 @@ Port 22
 PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-UsePAM no
 UseDNS no
 PidFile /tmp/sshd.pid
 EOF

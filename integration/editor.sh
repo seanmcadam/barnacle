@@ -129,6 +129,31 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
+# webd.sh and sshd-probe.sh install packages at container start, so wait
+# until the alternate HTTP port and SSH banner port are actually listening.
+listen=0
+i=0
+while [ "$i" -lt 90 ]; do
+  web8000=0
+  ssh22=0
+  if compose exec -T barnacle wget -q -O /dev/null "http://web:8000/"; then
+    web8000=1
+  fi
+  if compose logs sshd 2>&1 | grep -q 'Server listening'; then
+    ssh22=1
+  fi
+  if [ "$web8000" = 1 ] && [ "$ssh22" = 1 ]; then
+    listen=1
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ "$listen" != 1 ]; then
+  echo "web:8000 or sshd:22 was not listening for the probe" >&2
+  exit 1
+fi
+
 web_probe="$(api -d '{"host":"web"}' "http://${addr}/api/probe")"
 printf '%s' "$web_probe" | grep -q '"kind": "http"'
 printf '%s' "$web_probe" | grep -q 'https://web'

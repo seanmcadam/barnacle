@@ -6,7 +6,8 @@
 # Docker redirects UDP 53, and a dnsmasq on another port never saw a query.
 set -eu
 
-apk add --no-cache openssl
+# alpine:3.25 ships BusyBox without httpd. busybox-extras provides it.
+apk add --no-cache openssl busybox-extras
 
 mkdir -p /srv
 printf 'barnacle-ok\n' > /srv/index.html
@@ -23,6 +24,8 @@ fi
 openssl x509 -in /tmp/cert.pem -noout -enddate
 
 cd /srv
-# Alternate HTTP port for the M9 probe. HTTPS stays on 443.
+# Alternate HTTP port for the M9 probe. BusyBox httpd daemonizes unless -f
+# is set, so HTTPS can stay in the foreground on 443.
 httpd -p 8000 -h /srv
+echo "http 8000 ready"
 exec openssl s_server -accept 443 -cert /tmp/cert.pem -key /tmp/key.pem -WWW -quiet
