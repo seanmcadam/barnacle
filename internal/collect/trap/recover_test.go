@@ -60,6 +60,8 @@ func TestConsumeRecoversPanic(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
-	<-errCh
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
+	}
 	t.Fatalf("panic was not recovered: %q", buf.String())
 }

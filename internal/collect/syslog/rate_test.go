@@ -56,6 +56,8 @@ func TestIngestRateLimit(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
-	<-errCh
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
+	}
 	t.Fatal("rate-limited receiver stored no logs")
 }
