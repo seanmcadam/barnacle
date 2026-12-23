@@ -8,6 +8,7 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -162,6 +163,44 @@ func TestProbeAllowCIDRs(t *testing.T) {
 	cfg.Probe.AllowCIDRs = []string{"not-a-cidr"}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("bad cidr accepted")
+	}
+}
+
+func TestMarshalOmitsEmptyProbe(t *testing.T) {
+	data, err := Marshal(Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(`"probe"`)) {
+		t.Fatalf("empty probe was written\n%s", data)
+	}
+	cfg := Default()
+	cfg.Probe.AllowCIDRs = []string{"192.0.2.0/24"}
+	data, err = Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"allowCidrs"`)) {
+		t.Fatalf("probe allow list missing\n%s", data)
+	}
+}
+
+func TestExampleConfigsStayCanonical(t *testing.T) {
+	path := filepath.Join("..", "..", "deploy", "examples", "lan.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Unmarshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("%s is not canonical\n%s", path, got)
 	}
 }
 

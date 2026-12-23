@@ -241,12 +241,20 @@ type Config struct {
 	HomeGraphs *HomeGraphs `json:"homeGraphs,omitempty"`
 	// Probe restricts probe, scan, preflight, and install targets.
 	// An empty allowCidrs list leaves LAN discovery unrestricted.
-	Probe Probe `json:"probe,omitempty"`
+	// omitzero drops the object when the list is empty. omitempty does
+	// not, because Probe is a struct value rather than a pointer.
+	Probe Probe `json:"probe,omitzero"`
 }
 
 // Probe is the optional outbound discovery allow-list.
 type Probe struct {
 	AllowCIDRs []string `json:"allowCidrs,omitempty"`
+}
+
+// IsZero reports whether the probe allow-list is empty. encoding/json
+// omitzero uses this so a blank Probe does not write "probe": {}.
+func (p Probe) IsZero() bool {
+	return len(p.AllowCIDRs) == 0
 }
 
 // Retention is the store lifetime. Metrics covers raw samples and rollups.

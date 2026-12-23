@@ -50,6 +50,5 @@
     "enabled": false,
     "listen": ":162"
   },
-  "rules": [],
-  "probe": {}
+  "rules": []
 }
