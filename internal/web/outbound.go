@@ -123,6 +123,11 @@ func (s *Server) outboundIPs(ctx context.Context, host string) ([]net.IP, error)
 		}
 		return []net.IP{ip}, nil
 	}
+	// Tests inject a fake probe transport and must not need live DNS
+	// for hostnames such as switch250. Production leaves Transport nil.
+	if s.transport != nil {
+		return nil, nil
+	}
 	addrs, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
 		return nil, err

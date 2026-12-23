@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"log"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,8 +27,25 @@ func (panicStore) AppendTraps(context.Context, []model.TrapEvent) error {
 	panic("trap store")
 }
 
+type syncBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
 func TestConsumeRecoversPanic(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuf
 	netw := fake.New()
 	netw.QueuePacket("udp", ":162", fake.Packet{
 		Data: linkPacket(t, "1.3.6.1.6.3.1.1.5.3", 1),
@@ -50,7 +68,7 @@ func TestConsumeRecoversPanic(t *testing.T) {
 	go func() { errCh <- rec.Serve(ctx) }()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if bytes.Contains(buf.Bytes(), []byte("panic")) {
+		if bytes.Contains([]byte(buf.String()), []byte("panic")) {
 			cancel()
 			if err := <-errCh; err != nil {
 				t.Fatal(err)
