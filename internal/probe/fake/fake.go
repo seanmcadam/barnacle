@@ -32,6 +32,7 @@ type Transport struct {
 	UDP           map[int]bool
 	Agent         probe.SNMPFacts
 	AgentErr      error
+	SNMPPorts     []int
 	Ident         string
 	Pages         map[string]probe.HTTPFacts
 	HTTPFail      map[string]error
@@ -95,6 +96,7 @@ func (t *Transport) SNMP(ctx context.Context, host string, port int, cfg config.
 	if err := ctx.Err(); err != nil {
 		return probe.SNMPFacts{}, err
 	}
+	t.SNMPPorts = append(t.SNMPPorts, port)
 	if t.AgentErr != nil {
 		return probe.SNMPFacts{}, t.AgentErr
 	}

@@ -67,6 +67,34 @@ func TestProbe(t *testing.T) {
 		}
 	})
 
+	t.Run("probe: a saved SNMP port is walked when UDP 161 is closed", func(t *testing.T) {
+		tr := &pfake.Transport{
+			Agent: probe.SNMPFacts{
+				SysDescr: "lab switch", Interfaces: []string{"lo"}, Indexes: []int{1},
+				Version: config.SNMPV2c, Community: "public",
+			},
+		}
+		cfg := config.Config{Targets: []config.Target{{
+			Name: "switch", Address: "192.0.2.10",
+			SNMP: &config.SNMP{Port: 1161, Version: config.SNMPV2c, Community: "public"},
+		}}}
+		report, err := probe.Run(context.Background(), probe.Options{
+			Host: "192.0.2.10", Config: cfg, Transport: tr,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stepHas(report, "snmp", "port closed") {
+			t.Fatalf("saved port 1161 was skipped because UDP 161 was closed: %+v", report.Steps)
+		}
+		if !stepHas(report, "snmp", "1 interfaces") || !stepHas(report, "snmp", "lo") {
+			t.Fatalf("snmp step %+v", report.Steps)
+		}
+		if len(tr.SNMPPorts) == 0 || tr.SNMPPorts[0] != 1161 {
+			t.Fatalf("snmp ports %v, want 1161", tr.SNMPPorts)
+		}
+	})
+
 	t.Run("probe: SNMP ifTable walk lists discovered interfaces", func(t *testing.T) {
 		report := runLive(t, "192.0.2.9", config.Config{}, &agentDialer{
 			acceptCommunity: "public",

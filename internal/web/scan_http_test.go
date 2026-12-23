@@ -351,6 +351,48 @@ func TestTargetScan(t *testing.T) {
 		}
 	})
 
+	t.Run("scan: a hostname target still samples SNMP on the saved port", func(t *testing.T) {
+		f := scanFixture(t)
+		f.cfg.Targets[0].Address = "snmp"
+		f.cfg.Targets[0].SNMP.Port = 1161
+		f.resolve = func(_ context.Context, host string) (string, error) {
+			if host == "snmp" {
+				return "192.0.2.1", nil
+			}
+			return "", errors.New("no such host")
+		}
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			Agent: probe.SNMPFacts{
+				SysDescr: "lab switch", Interfaces: []string{"lo"}, Indexes: []int{1},
+				Port: 1161, Version: config.SNMPV2c, Community: "s3cret-scan",
+			},
+			CounterSnaps: [][]snmp.IfaceCounters{
+				{{Name: "lo", Index: 1, InOctets: 1000, OutOctets: 2000, InWidth: 64, OutWidth: 64, InErrors: 1, OutErrors: 2, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true}},
+				{{Name: "lo", Index: 1, InOctets: 2500, OutOctets: 4000, InWidth: 64, OutWidth: 64, InErrors: 3, OutErrors: 4, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true}},
+			},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/gateway/scan"))
+		scanned := postFormCookie(t, h, "/device/gateway/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		if strings.Contains(body, "<td>snmp</td><td>port closed</td>") || !strings.Contains(body, "snmp-rates") || !strings.Contains(body, "interfaces:") {
+			t.Fatalf("hostname target missed saved SNMP port\n%s", body)
+		}
+		tr := f.transport.(*fake.Transport)
+		if len(tr.SNMPPorts) == 0 || tr.SNMPPorts[0] != 1161 {
+			t.Fatalf("scan snmp ports %v, want 1161", tr.SNMPPorts)
+		}
+		series := snmp.Series(model.MetricIfInOctets, "192.0.2.1", "lo")
+		got, err := f.store.QuerySamples(context.Background(), series, f.now.Add(-time.Minute), f.now.Add(time.Minute))
+		if err != nil || len(got) != 1 || got[0].Value != 1500 {
+			t.Fatalf("stored %+v err=%v", got, err)
+		}
+	})
+
 	t.Run("scan: SNMP absent or failed does not break the scan or write samples", func(t *testing.T) {
 		f := scanFixture(t)
 		f.transport = &fake.Transport{

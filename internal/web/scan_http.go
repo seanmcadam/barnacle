@@ -130,6 +130,7 @@ func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
 	}
 	extendWriteDeadline(w, scanWriteBudget)
 	opt := s.probeOptions(host)
+	opt.Config = scanProbeConfig(opt.Config, target, host)
 	report, err := probe.Run(r.Context(), opt)
 	if err != nil {
 		s.failScan(w, r, target, key, host, err)
@@ -230,6 +231,27 @@ func (s *Server) waitSample(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// scanProbeConfig copies cfg and points the scanned target at host.
+// The scan is locked to the canonical IP, while config may still name
+// that target by hostname. Matching on the IP lets the walk use the
+// saved SNMP port, including a non-default port such as 1161.
+func scanProbeConfig(cfg config.Config, target config.Target, host string) config.Config {
+	if host == "" {
+		return cfg
+	}
+	out := cfg
+	out.Targets = append([]config.Target(nil), cfg.Targets...)
+	for i, item := range out.Targets {
+		if item.ScheduleName() != target.ScheduleName() && item.Address != target.Address {
+			continue
+		}
+		item.Address = host
+		out.Targets[i] = item
+		break
+	}
+	return out
 }
 
 func scanIfaces(facts probe.SNMPFacts) []snmp.Iface {

@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
@@ -680,7 +681,7 @@ func snmpPorts(host string, cfg config.Config, portOpen bool) []int {
 	}
 	seen := map[int]bool{config.DefaultSNMPPort: portOpen}
 	for _, target := range cfg.Targets {
-		if target.SNMP == nil || !sameHost(target.Address, host) {
+		if target.SNMP == nil || !hostMatchesTarget(host, target) {
 			continue
 		}
 		port := target.SNMP.Port
@@ -701,17 +702,27 @@ func sameHost(a, b string) bool {
 }
 
 // hostMatchesTarget reports whether host is the configured address of
-// target. Canonical IP spellings of the same address match.
+// target. Canonical IP spellings of the same address match. A scan
+// locked to the canonical IP also matches a target whose address is a
+// hostname that resolves to that IP, so the saved SNMP port is used.
 func hostMatchesTarget(host string, target config.Target) bool {
 	if sameHost(target.Address, host) {
 		return true
 	}
-	want, err := model.CanonicalIP(strings.TrimSpace(host))
-	if err != nil {
-		return false
+	want := targetIdentity(host)
+	got := targetIdentity(target.Address)
+	return want != "" && want == got
+}
+
+func targetIdentity(address string) string {
+	if ip := collect.LiteralIdentity(address); ip != "" {
+		return ip
 	}
-	got, err := model.CanonicalIP(strings.TrimSpace(target.Address))
-	return err == nil && got == want
+	ip, err := collect.ResolveIdentity(context.Background(), address, nil)
+	if err != nil {
+		return ""
+	}
+	return ip
 }
 
 func deviceName(host, reverse string) string {
