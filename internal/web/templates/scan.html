@@ -22,6 +22,17 @@
 {{else}}
 <p class="identity">Device unidentified</p>
 {{end}}
+{{if .Report.DeviceChecks}}
+<h2>Device-specific checks</h2>
+<table class="checks" id="device-checks">
+<thead><tr><th>Check</th><th>Family</th><th>Status</th><th>Detail</th></tr></thead>
+<tbody>
+{{range .Report.DeviceChecks}}<tr>
+<td>{{.Name}}</td><td>{{.Family}}</td><td>{{.Status}}</td><td>{{.Detail}}{{if .Err}} {{.Err}}{{end}}{{if .Facts}}<ul>{{range .Facts}}<li>{{.Name}} {{.Value}}</li>{{end}}</ul>{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
 <table class="checks">
 <thead><tr><th>Step</th><th>Detail</th><th>Error</th></tr></thead>
 <tbody>

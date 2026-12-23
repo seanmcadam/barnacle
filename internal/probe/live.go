@@ -22,6 +22,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/collect/ping"
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
+	"github.com/seanmcadam/barnacle/internal/collect/starlink"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
@@ -188,7 +189,7 @@ func (Live) HTTP(ctx context.Context, rawURL string) (HTTPFacts, error) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-	facts := HTTPFacts{Status: res.StatusCode, Server: res.Header.Get("Server")}
+	facts := HTTPFacts{Status: res.StatusCode, Server: res.Header.Get("Server"), Body: string(body)}
 	if m := titlePattern.FindSubmatch(body); len(m) == 2 {
 		facts.Title = strings.TrimSpace(string(m[1]))
 	}
@@ -228,6 +229,55 @@ func (Live) Starlink(ctx context.Context, addr string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialBudget)
 	defer cancel()
 	return DialStarlink(ctx, addr)
+}
+
+// SNMPGet reads the named OIDs with the credentials that already
+// answered during the scan. Missing instances stay OK=false.
+func (l Live) SNMPGet(ctx context.Context, host string, port int, facts SNMPFacts, oids []string) ([]SNMPValue, error) {
+	dialer := l.Dialer
+	if dialer == nil {
+		dialer = snmp.GoSNMP{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, snmpBudget)
+	defer cancel()
+	version := facts.Version
+	if version == "" {
+		version = config.SNMPV2c
+	}
+	client, err := dialer.Dial(ctx, snmp.Target{
+		Address: host, Port: uint16(port), Version: version,
+		Community: facts.Community, User: facts.User,
+		AuthProtocol: facts.AuthProtocol, AuthPass: facts.AuthPass,
+		PrivProtocol: facts.PrivProtocol, PrivPass: facts.PrivPass,
+		Timeout: snmpBudget, Retries: 0,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = client.Close() }()
+	vars, err := client.Get(ctx, oids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SNMPValue, len(vars))
+	for i, v := range vars {
+		out[i] = SNMPValue{OID: v.OID, Text: v.Text, Uint: v.Uint, OK: v.OK, IsText: v.IsText}
+	}
+	return out, nil
+}
+
+// StarlinkStatus reads dish get_status. It is read-only.
+func (Live) StarlinkStatus(ctx context.Context, addr string) (StarlinkStatus, error) {
+	got, err := starlink.ReadDishStatus(ctx, addr)
+	if err != nil {
+		return StarlinkStatus{}, err
+	}
+	return StarlinkStatus{
+		HardwareVersion: got.HardwareVersion, SoftwareVersion: got.SoftwareVersion,
+		State: got.State, UptimeS: got.UptimeS,
+		CurrentlyObstructed: got.CurrentlyObstructed, FractionObstructed: got.FractionObstructed,
+		PopPingLatencyMs: got.PopPingLatencyMs, PopPingDropRate: got.PopPingDropRate,
+	}, nil
 }
 
 type snmpCred struct {

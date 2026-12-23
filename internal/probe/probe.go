@@ -96,7 +96,8 @@ type SNMPFacts struct {
 	PrivPass      string
 }
 
-// HTTPFacts is one HTTP or HTTPS response.
+// HTTPFacts is one HTTP or HTTPS response. Body is the truncated
+// response kept for device-specific checks. It is not written to HTML.
 type HTTPFacts struct {
 	Status   int
 	Server   string
@@ -104,6 +105,49 @@ type HTTPFacts struct {
 	CertDays float64
 	CertOK   bool
 	Err      string
+	Body     string `json:"-"`
+}
+
+// SNMPValue is one targeted SNMP GET result. OK is false for
+// NoSuchObject, NoSuchInstance, and other missing values.
+type SNMPValue struct {
+	OID    string
+	Text   string
+	Uint   uint64
+	OK     bool
+	IsText bool
+}
+
+// StarlinkStatus is the read-only dish get_status facts. Secrets and
+// location are not part of this value.
+type StarlinkStatus struct {
+	HardwareVersion     string
+	SoftwareVersion     string
+	State               string
+	UptimeS             uint64
+	CurrentlyObstructed bool
+	FractionObstructed  float64
+	PopPingLatencyMs    float64
+	PopPingDropRate     float64
+}
+
+// DeviceFact is one named value from a device-specific check.
+type DeviceFact struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// DeviceCheck is one read-only check run after identification.
+// Status is ok, unsupported, error, or timeout. Facts never include
+// SNMP communities, v3 passwords, or SSH keys.
+type DeviceCheck struct {
+	Name   string       `json:"name"`
+	Family string       `json:"family"`
+	Status string       `json:"status"`
+	OK     bool         `json:"ok"`
+	Detail string       `json:"detail,omitempty"`
+	Facts  []DeviceFact `json:"facts,omitempty"`
+	Err    string       `json:"err,omitempty"`
 }
 
 // Transport is the network used by a probe. The live implementation dials.
@@ -118,6 +162,8 @@ type Transport interface {
 	HTTP(ctx context.Context, rawURL string) (HTTPFacts, error)
 	DNS(ctx context.Context, server string) (bool, error)
 	Starlink(ctx context.Context, addr string) (bool, error)
+	SNMPGet(ctx context.Context, host string, port int, facts SNMPFacts, oids []string) ([]SNMPValue, error)
+	StarlinkStatus(ctx context.Context, addr string) (StarlinkStatus, error)
 }
 
 // Options is one requested probe.
@@ -167,12 +213,15 @@ type Suggestion struct {
 type DeviceIdentity = parse.DeviceIdentity
 
 // Report is the probe result. Suggestions are not saved.
+// DeviceChecks stay in memory for O3-5. Config and the Pebble schema
+// are unchanged.
 type Report struct {
-	Host        string         `json:"host"`
-	Device      string         `json:"device"`
-	Identity    DeviceIdentity `json:"identity"`
-	Steps       []Step         `json:"steps"`
-	Suggestions []Suggestion   `json:"suggestions"`
+	Host         string         `json:"host"`
+	Device       string         `json:"device"`
+	Identity     DeviceIdentity `json:"identity"`
+	DeviceChecks []DeviceCheck  `json:"deviceChecks,omitempty"`
+	Steps        []Step         `json:"steps"`
+	Suggestions  []Suggestion   `json:"suggestions"`
 }
 
 // Run executes the probe steps. A failed step is recorded and the walk
@@ -234,10 +283,11 @@ func Run(ctx context.Context, opt Options) (Report, error) {
 
 	snmpFacts, snmpOK := report.snmp(ctx, opt, udp[161])
 	banner := report.ssh(ctx, opt, tcp[22])
-	pages := report.http(ctx, opt, tcp)
+	hits := report.http(ctx, opt, tcp)
 	report.dns(ctx, opt, udp[53] || tcp[53])
 	starlinkOK := report.starlink(ctx, opt)
-	report.identify(opt, snmpFacts, snmpOK, banner, pages, starlinkOK)
+	report.identify(opt, snmpFacts, snmpOK, banner, httpHints(hits), starlinkOK)
+	report.deviceChecks(ctx, opt, snmpFacts, snmpOK, hits, starlinkOK)
 	return report, nil
 }
 
@@ -469,7 +519,25 @@ func (r *Report) ssh(ctx context.Context, opt Options, open bool) string {
 	return banner
 }
 
-func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) []parse.HTTPHint {
+type httpHit struct {
+	name  string
+	url   string
+	port  int
+	facts HTTPFacts
+	err   error
+}
+
+func httpHints(hits []httpHit) []parse.HTTPHint {
+	var pages []parse.HTTPHint
+	for _, got := range hits {
+		if httpOK(got.facts, got.err) {
+			pages = append(pages, parse.HTTPHint{Server: got.facts.Server, Title: got.facts.Title})
+		}
+	}
+	return pages
+}
+
+func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) []httpHit {
 	type webSite struct {
 		port    int
 		path    string
@@ -484,25 +552,18 @@ func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) []pars
 	if tcp[9100] {
 		sites = append(sites, webSite{port: 9100, path: "/metrics", metrics: true})
 	}
-	type hit struct {
-		name  string
-		url   string
-		facts HTTPFacts
-		err   error
-	}
-	hits := make([]hit, len(sites))
+	hits := make([]httpHit, len(sites))
 	var wg sync.WaitGroup
 	for i, item := range sites {
 		wg.Add(1)
 		go func(i int, item webSite) {
 			defer wg.Done()
 			name, rawURL, facts, err := probeHTTP(ctx, opt.Transport, opt.Host, item.port, item.path, item.metrics)
-			hits[i] = hit{name: name, url: rawURL, facts: facts, err: err}
+			hits[i] = httpHit{name: name, url: rawURL, port: item.port, facts: facts, err: err}
 		}(i, item)
 	}
 	wg.Wait()
 	var found []string
-	var pages []parse.HTTPHint
 	for _, got := range hits {
 		detail := httpDetail(got.url, got.facts)
 		if got.err != nil {
@@ -514,16 +575,13 @@ func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) []pars
 		}
 		found = append(found, got.name)
 		r.Suggestions = append(r.Suggestions, httpSuggestion(r.Device, got.name, got.url, got.facts))
-		if httpOK(got.facts, got.err) {
-			pages = append(pages, parse.HTTPHint{Server: got.facts.Server, Title: got.facts.Title})
-		}
 	}
 	if len(found) == 0 {
 		r.step("http", "no open http port", nil)
 		return nil
 	}
 	r.step("http", strings.Join(found, ","), nil)
-	return pages
+	return hits
 }
 
 func (r *Report) dns(ctx context.Context, opt Options, open bool) {

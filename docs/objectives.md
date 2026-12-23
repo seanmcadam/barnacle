@@ -1161,11 +1161,31 @@ general checks.
 **Depends on.** O3-3, O3-4. Which device-specific checks exist, and
 which general checks always run.
 
+Settled for this slice:
+
+- After `IdentifyDevice`, the scan runs read-only family checks and
+  stores them in memory on `probe.Report.DeviceChecks`. Config JSON
+  and the Pebble schema are unchanged. Device-specific items are not
+  written onto the IP entry in this slice.
+- An unidentified device runs no device-specific checks. General
+  steps and suggestions stay. A failed, unsupported, or timed-out
+  check records status on that check only.
+- Starlink uses one read-only gRPC `get_status` (software, hardware,
+  state, obstruction) when the scanned host is the dish. SNMP
+  families use the credentials that already answered: Linux/Net-SNMP,
+  Cisco, MikroTik, Ubiquiti, Synology, APC, pfSense/OPNsense, and a
+  generic SNMP set for other identified agents. Web families
+  (Proxmox, Pi-hole, Synology, pfSense/OPNsense, Ubiquiti) summarize
+  observed HTTP facts and try unauthenticated read-only endpoints.
+- The scan page lists check name, family, status, and facts. The
+  target `Last scan` section shows a short summary. SNMP communities,
+  v3 passwords, and SSH keys stay out of HTML and URLs.
+
 **Verification.**
 
 - `probe: an identified fixture offers that device's checks`
 - `probe: an unidentified device offers only the general checks`
-- a checked device-specific item is stored on the IP entry
+- httptest of `scan.html` rendering device-specific checks
 
 #### O3-6 On-demand interface bandwidth and error samples
 
