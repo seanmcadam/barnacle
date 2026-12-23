@@ -9,6 +9,9 @@ package probe
 
 import (
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/seanmcadam/barnacle/internal/config"
@@ -21,6 +24,13 @@ import (
 // Merge returns the preflight error with cfg unchanged. thresholds lists
 // the threshold checkbox ids the operator turned on. acknowledge allows
 // a preflight warning to be saved.
+//
+// An existing target is matched by canonical IP first, then by address
+// or name, so a second capability on the same IP updates that one entry.
+// HTTP and DNS checks land on that IP's nested checks. Trap association
+// stays the global listener plus source-IP match: applying SNMP on the
+// IP entry is what lets that target's traps show, and Merge does not
+// rewrite the top-level traps block.
 func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []string, acknowledge bool) (config.Config, error) {
 	data, err := config.Marshal(cfg)
 	if err != nil {
@@ -32,10 +42,6 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 	}
 	want := setOf(checked)
 	th := setOf(thresholds)
-	byName := map[string]int{}
-	for i, target := range next.Targets {
-		byName[target.ScheduleName()] = i
-	}
 	for _, sug := range suggestions {
 		if _, ok := want[sug.ID]; !ok {
 			continue
@@ -61,19 +67,15 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 		if _, ok := th[sug.ThresholdID()]; ok {
 			wantThreshold = true
 		}
-		if idx, ok := byName[target.Name]; ok {
-			mergeTarget(&next.Targets[idx], target, sug.Kind, wantThreshold)
-			continue
-		}
-		if idx, ok := targetByAddress(&next, target.Address); ok {
+		if idx, ok := findTarget(&next, target); ok {
 			mergeTarget(&next.Targets[idx], target, sug.Kind, wantThreshold)
 			continue
 		}
 		if wantThreshold {
 			applyTargetThreshold(&target, sug.Kind)
 		}
+		target.Name = uniqueTargetName(&next, target)
 		next.Targets = append(next.Targets, target)
-		byName[target.ScheduleName()] = len(next.Targets) - 1
 	}
 	// Marshal fills defaults on a detached copy, so a failure leaves both
 	// cfg and this local next untouched. Unmarshal returns that prepared
@@ -83,6 +85,23 @@ func Merge(cfg config.Config, suggestions []Suggestion, checked, thresholds []st
 		return config.Config{}, err
 	}
 	return config.Unmarshal(data)
+}
+
+// FilterHost keeps suggestions whose address or check host is host.
+// Canonical IP spellings of the same address match. The target scan
+// apply path uses this so a held report cannot write another IP.
+func FilterHost(suggestions []Suggestion, host string) []Suggestion {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return nil
+	}
+	out := make([]Suggestion, 0, len(suggestions))
+	for _, sug := range suggestions {
+		if sameLiteral(suggestionHost(sug), host) || sameHost(suggestionHost(sug), host) {
+			out = append(out, sug)
+		}
+	}
+	return out
 }
 
 // ThresholdID is the checkbox id, or empty when the suggestion has none.
@@ -107,14 +126,17 @@ func addCheck(cfg *config.Config, check config.Check) {
 	if checkAlreadyPresent(cfg, check) {
 		return
 	}
+	check.Name = uniqueCheckName(cfg, check.Name)
+	host := checkHost(check)
+	if idx, ok := targetByHost(cfg, host); ok {
+		cfg.Targets[idx].Checks = append(cfg.Targets[idx].Checks, check)
+		return
+	}
 	cfg.SetCheck(check)
 }
 
 func checkAlreadyPresent(cfg *config.Config, check config.Check) bool {
 	for _, existing := range cfg.Checks() {
-		if existing.Name == check.Name {
-			return true
-		}
 		if existing.Kind != check.Kind {
 			continue
 		}
@@ -124,12 +146,197 @@ func checkAlreadyPresent(cfg *config.Config, check config.Check) bool {
 				return true
 			}
 		case config.KindDNS:
-			if existing.Server == check.Server && existing.Query == check.Query && existing.Type == check.Type {
+			if existing.Server == check.Server && existing.Query == check.Query && dnsType(existing.Type) == dnsType(check.Type) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func uniqueCheckName(cfg *config.Config, want string) string {
+	want = strings.TrimSpace(want)
+	if want == "" {
+		want = "check"
+	}
+	used := usedMonitorNames(cfg)
+	if _, ok := used[want]; !ok && validCheckName(want) {
+		return want
+	}
+	base := want
+	for n := 2; ; n++ {
+		suffix := "-" + strconv.Itoa(n)
+		stem := base
+		if keep := 128 - len(suffix); len(stem) > keep {
+			stem = stem[:keep]
+		}
+		stem = strings.Trim(stem, "-.")
+		if stem == "" {
+			stem = "check"
+		}
+		name := stem + suffix
+		if _, ok := used[name]; !ok && validCheckName(name) {
+			return name
+		}
+	}
+}
+
+func uniqueTargetName(cfg *config.Config, target config.Target) string {
+	used := usedMonitorNames(cfg)
+	want := strings.TrimSpace(target.Name)
+	if want != "" {
+		if _, ok := used[want]; !ok && validCheckName(want) {
+			return want
+		}
+	}
+	address := strings.TrimSpace(target.Address)
+	if address != "" {
+		if _, ok := used[address]; !ok {
+			return ""
+		}
+	}
+	base := want
+	if base == "" {
+		base = address
+	}
+	if base == "" {
+		base = "device"
+	}
+	return uniqueCheckName(cfg, base)
+}
+
+func usedMonitorNames(cfg *config.Config) map[string]struct{} {
+	used := map[string]struct{}{}
+	for _, target := range cfg.Targets {
+		if target.Pinged() {
+			used[target.ScheduleName()] = struct{}{}
+		}
+		for _, check := range target.Checks {
+			used[check.Name] = struct{}{}
+		}
+	}
+	for _, dish := range cfg.Starlink {
+		used[dish.Name] = struct{}{}
+	}
+	if cfg.Host.Enabled {
+		used[config.HostName] = struct{}{}
+	}
+	return used
+}
+
+func validCheckName(name string) bool {
+	if name == "" || len(name) > 128 {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-' || r == '_' || r == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func checkHost(check config.Check) string {
+	switch check.Kind {
+	case config.KindDNS:
+		return hostOnly(check.Server)
+	case config.KindHTTP:
+		u, err := url.Parse(check.URL)
+		if err != nil {
+			return ""
+		}
+		return u.Hostname()
+	default:
+		return ""
+	}
+}
+
+func suggestionHost(sug Suggestion) string {
+	if sug.Check != nil {
+		return checkHost(*sug.Check)
+	}
+	return strings.TrimSpace(sug.Target.Address)
+}
+
+func dnsType(record string) string {
+	if strings.TrimSpace(record) == "" {
+		return "A"
+	}
+	return record
+}
+
+func hostOnly(address string) string {
+	address = strings.TrimSpace(address)
+	if address == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(address); err == nil && host != "" {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(address, "[]")
+}
+
+// findTarget locates the unit a ping, SNMP, SSH, or Starlink suggestion
+// belongs to. Canonical IP wins so a reverse-DNS name cannot attach the
+// suggestion to a different address. Address and name still match a
+// hostname target. A name match is refused when both sides are literal
+// IPs and those IPs differ.
+func findTarget(cfg *config.Config, target config.Target) (int, bool) {
+	if idx, ok := targetByCanonicalIP(cfg, target.Address); ok {
+		return idx, true
+	}
+	if idx, ok := targetByAddress(cfg, target.Address); ok {
+		return idx, true
+	}
+	name := strings.TrimSpace(target.Name)
+	if name == "" {
+		name = target.ScheduleName()
+	}
+	if name == "" {
+		return 0, false
+	}
+	for i, existing := range cfg.Targets {
+		if existing.ScheduleName() != name && existing.Name != name {
+			continue
+		}
+		if nameMatchOK(existing.Address, target.Address) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func nameMatchOK(existing, suggestion string) bool {
+	sip, serr := model.CanonicalIP(strings.TrimSpace(suggestion))
+	eip, eerr := model.CanonicalIP(strings.TrimSpace(existing))
+	if serr == nil && eerr == nil && sip != eip {
+		return false
+	}
+	return true
+}
+
+func targetByCanonicalIP(cfg *config.Config, address string) (int, bool) {
+	want, err := model.CanonicalIP(strings.TrimSpace(address))
+	if err != nil {
+		return 0, false
+	}
+	for i, target := range cfg.Targets {
+		got, err := model.CanonicalIP(strings.TrimSpace(target.Address))
+		if err == nil && got == want {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func targetByHost(cfg *config.Config, host string) (int, bool) {
+	if idx, ok := targetByCanonicalIP(cfg, host); ok {
+		return idx, true
+	}
+	return targetByAddress(cfg, host)
 }
 
 // targetByAddress finds a unit with the same literal address.

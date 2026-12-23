@@ -31,14 +31,17 @@ type heldScan struct {
 }
 
 type scanView struct {
-	Title    string
-	Label    string
-	Error    string
-	CSRF     string
-	Host     string
-	Action   string
-	BackHref string
-	Report   *probe.Report
+	Title       string
+	Label       string
+	Error       string
+	Notice      string
+	Restart     []string
+	CSRF        string
+	Host        string
+	Action      string
+	ApplyAction string
+	BackHref    string
+	Report      *probe.Report
 }
 
 func (h *scanHold) put(ip string, report probe.Report, at time.Time) {
@@ -105,7 +108,7 @@ func (s *Server) scanPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, "scan", s.scanView(w, r, target, key, host, "", nil))
+	s.render(w, "scan", s.scanView(w, r, target, key, host, "", "", nil, nil))
 }
 
 func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
@@ -129,10 +132,46 @@ func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scans.put(key, report, s.now())
-	s.render(w, "scan", s.scanView(w, r, target, key, host, "", &report))
+	s.render(w, "scan", s.scanView(w, r, target, key, host, "", "", nil, &report))
 }
 
-func (s *Server) scanView(w http.ResponseWriter, r *http.Request, target config.Target, key, host, errText string, report *probe.Report) scanView {
+func (s *Server) scanApply(w http.ResponseWriter, r *http.Request) {
+	target, key, host, ok := s.lookupScanTarget(r.PathValue("name"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.readForm(r); err != nil {
+		s.failScanApply(w, r, target, key, host, err)
+		return
+	}
+	held, ok := s.scans.get(key)
+	if !ok {
+		s.failScanApply(w, r, target, key, host, errors.New("scan: run the scan again"))
+		return
+	}
+	report := held.report
+	ids := r.Form["suggestion"]
+	thresholds := r.Form["threshold"]
+	ack := flagOn(r.FormValue("acknowledge"))
+	display := displayChoices(r.Form)
+	suggestions := probe.FilterHost(probe.ApplyDisplay(report.Suggestions, display), host)
+	note, err := s.commit(r.Context(), func(cfg *config.Config) error {
+		next, err := probe.Merge(*cfg, suggestions, ids, thresholds, ack)
+		if err != nil {
+			return err
+		}
+		*cfg = next
+		return nil
+	})
+	if err != nil {
+		s.renderStatus(w, http.StatusBadRequest, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, &report))
+		return
+	}
+	s.render(w, "scan", s.scanView(w, r, target, key, host, "", "Saved.", note.Restart, &report))
+}
+
+func (s *Server) scanView(w http.ResponseWriter, r *http.Request, target config.Target, key, host, errText, notice string, restart []string, report *probe.Report) scanView {
 	label := strings.TrimSpace(target.Name)
 	if label == "" {
 		label = host
@@ -145,14 +184,17 @@ func (s *Server) scanView(w http.ResponseWriter, r *http.Request, target config.
 	}
 	ref := scanRef(key, target)
 	return scanView{
-		Title:    "Scan " + label,
-		Label:    label,
-		Error:    errText,
-		CSRF:     s.csrfToken(w, r),
-		Host:     host,
-		Action:   scanHref(ref),
-		BackHref: targetHref(ref),
-		Report:   report,
+		Title:       "Scan " + label,
+		Label:       label,
+		Error:       errText,
+		Notice:      notice,
+		Restart:     restart,
+		CSRF:        s.csrfToken(w, r),
+		Host:        host,
+		Action:      scanHref(ref),
+		ApplyAction: scanHref(ref) + "/apply",
+		BackHref:    targetHref(ref),
+		Report:      report,
 	}
 }
 
@@ -164,5 +206,13 @@ func (s *Server) failScan(w http.ResponseWriter, r *http.Request, target config.
 	if errors.Is(err, probe.ErrLimited) {
 		status = http.StatusTooManyRequests
 	}
-	s.renderStatus(w, status, "scan", s.scanView(w, r, target, key, host, err.Error(), nil))
+	s.renderStatus(w, status, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, nil))
+}
+
+func (s *Server) failScanApply(w http.ResponseWriter, r *http.Request, target config.Target, key, host string, err error) {
+	status := http.StatusBadRequest
+	if errors.Is(err, errCSRF) {
+		status = http.StatusForbidden
+	}
+	s.renderStatus(w, status, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, nil))
 }

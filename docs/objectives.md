@@ -1118,10 +1118,31 @@ Settled for this slice:
 web, and trap association onto that IP's single config entry.
 
 **Packages.** `internal/probe/merge.go`, `internal/config`,
-`internal/web/probe_http.go`, `internal/web/editor.go`.
+`internal/web/probe_http.go`, `internal/web/scan_http.go`,
+`internal/web/editor.go`.
 
 **Depends on.** O2-2, O3-2. How discovered capabilities are saved:
 automatic write, operator confirmation, or a suggestion list.
+
+Settled for this slice:
+
+- Saving stays operator-confirmed. A scan never writes config.
+  `/device/<canonical-ip>/scan` lists the held report as checkboxes,
+  matching `/probe`. `POST /device/<id>/scan/apply` is CSRF-protected
+  and locked to that target's canonical IP and held scan report.
+- Checked ping, SNMP, SSH, HTTP, and DNS suggestions merge onto that
+  IP's single target entry. Canonical IP matching updates the existing
+  entry and does not create a second target for the same IP. HTTP and
+  DNS checks land on that entry's nested `checks`. Existing name,
+  `dependsOn`, thresholds, SNMP credentials, and checks stay. A second
+  apply does not duplicate interfaces or checks.
+- Trap association stays the global listener plus source-IP match.
+  Applying SNMP on the IP entry is what lets that target's traps
+  show. The top-level `traps` block is left unchanged.
+- Save uses the existing config editor path: validation, history,
+  reload, and pretty-printed JSON. Saved SNMP and SSH secrets are
+  not written into HTML or URLs. `/probe` and `/probe/apply` keep
+  working and use the same canonical-IP merge.
 
 **Verification.**
 
@@ -1326,7 +1347,10 @@ These are undecided. Later work can settle them from this list.
 - How discovered capabilities are saved into that IP's single
   target config entry: automatic write, operator confirmation, or a
   suggestion list like the current `/probe` apply path
-  (requirement 9.3).
+  (requirement 9.3). Settled in O3-4: the operator confirms
+  checkboxes on `/device/<ip>/scan`. Apply writes the checked ping,
+  SNMP, SSH, HTTP, and DNS capabilities onto that IP's single
+  entry. A scan does not save on its own.
 - How the `v0.2.0` `/probe` tool relates to this per-target scan.
   Settled in O3-1: `/probe` stays the ad-hoc probe of an arbitrary
   address. The target scan is the per-IP entry and keeps the latest
@@ -1337,8 +1361,9 @@ These are undecided. Later work can settle them from this list.
 - Where identified vendor, model, device type, and the capability
   list live: config, a Pebble blob keyed by the target IP, or both.
   Settled for O3-3: vendor, model, and device type stay on the
-  in-memory `probe.Report`. Config and Pebble are unchanged. The
-  capability list is still O3-4.
+  in-memory `probe.Report`. Config and Pebble are unchanged. Settled
+  in O3-4: checked capabilities are written onto that IP's config
+  entry. Identity stays on the in-memory report.
 - Which of the three objectives ships in the first post-`v0.2.0`
   release, and which ships in the second. The
   [proposed release split](#proposed-release-split) is waiting on

@@ -8,17 +8,27 @@
 package web
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect/ssh"
+	sshfake "github.com/seanmcadam/barnacle/internal/collect/ssh/fake"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/keystore"
+	"github.com/seanmcadam/barnacle/internal/keystore/mem"
 	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/probe"
 	"github.com/seanmcadam/barnacle/internal/probe/fake"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 func scanFixture(t *testing.T) *fixture {
@@ -246,4 +256,262 @@ func TestTargetScan(t *testing.T) {
 			t.Fatalf("saved SSH port was not used\n%s", body)
 		}
 	})
+}
+
+func TestTargetScanApply(t *testing.T) {
+	t.Run("scan: POST apply without CSRF is refused", func(t *testing.T) {
+		h, path := scanApplyHandler(t, pingOnlyTarget(), snmpHTTPTransport())
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, readBody(t, scanned))
+		}
+		res := postFormCookie(t, h, "/device/192.0.2.1/scan/apply", csrf, url.Values{
+			"csrf": {"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "suggestion": {"snmp"},
+		})
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("csrf %d %s", res.StatusCode, readBody(t, res))
+		}
+		missing := do(t, h, httptest.NewRequest(http.MethodPost, "/device/192.0.2.1/scan/apply", strings.NewReader("suggestion=snmp")))
+		if missing.StatusCode != http.StatusForbidden {
+			t.Fatalf("missing csrf %d %s", missing.StatusCode, readBody(t, missing))
+		}
+		got := mustConfig(t, readFile(t, path))
+		if got.Targets[0].SNMP != nil {
+			t.Fatalf("csrf failure wrote config %+v", got.Targets[0])
+		}
+	})
+
+	t.Run("scan: applying checked SNMP and HTTP saves onto the single IP entry", func(t *testing.T) {
+		cfg := pingOnlyTarget()
+		cfg.Targets[0].DependsOn = "192.0.2.9"
+		cfg.Targets[0].Latency = &config.Threshold{Warn: 12, Critical: 24}
+		cfg.Targets = append(cfg.Targets, config.Target{Name: "upstream", Address: "192.0.2.9"})
+		h, path := scanApplyHandler(t, cfg, snmpHTTPTransport())
+		csrf := csrfOf(t, editorGet(t, h, "/device/gateway/scan"))
+		scanned := postFormCookie(t, h, "/device/gateway/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		if !strings.Contains(body, `action="/device/192.0.2.1/scan/apply"`) || !strings.Contains(body, `name="suggestion"`) {
+			t.Fatalf("apply form missing\n%s", body)
+		}
+		if strings.Contains(body, "s3cret-scan") {
+			t.Fatalf("scan leaked community\n%s", body)
+		}
+		saved := postFormCookie(t, h, "/device/gateway/scan/apply", csrf, url.Values{
+			"csrf": {csrf}, "suggestion": {"snmp", "http-http"},
+		})
+		savedBody := string(readBody(t, saved))
+		if saved.StatusCode != http.StatusOK || !strings.Contains(savedBody, "Saved.") {
+			t.Fatalf("apply %d %s", saved.StatusCode, savedBody)
+		}
+		if strings.Contains(savedBody, "s3cret-scan") {
+			t.Fatalf("apply leaked community\n%s", savedBody)
+		}
+		raw := readFile(t, path)
+		if !bytes.Contains(raw, []byte("\n  \"")) || raw[len(raw)-1] != '\n' {
+			t.Fatalf("saved file is not pretty JSON\n%s", raw)
+		}
+		got := mustConfig(t, raw)
+		if err := got.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Targets) != 2 {
+			t.Fatalf("targets %+v", got.Targets)
+		}
+		entry := got.Targets[0]
+		if entry.Name != "gateway" || entry.Address != "192.0.2.1" || entry.DependsOn != "192.0.2.9" {
+			t.Fatalf("entry %+v", entry)
+		}
+		if entry.Latency == nil || entry.Latency.Warn != 12 {
+			t.Fatalf("latency %+v", entry.Latency)
+		}
+		if entry.SNMP == nil || entry.SNMP.Community != "s3cret-scan" || len(entry.SNMP.Interfaces) != 1 {
+			t.Fatalf("snmp %+v", entry.SNMP)
+		}
+		if len(entry.Checks) != 1 || entry.Checks[0].Kind != config.KindHTTP || entry.Checks[0].URL != "http://192.0.2.1/" {
+			t.Fatalf("checks %+v", entry.Checks)
+		}
+		again, err := config.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := config.Unmarshal(again)
+		if err != nil {
+			t.Fatal(err)
+		}
+		round, err := config.Marshal(loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(again, round) {
+			t.Fatalf("pretty JSON round trip changed")
+		}
+	})
+
+	t.Run("scan: applying checked SSH saves onto the single IP entry", func(t *testing.T) {
+		h, path := scanApplySSHHandler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		saved := postFormCookie(t, h, "/device/192.0.2.1/scan/apply", csrf, url.Values{
+			"csrf": {csrf}, "suggestion": {"ssh"},
+		})
+		if saved.StatusCode != http.StatusOK {
+			t.Fatalf("apply %d %s", saved.StatusCode, readBody(t, saved))
+		}
+		got := mustConfig(t, readFile(t, path))
+		if len(got.Targets) != 1 || got.Targets[0].SSH == nil || got.Targets[0].SSH.User != "barnacle" {
+			t.Fatalf("ssh %+v", got.Targets)
+		}
+		if got.Targets[0].SSH.HostKey == "" {
+			t.Fatal("host key pin missing")
+		}
+	})
+
+	t.Run("scan: a blocked suggestion is rejected", func(t *testing.T) {
+		h, path := scanApplyHandler(t, pingOnlyTarget(), &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			TCP:   map[int]bool{22: true},
+			Ident: "SSH-2.0-OpenSSH_9.0",
+		})
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK || !strings.Contains(body, "add an SSH key") {
+			t.Fatalf("blocked scan %d %s", scanned.StatusCode, body)
+		}
+		saved := postFormCookie(t, h, "/device/192.0.2.1/scan/apply", csrf, url.Values{
+			"csrf": {csrf}, "suggestion": {"ssh"},
+		})
+		if saved.StatusCode == http.StatusOK {
+			t.Fatal("blocked SSH was saved")
+		}
+		got := mustConfig(t, readFile(t, path))
+		if got.Targets[0].SSH != nil {
+			t.Fatalf("blocked SSH wrote %+v", got.Targets[0].SSH)
+		}
+	})
+
+	t.Run("scan: apply without a held report is refused", func(t *testing.T) {
+		h, path := scanApplyHandler(t, pingOnlyTarget(), snmpHTTPTransport())
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		saved := postFormCookie(t, h, "/device/192.0.2.1/scan/apply", csrf, url.Values{
+			"csrf": {csrf}, "suggestion": {"ping"},
+		})
+		if saved.StatusCode == http.StatusOK {
+			t.Fatal("apply without a scan succeeded")
+		}
+		got := mustConfig(t, readFile(t, path))
+		if got.Targets[0].SNMP != nil {
+			t.Fatalf("config changed %+v", got.Targets[0])
+		}
+	})
+}
+
+func pingOnlyTarget() config.Config {
+	cfg := config.Default()
+	cfg.Timezone = "UTC"
+	cfg.Targets = []config.Target{{
+		Name: "gateway", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+	}}
+	return cfg
+}
+
+func snmpHTTPTransport() *fake.Transport {
+	return &fake.Transport{
+		Burst: parse.Burst{Reachable: true, Avg: 4},
+		TCP:   map[int]bool{80: true},
+		UDP:   map[int]bool{161: true},
+		Agent: probe.SNMPFacts{
+			SysDescr: "lab switch", Interfaces: []string{"eth0"},
+			Port: 161, Version: config.SNMPV2c, Community: "s3cret-scan",
+		},
+		Pages: map[string]probe.HTTPFacts{
+			"http://192.0.2.1/": {Status: 200, Server: "lab"},
+		},
+	}
+}
+
+func scanApplyHandler(t *testing.T, cfg config.Config, tr probe.Transport) (http.Handler, string) {
+	t.Helper()
+	return editorHandlerOpt(t, cfg, nil, tr)
+}
+
+func scanApplySSHHandler(t *testing.T) (http.Handler, string) {
+	t.Helper()
+	mat, err := keystore.Generate("pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := mem.New()
+	if err := keys.Put("pi", mat.PrivatePEM); err != nil {
+		t.Fatal(err)
+	}
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := gossh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := pingOnlyTarget()
+	cfg.KeyStore.Keys = []config.KeyRef{{ID: "pi"}}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Unmarshal(readFile(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, err := timefmt.LoadZone("UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	srv, err := New(Options{
+		Store: f.store, Config: loaded, Clock: f.clk, Location: loc,
+		Auth: f.authn, ConfigPath: path, Keys: keys,
+		Runner:    &sshfake.Runner{Key: host.PublicKey(), Out: scanLinuxOut(t)},
+		Transport: &fake.Transport{TCP: map[int]bool{22: true}, Ident: "SSH-2.0-OpenSSH_9.0"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv.Handler(), path
+}
+
+func scanLinuxOut(t *testing.T) map[string][]byte {
+	t.Helper()
+	sections, err := ssh.PollSections(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	osCmd, err := ssh.OSCommand(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := ssh.RootCommand(ssh.ProfileLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := map[string][]byte{
+		"loadavg": []byte("0.1 0.2 0.3 1/2 3\n"),
+		"stat":    []byte("cpu  1 0 1 10 0 0 0 0\n"),
+		"meminfo": []byte("MemTotal: 1000 kB\nMemAvailable: 400 kB\n"),
+		"netdev":  []byte("eth0: 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0\n"),
+		"df":      []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 40 50 45% /\n"),
+	}
+	out := map[string][]byte{osCmd: []byte("Linux\n"), root: []byte("1000\n")}
+	for _, section := range sections {
+		out[section.Command] = bodies[section.Name]
+	}
+	return out
 }

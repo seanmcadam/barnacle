@@ -205,11 +205,15 @@ preflight failure is not saved.
 
 `/probe` runs the discovery steps against a host or IP before anything
 is written. Checked suggestions are merged into the existing entry for
-that address, or into one new entry when none exists. Settings already
-saved on that entry are kept, and applying the same suggestions again
-does not duplicate them. A second probe of the same host inside ten
-seconds is refused. A target suggestion, including Starlink, has a
-Display choice. Graph saves avg and loss on that target.
+that address, or into one new entry when none exists. A target scan at
+`/device/<ip>/scan` uses the same confirmation: checked ping, SNMP,
+SSH, HTTP, and DNS suggestions are saved onto that IP's single entry
+by `POST /device/<ip>/scan/apply`. A scan does not write config until
+the operator applies. Settings already saved on that entry are kept,
+and applying the same suggestions again does not duplicate them. A
+second probe of the same host inside ten seconds is refused. A target
+suggestion, including Starlink, has a Display choice. Graph saves avg
+and loss on that target.
 
 On the preflight page, Install key asks for a login user and a password.
 Those fields start empty. The password is used for one SSH session and

@@ -239,6 +239,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /device/{name}", s.device)
 	protected.HandleFunc("GET /device/{name}/scan", s.scanPage)
 	protected.HandleFunc("POST /device/{name}/scan", s.scanPost)
+	protected.HandleFunc("POST /device/{name}/scan/apply", s.scanApply)
 	protected.HandleFunc("GET /device/{name}/interface/{iface...}", s.ifacePage)
 	protected.HandleFunc("GET /device/{name}/obstruction.png", s.obstructionPNG)
 	protected.HandleFunc("GET /report", s.report)
