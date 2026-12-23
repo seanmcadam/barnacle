@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 )
@@ -49,13 +50,13 @@ func (s *Server) ifacePage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	target, ok := findConfiguredTarget(s.config(), name)
+	target, ok := s.lookupIfaceTarget(name)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 	if !configuredInterface(target, iface) {
-		recorded, err := s.recordedInterface(r.Context(), s.pageTargetKey(target), iface)
+		recorded, err := s.recordedInterface(r.Context(), s.ifaceTargetKey(target), iface)
 		if err != nil {
 			s.fail(w, "interface", err)
 			return
@@ -150,6 +151,33 @@ func ifaceRateMetric(name string) bool {
 	}
 }
 
+// lookupIfaceTarget finds the configured target for an interface URL.
+// Name, address, and a literal canonical IP match the same way the
+// target page does. A hostname address is also matched by the resolved
+// canonical IP, because interface links use that IP.
+func (s *Server) lookupIfaceTarget(ref string) (config.Target, bool) {
+	if target, ok := findConfiguredTarget(s.config(), ref); ok {
+		return target, true
+	}
+	ip := collect.LiteralIdentity(ref)
+	if ip == "" {
+		return config.Target{}, false
+	}
+	for _, target := range s.config().Targets {
+		if s.ifaceTargetKey(target) == ip {
+			return target, true
+		}
+	}
+	return config.Target{}, false
+}
+
+// ifaceTargetKey is the canonical IP used to read interface series.
+// Unlike pageKey, this waits for a hostname lookup so a link that
+// already uses the resolved IP can open on the first request.
+func (s *Server) ifaceTargetKey(target config.Target) string {
+	return s.targetKey(target.Address)
+}
+
 func configuredInterface(target config.Target, name string) bool {
 	if target.SNMP == nil || name == "" {
 		return false
@@ -167,7 +195,7 @@ func (s *Server) loadIface(r *http.Request, target config.Target, iface string) 
 	if err != nil {
 		return ifaceView{}, err
 	}
-	key := s.pageTargetKey(target)
+	key := s.ifaceTargetKey(target)
 	ref := key
 	if ref == "" {
 		ref = target.ScheduleName()

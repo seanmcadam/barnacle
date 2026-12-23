@@ -9,6 +9,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"html"
 	"net/http"
 	"net/url"
@@ -106,6 +107,64 @@ func TestScanInterfaceGraphs(t *testing.T) {
 		}
 		if !strings.Contains(body, "data-chart") {
 			t.Fatalf("graphs missing\n%s", body)
+		}
+	})
+
+	t.Run("graph: a hostname target opens the canonical IP interface page after a scan", func(t *testing.T) {
+		f := scanFixture(t)
+		f.cfg.Targets[0].Address = "snmp"
+		f.cfg.Targets[0].SNMP.Port = 1161
+		f.cfg.Targets[0].SNMP.Interfaces = []config.Interface{{Name: "lo"}}
+		f.resolve = func(_ context.Context, host string) (string, error) {
+			if host == "snmp" {
+				return "192.0.2.1", nil
+			}
+			return "", errors.New("no such host")
+		}
+		f.sample(t, "gateway", f.now, 0)
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			Agent: probe.SNMPFacts{
+				SysDescr: "lab switch", Interfaces: []string{"GigabitEthernet1/0/1", "lo"},
+				Indexes: []int{7, 1},
+				Port:    1161, Version: config.SNMPV2c, Community: "s3cret-scan",
+			},
+			CounterSnaps: [][]snmp.IfaceCounters{
+				{
+					{Name: "GigabitEthernet1/0/1", Index: 7, InOctets: 1000, OutOctets: 2000, InWidth: 64, OutWidth: 64, InErrors: 1, OutErrors: 2, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+					{Name: "lo", Index: 1, InOctets: 500, OutOctets: 800, InWidth: 64, OutWidth: 64, InErrors: 0, OutErrors: 1, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+				},
+				{
+					{Name: "GigabitEthernet1/0/1", Index: 7, InOctets: 3000, OutOctets: 5000, InWidth: 64, OutWidth: 64, InErrors: 3, OutErrors: 6, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+					{Name: "lo", Index: 1, InOctets: 1500, OutOctets: 1800, InWidth: 64, OutWidth: 64, InErrors: 2, OutErrors: 3, HasIn: true, HasOut: true, HasInErr: true, HasOutErr: true},
+				},
+			},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/gateway/scan"))
+		scanned := postFormCookie(t, h, "/device/gateway/scan", csrf, url.Values{"csrf": {csrf}})
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, readBody(t, scanned))
+		}
+		page := mustOK(t, h, "/device/gateway")
+		href := interfaceHref("192.0.2.1", slash)
+		if !strings.Contains(page, `href="`+href+`"`) {
+			t.Fatalf("hostname target page missing canonical interface link\n%s", page)
+		}
+		body := mustOK(t, h, href)
+		plain := html.UnescapeString(body)
+		if !strings.Contains(body, ">"+slash+"<") {
+			t.Fatalf("canonical IP interface page\n%s", body)
+		}
+		if !strings.Contains(plain, `if_in_octets_per_second{interface="GigabitEthernet1/0/1",target="192.0.2.1"}`) {
+			t.Fatalf("hostname interface graphs\n%s", body)
+		}
+		if !strings.Contains(plain, `if_in_errors_per_second{interface="GigabitEthernet1/0/1",target="192.0.2.1"}`) {
+			t.Fatalf("hostname error graphs\n%s", body)
+		}
+		mustOK(t, h, "/device/192.0.2.1/interface/lo")
+		if strings.Contains(body, "s3cret-scan") {
+			t.Fatalf("hostname interface page leaked community\n%s", body)
 		}
 	})
 
