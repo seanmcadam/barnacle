@@ -32,7 +32,7 @@ func TestTrapV1ColdStartGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := ParseTrap(decoded, Security{})
+		got, err := ParseTrap(decoded, Security{Community: "public"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +83,7 @@ func TestStandardTrapNames(t *testing.T) {
 			pkt := v1ColdStart()
 			pkt.GenericTrap = generic
 			raw := mustPacket(t, pkt)
-			got, err := ParseTrap(raw, Security{})
+			got, err := ParseTrap(raw, Security{Community: "public"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +97,7 @@ func TestStandardTrapNames(t *testing.T) {
 	enterprise.SpecificTrap = 9
 	enterprise.Enterprise = ".1.3.6.1.4.1.9"
 	raw := mustPacket(t, enterprise)
-	got, err := ParseTrap(raw, Security{})
+	got, err := ParseTrap(raw, Security{Community: "public"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestTrapMalformed(t *testing.T) {
 	}
 	for i, in := range cases {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			if _, err := ParseTrap(in, Security{}); err == nil {
+			if _, err := ParseTrap(in, Security{Community: "public"}); err == nil {
 				t.Fatal("accepted malformed input")
 			}
 		})
@@ -128,7 +128,7 @@ func TestTrapMalformed(t *testing.T) {
 		Variables: []gosnmp.SnmpPDU{{Name: "1.3.6.1.2.1.1.1.0", Type: gosnmp.Null}},
 	}
 	raw := mustPacket(t, get)
-	if _, err := ParseTrap(raw, Security{}); err == nil {
+	if _, err := ParseTrap(raw, Security{Community: "public"}); err == nil {
 		t.Fatal("accepted a get request")
 	}
 }

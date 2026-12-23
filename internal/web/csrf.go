@@ -9,6 +9,7 @@ package web
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -31,17 +32,28 @@ func (s *Server) csrfToken(w http.ResponseWriter, r *http.Request) string {
 	token := hex.EncodeToString(buf)
 	http.SetCookie(w, &http.Cookie{
 		Name: csrfCookie, Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
+		SameSite: http.SameSiteLaxMode, Secure: s.cookieSecure(r),
 	})
 	return token
 }
 
 func checkFormCSRF(r *http.Request) error {
 	c, err := r.Cookie(csrfCookie)
-	if err != nil || len(c.Value) != 32 || c.Value != r.FormValue("csrf") {
+	formVal := r.FormValue("csrf")
+	if err != nil || len(c.Value) != 32 || len(formVal) != 32 {
+		return errCSRF
+	}
+	if subtle.ConstantTimeCompare([]byte(c.Value), []byte(formVal)) != 1 {
 		return errCSRF
 	}
 	return nil
+}
+
+func (s *Server) cookieSecure(r *http.Request) bool {
+	if r != nil && r.TLS != nil {
+		return true
+	}
+	return s != nil && s.config().SecureCookies
 }
 
 func checkAPI(r *http.Request) error {

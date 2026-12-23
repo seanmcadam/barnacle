@@ -92,6 +92,15 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 		s.preflightError(w, r, http.StatusBadRequest, form, err.Error())
 		return
 	}
+	if err := s.checkOutboundTarget(r.Context(), form.Address, form.Port, false); err != nil {
+		s.preflightError(w, r, http.StatusBadRequest, form, err.Error())
+		return
+	}
+	if err := s.acquireOutbound(r.Context()); err != nil {
+		s.preflightError(w, r, http.StatusTooManyRequests, form, err.Error())
+		return
+	}
+	defer s.releaseOutbound()
 	if form.KeyID == "" {
 		s.preflightError(w, r, http.StatusBadRequest, form, "name, address, user, and key id are required")
 		return
@@ -298,6 +307,7 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 		}
 		_, form.fromSet = raw["from"]
 	} else {
+		r.Body = http.MaxBytesReader(nil, r.Body, maxFormBytes)
 		if err := r.ParseForm(); err != nil {
 			return form, err
 		}

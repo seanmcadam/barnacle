@@ -32,15 +32,15 @@ func (h *Host) prepare() {
 }
 
 func (h Host) validate() error {
-	if err := validAbsPath("host.proc", h.Proc); err != nil {
+	if err := validProcPath(h.Proc); err != nil {
 		return err
 	}
-	if err := validAbsPath("host.sys", h.Sys); err != nil {
+	if err := validSysPath(h.Sys); err != nil {
 		return err
 	}
 	seen := make(map[string]struct{}, len(h.Disks))
 	for _, disk := range h.Disks {
-		if err := validAbsPath("host.disks", disk); err != nil {
+		if err := validDiskPath(disk); err != nil {
 			return err
 		}
 		if _, ok := seen[disk]; ok {

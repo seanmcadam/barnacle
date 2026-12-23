@@ -1018,9 +1018,8 @@ func httpSuggestion(device, name, rawURL string, facts HTTPFacts) Suggestion {
 		URL:     rawURL,
 		Display: config.DisplayStatus,
 	}
-	if strings.HasPrefix(rawURL, "https://") {
-		check.SkipVerify = true
-	}
+	// Probe records certificate facts over a skip-verify fetch, but the
+	// saved check verifies TLS unless the operator turns skipVerify on.
 	sug := Suggestion{
 		ID:     "http-" + name,
 		Kind:   "http",

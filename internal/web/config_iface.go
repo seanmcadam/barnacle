@@ -110,7 +110,7 @@ func (s *Server) configTargetIface(w http.ResponseWriter, r *http.Request) {
 		s.failTargetIface(w, r, err)
 		return
 	}
-	writeConfigFlash(w, configFlash{Notice: "Saved.", Restart: note.Restart})
+	s.writeConfigFlash(w, r, configFlash{Notice: "Saved.", Restart: note.Restart})
 	http.Redirect(w, r, configEditURL(name), http.StatusSeeOther)
 }
 

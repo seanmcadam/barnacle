@@ -47,8 +47,9 @@
     "tcp": ":514"
   },
   "traps": {
-    "enabled": true,
+    "enabled": false,
     "listen": ":162"
   },
-  "rules": []
+  "rules": [],
+  "probe": {}
 }

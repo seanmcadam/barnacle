@@ -114,6 +114,10 @@ type Store interface {
 	// host and severity. The host/severity index is QueryLogs.
 	ListLogs(ctx context.Context, start, end time.Time) ([]model.LogEvent, error)
 
+	// ListLogsTail returns the newest limit events in the time range,
+	// ordered by time. limit <= 0 means no count bound.
+	ListLogsTail(ctx context.Context, start, end time.Time, limit int) ([]model.LogEvent, error)
+
 	// ScanLogs calls fn for each event in the time range, ordered by time.
 	// The scan holds one event at a time.
 	ScanLogs(ctx context.Context, start, end time.Time, fn func(model.LogEvent) error) error

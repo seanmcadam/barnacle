@@ -21,6 +21,7 @@ import (
 func trapOn(f *fixture) {
 	on := true
 	f.cfg.Traps.Enabled = &on
+	f.cfg.Traps.Community = "public"
 }
 
 func pingOff() *bool {

@@ -124,10 +124,19 @@ func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
 		s.failScan(w, r, target, key, host, err)
 		return
 	}
+	if err := s.checkOutboundHost(r.Context(), host); err != nil {
+		s.failScan(w, r, target, key, host, err)
+		return
+	}
 	if err := s.limiter.Allow(key); err != nil {
 		s.failScan(w, r, target, key, host, err)
 		return
 	}
+	if err := s.acquireOutbound(r.Context()); err != nil {
+		s.failScan(w, r, target, key, host, err)
+		return
+	}
+	defer s.releaseOutbound()
 	extendWriteDeadline(w, scanWriteBudget)
 	opt := s.probeOptions(host)
 	opt.Config = scanProbeConfig(opt.Config, target, host)

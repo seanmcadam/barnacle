@@ -58,8 +58,8 @@ func TestConfigScanInterfaces(t *testing.T) {
 				t.Fatalf("missing %q\n%s", part, page)
 			}
 		}
-		if strings.Contains(page, "s3cret-scan") && !strings.Contains(page, `name="community" value="s3cret-scan"`) {
-			t.Fatalf("scan table leaked community outside the editor field\n%s", page)
+		if strings.Contains(page, "s3cret-scan") {
+			t.Fatalf("editor page leaked community\n%s", page)
 		}
 		table := between(page, `id="scan-ifaces"`, "</table>")
 		if strings.Contains(table, "s3cret-scan") {

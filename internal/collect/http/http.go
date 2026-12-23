@@ -28,6 +28,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -247,6 +248,16 @@ func (c *Collector) redirect(req *http.Request, via []*http.Request) error {
 	}
 	if len(via) >= 10 {
 		return errors.New("http: stopped after 10 redirects")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	orig := via[0].URL
+	if orig == nil || req.URL == nil {
+		return errors.New("http: redirect missing url")
+	}
+	if !strings.EqualFold(req.URL.Scheme, orig.Scheme) || !strings.EqualFold(req.URL.Hostname(), orig.Hostname()) {
+		return fmt.Errorf("http: redirect to %s is not the same host", req.URL.Host)
 	}
 	return nil
 }

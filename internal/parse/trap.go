@@ -58,7 +58,7 @@ type Trap struct {
 }
 
 // Security is the credential set used to decode a packet.
-// An empty Community accepts any v1 or v2c community. User, when set,
+// An empty Community rejects v1 and v2c packets. User, when set,
 // enables SNMPv3 with those USM parameters. Community and User may both
 // be set: v1 and v2c packets use Community, and v3 packets use User.
 type Security struct {
@@ -126,7 +126,7 @@ func ParseTrap(packet []byte, sec Security) (Trap, error) {
 	}
 	switch decoded.Version {
 	case gosnmp.Version1, gosnmp.Version2c:
-		if sec.Community != "" && decoded.Community != sec.Community {
+		if sec.Community == "" || decoded.Community != sec.Community {
 			return Trap{}, fmt.Errorf("parse: trap: community")
 		}
 	case gosnmp.Version3:

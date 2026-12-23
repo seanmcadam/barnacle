@@ -9,6 +9,7 @@ package snmp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -36,7 +37,13 @@ const (
 	OIDIfInErrors = "1.3.6.1.2.1.2.2.1.14"
 	// OIDIfOutErrors is the 32-bit outbound error counter.
 	OIDIfOutErrors = "1.3.6.1.2.1.2.2.1.20"
+
+	// MaxWalkRows is the most PDUs one Walk returns. A larger table is
+	// truncated so a runaway agent cannot exhaust memory.
+	MaxWalkRows = 2048
 )
+
+var errWalkLimit = errors.New("snmp: walk limit")
 
 // Target is one SNMP agent. Version is "2c" or "3".
 type Target struct {
@@ -166,13 +173,19 @@ func (c *goClient) Walk(ctx context.Context, oid string) ([]Var, error) {
 		return nil, err
 	}
 	c.g.Context = ctx
-	pdus, err := c.g.WalkAll(oid)
-	if err != nil {
-		return nil, fmt.Errorf("snmp: walk %s: %w", oid, err)
-	}
-	out := make([]Var, 0, len(pdus))
-	for _, pdu := range pdus {
+	out := make([]Var, 0, 32)
+	err := c.g.Walk(oid, func(pdu gosnmp.SnmpPDU) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(out) >= MaxWalkRows {
+			return errWalkLimit
+		}
 		out = append(out, fromPDU(pdu))
+		return nil
+	})
+	if err != nil && !errors.Is(err, errWalkLimit) {
+		return nil, fmt.Errorf("snmp: walk %s: %w", oid, err)
 	}
 	return out, nil
 }

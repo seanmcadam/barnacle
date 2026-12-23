@@ -53,7 +53,7 @@ func (s *Server) keysPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
+	if err := s.parseBoundedForm(w, r); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
@@ -132,7 +132,7 @@ func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) keysDelete(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
+	if err := s.parseBoundedForm(w, r); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
@@ -153,7 +153,7 @@ func (s *Server) keysDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) keysExport(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
+	if err := s.parseBoundedForm(w, r); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
