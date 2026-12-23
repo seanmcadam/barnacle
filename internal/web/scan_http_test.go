@@ -95,9 +95,15 @@ func TestTargetScan(t *testing.T) {
 		if !strings.Contains(page, "Last scan") || !strings.Contains(page, "reachable") {
 			t.Fatalf("scan view lost the report\n%s", page)
 		}
+		if !strings.Contains(page, "Device unidentified") {
+			t.Fatalf("unmatched scan hid the unidentified state\n%s", page)
+		}
 		target := mustOK(t, h, "/device/gateway")
 		if !strings.Contains(target, `id="last-scan"`) || !strings.Contains(target, "reachable") {
 			t.Fatalf("target page lost the report\n%s", target)
+		}
+		if !strings.Contains(target, "Device unidentified") {
+			t.Fatalf("target page hid the unidentified state\n%s", target)
 		}
 		if strings.Contains(target, "s3cret-scan") {
 			t.Fatalf("target page leaked community\n%s", target)
@@ -192,6 +198,38 @@ func TestTargetScan(t *testing.T) {
 		body := string(readBody(t, probed))
 		if probed.StatusCode != http.StatusOK || !strings.Contains(body, "Ping 192.0.2.99") {
 			t.Fatalf("adhoc probe %d %s", probed.StatusCode, body)
+		}
+	})
+
+	t.Run("scan: identified vendor, model, and type are shown", func(t *testing.T) {
+		f := scanFixture(t)
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				SysDescr:    "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11",
+				SysObjectID: "1.3.6.1.4.1.9.1.516",
+				Interfaces:  []string{"eth0"},
+				Port:        161, Version: config.SNMPV2c, Community: "s3cret-scan",
+			},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		for _, part := range []string{"Vendor Cisco", "Model C2960", "Type switch"} {
+			if !strings.Contains(body, part) {
+				t.Fatalf("scan missing %q\n%s", part, body)
+			}
+		}
+		target := mustOK(t, h, "/device/192.0.2.1")
+		for _, part := range []string{"Vendor Cisco", "Model C2960", "Type switch"} {
+			if !strings.Contains(target, part) {
+				t.Fatalf("target missing %q\n%s", part, target)
+			}
 		}
 	})
 

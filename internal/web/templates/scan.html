@@ -11,6 +11,15 @@
 </form>
 {{if .Report}}
 <h2>Last scan</h2>
+{{if .Report.Identity.Identified}}
+<ul class="identity">
+{{if .Report.Identity.Vendor}}<li>Vendor {{.Report.Identity.Vendor}}</li>{{end}}
+{{if .Report.Identity.Model}}<li>Model {{.Report.Identity.Model}}</li>{{end}}
+{{if .Report.Identity.Type}}<li>Type {{.Report.Identity.Type}}</li>{{end}}
+</ul>
+{{else}}
+<p class="identity">Device unidentified</p>
+{{end}}
 <table class="checks">
 <thead><tr><th>Step</th><th>Detail</th><th>Error</th></tr></thead>
 <tbody>

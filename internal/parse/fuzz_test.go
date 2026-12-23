@@ -252,6 +252,32 @@ func addTextSeeds(f *testing.F, pattern string) {
 	}
 }
 
+func FuzzIdentifyDevice(f *testing.F) {
+	matches, err := filepath.Glob(filepath.Join("testdata", "identity-*.input"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	if len(matches) == 0 {
+		f.Fatal("no identity seeds")
+	}
+	for _, path := range matches {
+		_, body, err := testutil.ReadInput(path)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(body)
+	}
+	f.Add([]byte("lab device\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		facts := IdentityFacts{SysDescr: string(data), SysObjectID: string(data), SSHBanner: string(data)}
+		first := IdentifyDevice(facts)
+		second := IdentifyDevice(facts)
+		if first != second {
+			t.Fatalf("identify is not deterministic: %+v then %+v", first, second)
+		}
+	})
+}
+
 // goldenSeedPatterns are the testdata globs the Fuzz functions pass to
 // f.Add. A new *.input file has to match one of them so `go test` runs
 // that seed. Prefixes (df*.input, not df.input) keep a later real-device
@@ -271,6 +297,7 @@ var goldenSeedPatterns = []string{
 	"netstat*.input",
 	"cim*.input",
 	"smart-*.input",
+	"identity-*.input",
 }
 
 func TestGoldenInputsAreFuzzSeeds(t *testing.T) {

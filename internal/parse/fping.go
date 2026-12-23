@@ -10,7 +10,7 @@
 // text is the M6 host parser, reused by the SSH Linux collector. df,
 // macOS, Windows CIM, smartctl JSON, syslog messages, and SNMP trap
 // PDUs are parsed here too. SNMP counters are integers from the agent,
-// not text.
+// not text. Device identity matches scan facts against fixed signatures.
 package parse
 
 import (

@@ -1,0 +1,20 @@
+cisco vendor=Cisco model=C2960 type=switch source=snmp
+juniper vendor=Juniper model=ex2200-24t-4g type=switch source=snmp
+mikrotik vendor=MikroTik model=RB750Gr3 type=router source=snmp
+ubiquiti vendor=Ubiquiti model=UAP-AC-PRO type=access-point source=snmp
+synology vendor=Synology model=DS918+ type=nas source=snmp
+qnap vendor=QNAP model=TS-453Be type=nas source=snmp
+apc vendor=APC model=Smart-UPS type=ups source=snmp
+hp vendor=HP model=J9772A type=switch source=snmp
+aruba vendor=Aruba model=JL255A type=switch source=snmp
+netgear vendor=Netgear model=GS724T type=switch source=snmp
+tplink vendor=TP-Link model= type= source=snmp
+fortinet vendor=Fortinet model=FortiGate-60F type=firewall source=snmp
+paloalto vendor=Palo Alto model=PA-220 type=firewall source=snmp
+linux vendor=Linux model= type= source=snmp
+freebsd vendor=FreeBSD model= type= source=snmp
+pfsense vendor=Netgate model= type=firewall source=snmp
+opnsense vendor=OPNsense model= type=firewall source=snmp
+openwrt vendor=OpenWrt model= type=router source=snmp
+partial-cisco vendor=Cisco model= type= source=snmp
+unmatched vendor= model= type= source=
