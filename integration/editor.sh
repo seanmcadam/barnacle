@@ -40,6 +40,9 @@ if [ -z "$addr" ] || ! curl -fsS "http://${addr}/config" >/dev/null 2>&1; then
 fi
 
 page="$(curl -fsS "http://${addr}/config")"
+printf '%s' "$page" | grep -q 'Config sections'
+printf '%s' "$page" | grep -q 'Save general'
+page="$(curl -fsS "http://${addr}/config?section=targets")"
 printf '%s' "$page" | grep -q 'Uplink graph'
 printf '%s' "$page" | grep -q 'name="uplink" value="min"'
 printf '%s' "$page" | grep -q 'name="uplink" value="avg"'
@@ -47,6 +50,7 @@ printf '%s' "$page" | grep -q 'name="uplink" value="max"'
 printf '%s' "$page" | grep -q 'name="uplink" value="loss"'
 printf '%s' "$page" | grep -q 'name="dependsOn"'
 printf '%s' "$page" | grep -q 'name="ping"'
+page="$(curl -fsS "http://${addr}/config?section=homegraphs")"
 printf '%s' "$page" | grep -q 'Homepage graphs'
 
 api() {
@@ -76,7 +80,7 @@ api -d '{"name":"editor-a","address":"192.0.2.50","checks":[{"name":"editor-web"
 cfg="$(curl -fsS -H 'X-Barnacle-Request: 1' "http://${addr}/api/config")"
 printf '%s' "$cfg" | grep -q '"name": "editor-web"'
 printf '%s' "$cfg" | grep -q '192.0.2.50:8080'
-page="$(curl -fsS "http://${addr}/config")"
+page="$(curl -fsS "http://${addr}/config?section=targets")"
 printf '%s' "$page" | grep -q 'editor-web'
 printf '%s' "$page" | grep -q 'no ping\|ping'
 

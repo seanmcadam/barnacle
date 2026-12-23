@@ -39,6 +39,9 @@ type configView struct {
 	Form           targetForm
 	StarlinkForm   starlinkForm
 	HomeGraphsJSON string
+	Section        string
+	Sections       []configNavItem
+	HomePick       homeGraphsPick
 }
 
 type starlinkForm struct {
@@ -203,6 +206,19 @@ func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText stri
 	view.Form = targetFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("edit")), strings.TrimSpace(r.URL.Query().Get("check")))
 	view.StarlinkForm = starlinkFormFrom(cfg, strings.TrimSpace(r.URL.Query().Get("starlink")))
 	view.HomeGraphsJSON = homeGraphsJSON(cfg.HomeGraphs)
+	view.Section = configSectionFromRequest(r)
+	view.Sections = configNavItems(view.Section)
+	if view.Section == configSectionHomeGraphs {
+		view.HomePick = homeGraphsPickFrom(cfg, r)
+	}
+	if flash := readConfigFlash(w, r); flash.Notice != "" || len(flash.Restart) > 0 {
+		if flash.Notice != "" && view.Notice == "" && view.Error == "" {
+			view.Notice = flash.Notice
+		}
+		if len(view.Restart) == 0 {
+			view.Restart = flash.Restart
+		}
+	}
 	return view
 }
 
@@ -443,6 +459,10 @@ func (s *Server) configTraps(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) configHomeGraphs(w http.ResponseWriter, r *http.Request) {
 	s.postSection(w, r, applyHomeGraphs)
+}
+
+func (s *Server) configHomeGraphPick(w http.ResponseWriter, r *http.Request) {
+	s.postSection(w, r, applyHomeGraphPick)
 }
 
 func (s *Server) configRule(w http.ResponseWriter, r *http.Request) {
@@ -754,9 +774,7 @@ func (s *Server) configNamedSave(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, saveBody{OK: true})
 		return
 	}
-	view := s.configView(w, r, "", &ApplyResult{})
-	view.Notice = "Saved " + name + "."
-	s.render(w, "config", view)
+	s.redirectConfig(w, r, "Saved "+name+".", nil)
 }
 
 func (s *Server) configNamedRestore(w http.ResponseWriter, r *http.Request) {
@@ -817,7 +835,13 @@ func (s *Server) finishConfig(w http.ResponseWriter, r *http.Request, note Apply
 		s.renderStatus(w, http.StatusBadRequest, "config", s.configView(w, r, err.Error(), nil))
 		return
 	}
-	s.render(w, "config", s.configView(w, r, "", &note))
+	notice := "Saved."
+	s.redirectConfig(w, r, notice, note.Restart)
+}
+
+func (s *Server) redirectConfig(w http.ResponseWriter, r *http.Request, notice string, restart []string) {
+	writeConfigFlash(w, configFlash{Notice: notice, Restart: restart})
+	http.Redirect(w, r, configReturnURL(r), http.StatusSeeOther)
 }
 
 func (s *Server) failConfig(w http.ResponseWriter, r *http.Request, err error) {

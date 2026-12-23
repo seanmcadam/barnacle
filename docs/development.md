@@ -167,13 +167,15 @@ target becomes its own entry with `"ping": false`.
 ## Config editor
 
 Open `http://127.0.0.1:8080/config` (the same listen address as the rest
-of the UI). The page lists one entry per address, including units that
-are not pinged and entries with no name. Editing an entry shows the
-optional name, address, parent (`dependsOn`), ping on or off, display,
-thresholds, SNMP and interfaces, SSH, and the DNS and HTTP checks on
-that address. An unnamed entry is edited and deleted by its address.
-Homepage graph groups are edited as JSON on the same page. A save still
-writes pretty-printed JSON. Deleting or re-addressing an entry that
+of the UI). The page shows one section at a time. The menu links use
+`?section=` so a reload or a save stays on that section. `/config`
+opens General. The Targets section lists one entry per address,
+including units that are not pinged and entries with no name. Editing
+an entry shows the optional name, address, parent (`dependsOn`), ping
+on or off, display, thresholds, SNMP and interfaces, SSH, and the DNS
+and HTTP checks on that address. An unnamed entry is edited and deleted
+by its address. Homepage graphs can be turned on or off for a chosen
+target, or edited as JSON. A save still writes pretty-printed JSON. Deleting or re-addressing an entry that
 another target depends on, or that a `homeGraphs` series names, is
 refused and the error names those references. Save uses the same
 validation as `barnacle check`, then replaces the active file
