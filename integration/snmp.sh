@@ -66,9 +66,11 @@ if [ "$ready" != 1 ]; then
 fi
 
 addr="$(compose port barnacle 8080 | tr -d '[:space:]')"
-start="$(date +%s)"
+# query_range rejects start == end. Back the window up one second so the
+# first poll is a valid range even when it lands in the same unix second.
+start="$(($(date +%s) - 1))"
 found=0
-	i=0
+i=0
 body=""
 while [ "$i" -lt 90 ]; do
   end="$(date +%s)"

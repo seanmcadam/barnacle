@@ -52,6 +52,11 @@ cleanup() {
   fi
   "$DEV" down || true
   docker rm -f "$TARGET" >/dev/null 2>&1 || true
+  # Barnacle creates config/keys as root mode 0700. The host user cannot
+  # walk that directory, so make the tree removable before deleting it.
+  if [ -d "$TMP" ]; then
+    docker run --rm -v "$TMP":/c alpine:3.25 chmod -R a+rwx /c >/dev/null 2>&1 || true
+  fi
   rm -rf "$TMP"
   exit "$status"
 }
