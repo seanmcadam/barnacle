@@ -212,6 +212,18 @@ func TestInterfacePage(t *testing.T) {
 		}
 	})
 
+	t.Run("graph: the interface subpage includes samples written by the scan", func(t *testing.T) {
+		_, h := ifaceFixture(t, now, "eth0")
+		body := mustOK(t, h, "/device/192.0.2.20/interface/eth0")
+		plain := html.UnescapeString(body)
+		if !strings.Contains(plain, `if_in_octets_per_second{interface="eth0",target="192.0.2.20"}`) {
+			t.Fatalf("scan-shared series missing\n%s", body)
+		}
+		if !strings.Contains(body, `href="/device/192.0.2.20"`) || !strings.Contains(body, `href="/device/192.0.2.20/scan"`) {
+			t.Fatalf("missing parent or scan link\n%s", body)
+		}
+	})
+
 	t.Run("graph: a status target with no homepage metrics still opens", func(t *testing.T) {
 		f, h := ifaceFixture(t, now, "eth0")
 		if f.cfg.Targets[0].Display == config.DisplayGraph {

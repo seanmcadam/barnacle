@@ -55,6 +55,9 @@ func TestTargetPageSections(t *testing.T) {
 		if strings.Contains(body, `id="section-snmp"`) || strings.Contains(body, "in octets/s") {
 			t.Fatalf("ping-only page showed SNMP\n%s", body)
 		}
+		if !strings.Contains(body, `href="/device/192.0.2.10/interface/eth0"`) {
+			t.Fatalf("recorded interface missing from ping-only page\n%s", body)
+		}
 	})
 
 	t.Run("detail: a target with SNMP and traps shows both sections", func(t *testing.T) {

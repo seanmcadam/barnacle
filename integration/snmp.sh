@@ -135,6 +135,42 @@ if printf '%s' "$scan_series" | grep -Eq '"target":[[:space:]]*"switch"'; then
   exit 1
 fi
 
+switch_page="$(curl -fsS "http://${addr}/device/switch")"
+if ! printf '%s\n' "$switch_page" | grep -q '/interface/'; then
+  echo "target page did not link to a scanned interface" >&2
+  printf '%s\n' "$switch_page" >&2
+  exit 1
+fi
+iface_href="$(printf '%s\n' "$switch_page" | sed -n 's/.*href="\([^"]*\/interface\/[^"]*\)".*/\1/p' | grep -v '/interface/lo$' | head -n 1)"
+if [ -z "$iface_href" ]; then
+  iface_href="$(printf '%s\n' "$switch_page" | sed -n 's/.*href="\([^"]*\/interface\/lo\)".*/\1/p' | head -n 1)"
+fi
+if [ -z "$iface_href" ]; then
+  echo "target page had no interface href" >&2
+  printf '%s\n' "$switch_page" >&2
+  exit 1
+fi
+iface_page="$(curl -fsS "http://${addr}${iface_href}")"
+if ! printf '%s\n' "$iface_page" | grep -q 'if_in_octets_per_second' \
+  || ! printf '%s\n' "$iface_page" | grep -q 'if_in_errors_per_second' \
+  || ! printf '%s\n' "$iface_page" | grep -q 'id="bandwidth"' \
+  || ! printf '%s\n' "$iface_page" | grep -q 'id="errors"'; then
+  echo "interface page did not graph bandwidth and errors" >&2
+  printf '%s\n' "$iface_page" >&2
+  exit 1
+fi
+iface_name="${iface_href##*/interface/}"
+iface_q="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$iface_name")"
+graph_end="$((scan_end + 5))"
+for metric in if_in_octets_per_second if_out_octets_per_second if_in_errors_per_second if_out_errors_per_second; do
+  graph_body="$(curl -fsS "http://${addr}/api/v1/query_range?query=${metric}%7Binterface%3D%22${iface_q}%22%7D&start=${start}&end=${graph_end}&step=1" || true)"
+  if ! printf '%s' "$graph_body" | grep -q "$metric" || ! printf '%s' "$graph_body" | grep -q '"values"'; then
+    echo "query_range did not return $metric for scanned interface $iface_name" >&2
+    printf '%s\n' "$graph_body" >&2
+    exit 1
+  fi
+done
+
 gaddr="$(compose port grafana 3000 | tr -d '[:space:]')"
 gready=0
 i=0

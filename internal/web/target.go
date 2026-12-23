@@ -149,12 +149,13 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 	if err != nil {
 		return targetView{}, err
 	}
-	showInterfaces := target.SNMP != nil
+	recorded := recordedIfaceNames(series, key)
+	showInterfaces := target.SNMP != nil || len(recorded) > 0
 	ifaceNote := ""
 	var links []linkRow
 	if showInterfaces {
 		ifaceNote = skipNote(gated, pingFailed)
-		links, err = s.targetLinks(ctx, target, key, ifaceNote == "")
+		links, err = s.targetLinks(ctx, target, key, recorded, ifaceNote == "")
 		if err != nil {
 			return targetView{}, err
 		}
@@ -500,19 +501,20 @@ func (s *Server) targetAlerts(alerts []model.Alert, key string) ([]alertRow, err
 	return rows, nil
 }
 
-func (s *Server) targetLinks(ctx context.Context, target config.Target, key string, withState bool) ([]linkRow, error) {
-	if target.SNMP == nil {
+func (s *Server) targetLinks(ctx context.Context, target config.Target, key string, recorded []string, withState bool) ([]linkRow, error) {
+	names := mergeIfaceNames(target, recorded)
+	if len(names) == 0 {
 		return nil, nil
 	}
 	ref := key
 	if ref == "" {
 		ref = target.ScheduleName()
 	}
-	rows := make([]linkRow, 0, len(target.SNMP.Interfaces))
-	for _, iface := range target.SNMP.Interfaces {
-		row := linkRow{Name: iface.Name, Href: interfaceHref(ref, iface.Name)}
+	rows := make([]linkRow, 0, len(names))
+	for _, name := range names {
+		row := linkRow{Name: name, Href: interfaceHref(ref, name)}
 		if withState && key != "" {
-			state, err := s.linkState(ctx, model.LinkTarget(key, iface.Name))
+			state, err := s.linkState(ctx, model.LinkTarget(key, name))
 			if err != nil {
 				return nil, err
 			}

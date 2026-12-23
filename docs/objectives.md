@@ -1242,13 +1242,33 @@ interface.
 renderer, and whether those series also feed the home bandwidth
 graph.
 
+Settled for this slice:
+
+- `/device/<id>` lists configured SNMP interfaces plus any
+  interface that has a stored `if_in_octets_per_second`,
+  `if_out_octets_per_second`, `if_in_errors_per_second`, or
+  `if_out_errors_per_second` series for that canonical IP.
+  Configured names stay in config order; extra recorded names
+  follow, sorted. Names that fail `config.ValidIface` are omitted.
+- `/device/<canonical-ip>/interface/<name>` opens for a configured
+  interface or for a recorded scan-only name, including
+  `GigabitEthernet1/0/1`. Unknown targets, invalid names, and
+  interfaces that are neither configured nor recorded return 404.
+- The page keeps the O2-5 native charts, 1d / 7d / 30d / 1y range,
+  and bandwidth plus error series. Scan samples and scheduled
+  samples share those series, so both appear on the same graphs.
+  The page links back to the target and to `/device/<id>/scan`.
+- Homepage bandwidth graphs stay limited to configured interfaces.
+  Config JSON and the Pebble schema marker stay unchanged. SNMP
+  and SSH secrets stay out of HTML and URLs.
+
 **Verification.**
 
 - `graph: the interface subpage includes samples written by the scan`
 - `query_range` returns those points for
   `{target="192.0.2.1", interface="eth0"}`
-- `integration/web.sh` opens the target page and the interface
-  subpage
+- `integration/snmp.sh` opens the target page and a scanned
+  interface subpage
 
 ### Proposed release split
 
@@ -1401,7 +1421,10 @@ These are undecided. Later work can settle them from this list.
   report on that IP.
 - Graphing of on-demand per-interface bandwidth and errors: time
   range, native versus Grafana renderer (8.12), and whether those
-  series also feed a homepage graph group.
+  series also feed a homepage graph group. Settled in O3-7: the
+  interface page keeps the O2-5 native renderer and 1d / 7d / 30d /
+  1y ranges. Homepage bandwidth graphs stay limited to configured
+  interfaces.
 - Where identified vendor, model, device type, and the capability
   list live: config, a Pebble blob keyed by the target IP, or both.
   Settled for O3-3: vendor, model, and device type stay on the
