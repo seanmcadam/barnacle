@@ -42,7 +42,7 @@ func TestEditorPerIP(t *testing.T) {
 			"csrf": {token}, "name": {"admin"}, "kind": {config.KindHTTP},
 			"url": {"https://192.0.2.1/admin"},
 		})
-		if res.StatusCode != http.StatusOK {
+		if res.StatusCode != http.StatusSeeOther {
 			t.Fatalf("check %d %s", res.StatusCode, readBody(t, res))
 		}
 		saved := mustConfig(t, readFile(t, path))
@@ -87,7 +87,7 @@ func TestEditorPerIP(t *testing.T) {
 		res := postFormCookie(t, h, "/config/homegraphs", token, url.Values{
 			"csrf": {token}, "homeGraphs": {raw},
 		})
-		if res.StatusCode != http.StatusOK {
+		if res.StatusCode != http.StatusSeeOther {
 			t.Fatalf("save %d %s", res.StatusCode, readBody(t, res))
 		}
 		saved := mustConfig(t, readFile(t, path))
@@ -116,7 +116,7 @@ func TestEditorPerIP(t *testing.T) {
 			Checks: []config.Check{{Name: "wiki", Kind: config.KindHTTP, URL: "http://192.0.2.80/"}},
 		}}
 		h, path := editorHandler(t, cfg)
-		page := string(readBody(t, editorGet(t, h, "/config")))
+		page := string(readBody(t, editorGet(t, h, "/config?section=targets")))
 		if !strings.Contains(page, "192.0.2.80") || !strings.Contains(page, "no ping") || !strings.Contains(page, "wiki") {
 			t.Fatalf("check-only unit missing\n%s", page)
 		}
@@ -154,7 +154,7 @@ func TestEditorPerIP(t *testing.T) {
 		res := postFormCookie(t, h, "/config/target/delete", token, url.Values{
 			"csrf": {token}, "name": {"edge"},
 		})
-		if res.StatusCode != http.StatusOK {
+		if res.StatusCode != http.StatusSeeOther {
 			t.Fatalf("delete %d %s", res.StatusCode, readBody(t, res))
 		}
 		saved = mustConfig(t, readFile(t, path))
@@ -220,8 +220,11 @@ func TestEditorPerIP(t *testing.T) {
 			"csrf": {token}, "name": {"gateway"},
 		})
 		body := string(readBody(t, res))
-		if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "camera") || !strings.Contains(body, "homeGraphs") {
+		if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "camera") || !strings.Contains(body, "cannot delete") {
 			t.Fatalf("delete %d %s", res.StatusCode, body)
+		}
+		if !strings.Contains(body, "Save target") || strings.Contains(body, "Save general") {
+			t.Fatalf("delete left targets\n%s", body)
 		}
 		if !bytes.Equal(before, readFile(t, path)) {
 			t.Fatal("blocked delete wrote the file")
@@ -267,7 +270,7 @@ func TestEditorPerIP(t *testing.T) {
 		res := postFormCookie(t, h, "/config/named/restore", token, url.Values{
 			"csrf": {token}, "name": {"legacy"},
 		})
-		if res.StatusCode != http.StatusOK {
+		if res.StatusCode != http.StatusSeeOther {
 			t.Fatalf("restore %d %s", res.StatusCode, readBody(t, res))
 		}
 		got, err = os.ReadFile(named)
@@ -284,7 +287,7 @@ func TestEditorPerIP(t *testing.T) {
 		save := postFormCookie(t, h, "/config/named/save", token, url.Values{
 			"csrf": {token}, "name": {"legacy"},
 		})
-		if save.StatusCode != http.StatusOK {
+		if save.StatusCode != http.StatusSeeOther {
 			t.Fatalf("named save %d %s", save.StatusCode, readBody(t, save))
 		}
 		written, err := os.ReadFile(named)

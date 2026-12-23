@@ -39,6 +39,17 @@ section.home-graphs { max-width: 100%; }
 nav.groups { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; margin: 0.25rem 0 0.5rem; }
 nav.groups a, nav.ranges a.on, nav.groups a.on { overflow-wrap: anywhere; }
 nav.groups a.on, nav.ranges a.on { font-weight: 700; text-decoration: underline; }
+nav.config-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+  margin: 0.75rem 0 0.25rem;
+  max-width: 100%;
+}
+nav.config-sections a { overflow-wrap: anywhere; }
+nav.config-sections a.on { font-weight: 700; text-decoration: underline; }
+form.home-pick { margin: 0.75rem 0 1rem; }
+form.home-pick fieldset { margin: 0.75rem 0; }
 ul.series .stroke { font-size: 0.75rem; letter-spacing: 0.03em; text-transform: uppercase; color: #44403c; }
 ul.series .stroke-dashed { border-bottom: 2px dashed #44403c; }
 ul.series .stroke-dotted { border-bottom: 2px dotted #44403c; }
@@ -236,7 +247,7 @@ textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; f
   input, select, textarea, button { width: 100%; }
   input[type="checkbox"] { width: auto; }
   a.light { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
-  nav.ranges a, nav.groups a { display: inline-block; margin: 0.15rem 0.5rem 0.15rem 0; }
+  nav.ranges a, nav.groups a, nav.config-sections a { display: inline-block; margin: 0.15rem 0.5rem 0.15rem 0; }
   th, td { padding: 0.3rem 0.4rem; }
   main.page table, main.page thead, main.page tbody, main.page tr, main.page th, main.page td { display: block; width: 100%; }
   main.page thead { display: none; }

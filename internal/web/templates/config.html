@@ -7,10 +7,16 @@
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
 {{range .Restart}}<p class="warnbox">{{.}}</p>{{end}}
 
+<nav class="config-sections" aria-label="Config sections">
+{{range .Sections}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="page"{{end}}>{{.Title}}</a>
+{{end}}</nav>
+
+{{if eq .Section "general"}}
 <section>
 <h2>General</h2>
 <form method="post" action="/config/general">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="general">
 <label>Timezone <input name="timezone" value="{{.Config.Timezone}}"></label>
 <label>Clock
 <select name="clock">
@@ -42,12 +48,15 @@
 <button type="submit">Save general</button>
 </form>
 </section>
+{{end}}
 
+{{if eq .Section "auth"}}
 <section>
 <h2>Authentication</h2>
 <p>Changes are saved and take effect after restart. The editor stays on the current listen address.</p>
 <form method="post" action="/config/auth">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="auth">
 <label>Mode
 <select name="mode">
 <option value="none" {{if eq .Config.Auth.Mode "none"}}selected{{end}}>none</option>
@@ -70,11 +79,14 @@
 <button type="submit">Save authentication</button>
 </form>
 </section>
+{{end}}
 
+{{if eq .Section "host"}}
 <section>
 <h2>Host</h2>
 <form method="post" action="/config/host">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="host">
 <label><input type="checkbox" name="enabled" value="1" {{if .Config.Host.Enabled}}checked{{end}}> Enabled</label>
 <label>Proc <input name="proc" value="{{.Config.Host.Proc}}"></label>
 <label>Sys <input name="sys" value="{{.Config.Host.Sys}}"></label>
@@ -83,7 +95,9 @@
 <button type="submit">Save host</button>
 </form>
 </section>
+{{end}}
 
+{{if eq .Section "targets"}}
 <section>
 <h2>Targets</h2>
 <p>Each address is one entry. Ping, SNMP, SSH, and the DNS and HTTP checks collected there are edited together. An entry with no name is identified by its address.</p>
@@ -92,12 +106,14 @@
 <div class="target-row">
 <form method="post" action="/config/target/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="{{.Key}}">
 <p>{{.Label}} {{.Address}} {{.Display}}{{if .Pinged}} ping{{else}} no ping{{end}}{{if .DependsOn}} depends on {{.DependsOn}}{{end}}{{range $i, $m := .Uplink}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.EditQuery}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
 {{range .Checks}}
 <form method="post" action="/config/check/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="{{.Name}}">
 <p class="nested-check">{{.Name}} {{.Kind}}{{if .URL}} {{.URL}}{{end}}{{if .Server}} {{.Server}}{{end}} <a href="/config?edit={{$row.EditQuery}}&amp;check={{.Name}}">Edit check</a> <button type="submit">Delete check</button></p>
 </form>
@@ -108,6 +124,7 @@
 {{if .Form.OrigName}}<p>Replacing {{.Form.OrigName}}.</p>{{end}}
 <form method="post" action="/config/target">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="targets">
 <input type="hidden" name="pingSet" value="1">
 <input type="hidden" name="snmpSet" value="1">
 <input type="hidden" name="sshSet" value="1">
@@ -204,12 +221,14 @@
 {{range .Form.Checks}}
 <form method="post" action="/config/check/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="{{.Name}}">
 <p>{{.Name}} {{.Kind}} <button type="submit">Delete check</button></p>
 </form>
 {{end}}
 <form method="post" action="/config/check">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="targets">
 {{if .Form.CheckForm.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.CheckForm.OrigName}}">{{end}}
 <label>Name <input name="name" value="{{.Form.CheckForm.Name}}" required></label>
 <label>Kind
@@ -238,12 +257,15 @@
 </form>
 {{end}}
 </section>
+{{end}}
 
+{{if eq .Section "starlink"}}
 <section>
 <h2>Starlink dishes</h2>
 {{range .Config.Starlink}}
 <form method="post" action="/config/starlink/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="starlink">
 <input type="hidden" name="name" value="{{.Name}}">
 <p>{{.Name}} {{.Address}}{{if .SourceIP}} from {{.SourceIP}}{{end}} {{.Display}} <a href="/config?starlink={{.Name}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
@@ -252,6 +274,7 @@
 {{if .StarlinkForm.OrigName}}<p>Replacing {{.StarlinkForm.OrigName}}.</p>{{end}}
 <form method="post" action="/config/starlink">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="starlink">
 {{if .StarlinkForm.OrigName}}<input type="hidden" name="orig_name" value="{{.StarlinkForm.OrigName}}">{{end}}
 <label>Name <input name="name" value="{{.StarlinkForm.Name}}" required></label>
 <label>Address <input name="address" value="{{.StarlinkForm.Address}}" placeholder="192.168.100.1:9200"></label>
@@ -271,19 +294,23 @@
 <button type="submit">Save dish</button>
 </form>
 </section>
+{{end}}
 
+{{if eq .Section "checks"}}
 <section>
 <h2>Checks</h2>
 <p>A DNS or HTTP check is stored on the entry with the same address. A check whose address is not already a target becomes its own entry and is not pinged.</p>
 {{range .Config.Checks}}
 <form method="post" action="/config/check/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="checks">
 <input type="hidden" name="name" value="{{.Name}}">
 <p>{{.Name}} {{.Kind}} <a href="/config?check={{.Name}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
 {{end}}
 <form method="post" action="/config/check">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="checks">
 {{if .Form.CheckForm.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.CheckForm.OrigName}}">{{end}}
 <label>Name <input name="name" value="{{.Form.CheckForm.Name}}" required></label>
 <label>Kind
@@ -302,21 +329,54 @@
 <button type="submit">Save check</button>
 </form>
 </section>
+{{end}}
 
+{{if eq .Section "homegraphs"}}
 <section>
 <h2>Homepage graphs</h2>
-<p>Groups, titles, order, and series are edited as JSON. Saving a target leaves this block unchanged. An empty field removes the block. The homepage uses <code>selectedGroup</code> as the default. A visit can open <code>?group=</code> without saving that pick.</p>
-<form method="post" action="/config/homegraphs">
+<p>Pick a configured target, then turn its homepage graphs on or off. With no groups saved, the homepage still draws the uplink and bandwidth graphs. Saving a group replaces those graphs. Host stats and Starlink series appear when a target matches that collector.</p>
+{{if .HomePick.Empty}}<p class="empty">{{.HomePick.Empty}}</p>{{end}}
+{{if .HomePick.Targets}}
+<form class="home-pick" method="get" action="/config">
+<input type="hidden" name="section" value="homegraphs">
+<label>Target
+<select name="target">
+{{range .HomePick.Targets}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>
+{{end}}</select>
+</label>
+<button type="submit">Show graphs</button>
+</form>
+{{if .HomePick.Graphs}}
+<form class="home-pick" method="post" action="/config/homegraphs/target">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<label>homeGraphs <textarea name="homeGraphs" rows="12">{{.HomeGraphsJSON}}</textarea></label>
+<input type="hidden" name="section" value="homegraphs">
+<input type="hidden" name="target" value="{{.HomePick.Selected}}">
+<fieldset>
+<legend>Graphs for {{.HomePick.Selected}}</legend>
+{{range .HomePick.Graphs}}
+<label><input type="checkbox" name="graph" value="{{.ID}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+{{end}}
+</fieldset>
 <button type="submit">Save homepage graphs</button>
 </form>
+{{end}}
+{{end}}
+<p>Groups, titles, order, and series can also be edited as JSON. Saving a target leaves this block unchanged. An empty field removes the block. The homepage uses <code>selectedGroup</code> as the default. A visit can open <code>?group=</code> without saving that pick.</p>
+<form method="post" action="/config/homegraphs">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="homegraphs">
+<label>homeGraphs <textarea name="homeGraphs" rows="12">{{.HomeGraphsJSON}}</textarea></label>
+<button type="submit">Save homepage graphs JSON</button>
+</form>
 </section>
+{{end}}
 
+{{if eq .Section "syslog"}}
 <section>
 <h2>Syslog</h2>
 <form method="post" action="/config/syslog">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="syslog">
 <label><input type="checkbox" name="enabled" value="1" {{if .SyslogOn}}checked{{end}}> Enabled</label>
 <label>UDP <input name="udp" value="{{.Config.Syslog.UDP}}"></label>
 <label>TCP <input name="tcp" value="{{.Config.Syslog.TCP}}"></label>
@@ -328,6 +388,7 @@
 <h2>SNMP traps</h2>
 <form method="post" action="/config/traps">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="syslog">
 <label><input type="checkbox" name="enabled" value="1" {{if .TrapsOn}}checked{{end}}> Enabled</label>
 <label>Listen <input name="listen" value="{{.Config.Traps.Listen}}"></label>
 <label>Community <input name="community" value="{{.Config.Traps.Community}}"></label>
@@ -346,12 +407,14 @@
 {{range .Config.Rules}}
 <form method="post" action="/config/rule/delete">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="syslog">
 <input type="hidden" name="name" value="{{.Name}}">
 <p>{{.Name}} <button type="submit">Delete</button></p>
 </form>
 {{end}}
 <form method="post" action="/config/rule">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="syslog">
 <label>Name <input name="name" required></label>
 <label>Host <input name="host"></label>
 <label>Severity <input name="severity" inputmode="numeric"></label>
@@ -361,18 +424,22 @@
 <button type="submit">Save rule</button>
 </form>
 </section>
+{{end}}
 
+{{if eq .Section "files"}}
 <section>
 <h2>Download and upload</h2>
 <p><a href="/config/download">Download config</a></p>
 <form method="post" action="/config/export">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="files">
 <label><input type="checkbox" name="include" value="1"> Include keys</label>
 <label>Passphrase <input name="passphrase" type="password" autocomplete="new-password"></label>
 <button type="submit">Download with keys</button>
 </form>
 <form method="post" action="/config/upload" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="files">
 <label>File <input type="file" name="file" required></label>
 <label>Passphrase <input name="passphrase" type="password"></label>
 <button type="submit">Upload</button>
@@ -385,6 +452,7 @@
 {{range .History}}
 <form method="post" action="/config/history/restore">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="section" value="files">
 <input type="hidden" name="id" value="{{.ID}}">
 <p><code>{{.ID}}</code> <button type="submit">Restore</button></p>
 </form>
@@ -398,14 +466,17 @@
 {{range .Named}}<p>{{.}}</p>{{end}}
 <form method="post" action="/config/named/save">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="files">
 <label>Name <input name="name" required></label>
 <button type="submit">Save active as name</button>
 </form>
 <form method="post" action="/config/named/restore">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="section" value="files">
 <label>Name <input name="name" required></label>
 <button type="submit">Restore named config</button>
 </form>
 </section>
+{{end}}
 </main>
 {{template "foot" .}}{{end}}

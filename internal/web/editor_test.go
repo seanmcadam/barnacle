@@ -150,7 +150,7 @@ func TestEditorHTTP(t *testing.T) {
 		token := csrfOf(t, res)
 		down := readBody(t, editorGet(t, h, "/config/download"))
 		up := upload(t, h, token, down, "")
-		if up.StatusCode != http.StatusOK {
+		if up.StatusCode != http.StatusSeeOther {
 			t.Fatalf("upload %d %s", up.StatusCode, readBody(t, up))
 		}
 		got, err := os.ReadFile(path)
@@ -187,8 +187,12 @@ func TestEditorHTTP(t *testing.T) {
 			t.Fatal("inline download did not set the warning")
 		}
 		page := readBody(t, editorGet(t, h, "/config"))
-		if !bytes.Contains(page, []byte("inline private key")) || !bytes.Contains(page, []byte("Save target")) {
+		if !bytes.Contains(page, []byte("inline private key")) || !bytes.Contains(page, []byte("Save general")) {
 			t.Fatal("editor page did not render")
+		}
+		targets := readBody(t, editorGet(t, h, "/config?section=targets"))
+		if !bytes.Contains(targets, []byte("Save target")) {
+			t.Fatal("targets section did not render")
 		}
 	})
 
@@ -228,7 +232,7 @@ func TestEditorHTTP(t *testing.T) {
 			t.Fatal("wrong restore wrote a key")
 		}
 		restored := upload(t, h, token, doc, "correct horse")
-		if restored.StatusCode != http.StatusOK {
+		if restored.StatusCode != http.StatusSeeOther {
 			t.Fatalf("restore %d %s", restored.StatusCode, readBody(t, restored))
 		}
 		if _, err := keys.Get("pi"); err != nil {
@@ -347,7 +351,7 @@ func TestEditorHTTP(t *testing.T) {
 		page := editorGet(t, h, "/config")
 		token := csrfOf(t, page)
 		ok := postFormCookie(t, h, "/config/general", token, url.Values{"csrf": {token}, "interval": {"45s"}, "notifier": {"null"}})
-		if ok.StatusCode != http.StatusOK {
+		if ok.StatusCode != http.StatusSeeOther {
 			t.Fatalf("valid form %d %s", ok.StatusCode, readBody(t, ok))
 		}
 		got := mustConfig(t, readFile(t, path))
@@ -499,7 +503,7 @@ func TestEditorUplink(t *testing.T) {
 			},
 		}
 		h, _ := editorHandler(t, cfg)
-		plain := string(readBody(t, editorGet(t, h, "/config")))
+		plain := string(readBody(t, editorGet(t, h, "/config?section=targets")))
 		blank := between(plain, "<h2>Targets</h2>", "</section>")
 		if !strings.Contains(blank, "gw 192.0.2.1 graph ping") || !strings.Contains(blank, "avg, loss") || !strings.Contains(blank, "dish 192.168.100.1 status ping") || !strings.Contains(blank, "min, max") {
 			t.Fatalf("list\n%s", blank)
@@ -708,7 +712,7 @@ func TestCheckPartialUpdate(t *testing.T) {
 			"csrf": {token}, "name": {"router"}, "kind": {config.KindHTTP},
 			"url": {"https://203.0.113.5/live"},
 		})
-		if res.StatusCode != http.StatusOK {
+		if res.StatusCode != http.StatusSeeOther {
 			t.Fatalf("save %d %s", res.StatusCode, readBody(t, res))
 		}
 		saved := mustConfig(t, readFile(t, path))
@@ -780,7 +784,7 @@ func TestHostDiskClear(t *testing.T) {
 		keep := postFormCookie(t, h, "/config/host", token, url.Values{
 			"csrf": {token}, "enabled": {"1"}, "skipNet": {"1"},
 		})
-		if keep.StatusCode != http.StatusOK {
+		if keep.StatusCode != http.StatusSeeOther {
 			t.Fatalf("keep %d %s", keep.StatusCode, readBody(t, keep))
 		}
 		kept := mustConfig(t, readFile(t, path))
@@ -790,7 +794,7 @@ func TestHostDiskClear(t *testing.T) {
 		clear := postFormCookie(t, h, "/config/host", token, url.Values{
 			"csrf": {token}, "enabled": {"1"}, "skipNet": {"1"}, "disks": {""},
 		})
-		if clear.StatusCode != http.StatusOK {
+		if clear.StatusCode != http.StatusSeeOther {
 			t.Fatalf("clear %d %s", clear.StatusCode, readBody(t, clear))
 		}
 		cleared := mustConfig(t, readFile(t, path))
@@ -849,7 +853,7 @@ func saveTarget(t *testing.T, h http.Handler, token string, form url.Values) {
 	t.Helper()
 	form.Set("csrf", token)
 	res := postFormCookie(t, h, "/config/target", token, form)
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("save %d %s", res.StatusCode, readBody(t, res))
 	}
 }
