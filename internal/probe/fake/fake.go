@@ -10,30 +10,38 @@ package fake
 
 import (
 	"context"
+	"errors"
 
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/parse"
 	"github.com/seanmcadam/barnacle/internal/probe"
 )
 
+var errNoDishStatus = errors.New("starlink: no status")
+
 // Transport implements probe.Transport. Closed ports stay false when the
 // map has no entry. A set Err fails that step.
 type Transport struct {
-	Burst     parse.Burst
-	PingErr   error
-	PTR       string
-	TCP       map[int]bool
-	UDP       map[int]bool
-	Agent     probe.SNMPFacts
-	AgentErr  error
-	Ident     string
-	Pages     map[string]probe.HTTPFacts
-	HTTPFail  map[string]error
-	PageErr   error
-	Answer    bool
-	AnswerErr error
-	Dish      bool
-	DishErr   error
+	Burst         parse.Burst
+	PingErr       error
+	PTR           string
+	TCP           map[int]bool
+	UDP           map[int]bool
+	Agent         probe.SNMPFacts
+	AgentErr      error
+	Ident         string
+	Pages         map[string]probe.HTTPFacts
+	HTTPFail      map[string]error
+	PageErr       error
+	Answer        bool
+	AnswerErr     error
+	Dish          bool
+	DishErr       error
+	OIDs          map[string]probe.SNMPValue
+	GetErr        error
+	DishStatus    probe.StarlinkStatus
+	DishStatusErr error
+	StatusCalls   int
 }
 
 var _ probe.Transport = (*Transport)(nil)
@@ -137,4 +145,39 @@ func (t *Transport) Starlink(ctx context.Context, addr string) (bool, error) {
 		return false, t.DishErr
 	}
 	return t.Dish, nil
+}
+
+func (t *Transport) SNMPGet(ctx context.Context, host string, port int, _ probe.SNMPFacts, oids []string) ([]probe.SNMPValue, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if t.GetErr != nil {
+		return nil, t.GetErr
+	}
+	out := make([]probe.SNMPValue, len(oids))
+	for i, oid := range oids {
+		if v, ok := t.OIDs[oid]; ok {
+			if v.OID == "" {
+				v.OID = oid
+			}
+			out[i] = v
+			continue
+		}
+		out[i] = probe.SNMPValue{OID: oid}
+	}
+	return out, nil
+}
+
+func (t *Transport) StarlinkStatus(ctx context.Context, addr string) (probe.StarlinkStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return probe.StarlinkStatus{}, err
+	}
+	t.StatusCalls++
+	if t.DishStatusErr != nil {
+		return probe.StarlinkStatus{}, t.DishStatusErr
+	}
+	if t.DishStatus == (probe.StarlinkStatus{}) {
+		return probe.StarlinkStatus{}, errNoDishStatus
+	}
+	return t.DishStatus, nil
 }

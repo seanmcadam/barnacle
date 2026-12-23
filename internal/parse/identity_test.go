@@ -109,6 +109,18 @@ func TestIdentifyDevice(t *testing.T) {
 			facts: IdentityFacts{SysDescr: "lab device", SSHBanner: "SSH-2.0-OpenSSH_9.0"},
 			want:  DeviceIdentity{},
 		},
+		{
+			name:  "linux raspberry pi sysDescr",
+			facts: IdentityFacts{SysDescr: "Linux raspberrypi 6.6.31"},
+			want:  DeviceIdentity{Vendor: "Linux", Model: "Raspberry Pi", Source: "snmp"},
+		},
+		{
+			name: "http title identifies pi-hole",
+			facts: IdentityFacts{HTTP: []HTTPHint{{
+				Title: "Pi-hole",
+			}}},
+			want: DeviceIdentity{Vendor: "Pi-hole", Type: "dns", Source: "http"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

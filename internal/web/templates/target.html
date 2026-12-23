@@ -25,6 +25,11 @@
 {{else}}
 <p class="identity">Device unidentified</p>
 {{end}}
+{{if .LastScan.DeviceChecks}}
+<p class="device-checks">Device-specific checks:
+{{range .LastScan.DeviceChecks}}{{.Family}} {{.Name}} {{.Status}}{{if .Detail}} ({{.Detail}}){{end}}; {{end}}
+</p>
+{{end}}
 <table class="checks">
 <thead><tr><th>Step</th><th>Detail</th><th>Error</th></tr></thead>
 <tbody>

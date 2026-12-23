@@ -390,6 +390,14 @@ func (quietLive) Starlink(context.Context, string) (bool, error) {
 	return false, nil
 }
 
+func (q quietLive) SNMPGet(ctx context.Context, host string, port int, facts probe.SNMPFacts, oids []string) ([]probe.SNMPValue, error) {
+	return q.live.SNMPGet(ctx, host, port, facts, oids)
+}
+
+func (quietLive) StarlinkStatus(context.Context, string) (probe.StarlinkStatus, error) {
+	return probe.StarlinkStatus{}, errors.New("starlink: no dish")
+}
+
 // agentDialer is an SNMP agent with one community and scripted interface tables.
 type agentDialer struct {
 	mu              sync.Mutex

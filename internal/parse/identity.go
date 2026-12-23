@@ -201,7 +201,11 @@ func matchGenericOS(id *DeviceIdentity, low, descr string) bool {
 		mergeIdentity(id, DeviceIdentity{Vendor: "OpenWrt", Type: "router"})
 		return true
 	case strings.HasPrefix(low, "linux ") || strings.Contains(low, " linux "):
-		mergeIdentity(id, DeviceIdentity{Vendor: "Linux"})
+		got := DeviceIdentity{Vendor: "Linux"}
+		if strings.Contains(low, "raspberry") {
+			got.Model = "Raspberry Pi"
+		}
+		mergeIdentity(id, got)
 		return true
 	case strings.Contains(low, "freebsd"):
 		mergeIdentity(id, DeviceIdentity{Vendor: "FreeBSD"})
@@ -239,6 +243,8 @@ func applyHTTP(id *DeviceIdentity, page HTTPHint) {
 		got = DeviceIdentity{Vendor: "MikroTik", Type: "router"}
 	case strings.Contains(blob, "fortigate") || strings.Contains(blob, "fortinet"):
 		got = DeviceIdentity{Vendor: "Fortinet", Type: "firewall"}
+	case strings.Contains(blob, "pi-hole") || strings.Contains(blob, "pihole"):
+		got = DeviceIdentity{Vendor: "Pi-hole", Type: "dns"}
 	}
 	if !got.Identified() {
 		return

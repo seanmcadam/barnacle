@@ -118,6 +118,12 @@ func TestTargetScan(t *testing.T) {
 		if strings.Contains(target, "s3cret-scan") {
 			t.Fatalf("target page leaked community\n%s", target)
 		}
+		if strings.Contains(body, "Device-specific checks") || strings.Contains(page, "Device-specific checks") {
+			t.Fatalf("unidentified scan rendered device-specific checks\n%s", body)
+		}
+		if strings.Contains(target, "Device-specific checks") {
+			t.Fatalf("unidentified target rendered device-specific checks\n%s", target)
+		}
 		other := scanFixture(t)
 		other.cfg.Targets = append(other.cfg.Targets, config.Target{
 			Name: "other", Address: "192.0.2.2", DownAfter: 1, UpAfter: 1,
@@ -240,6 +246,47 @@ func TestTargetScan(t *testing.T) {
 			if !strings.Contains(target, part) {
 				t.Fatalf("target missing %q\n%s", part, target)
 			}
+		}
+	})
+
+	t.Run("scan: device-specific checks render without leaking secrets", func(t *testing.T) {
+		f := scanFixture(t)
+		f.transport = &fake.Transport{
+			Burst: parse.Burst{Reachable: true, Avg: 4},
+			UDP:   map[int]bool{161: true},
+			Agent: probe.SNMPFacts{
+				SysDescr:    "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11",
+				SysObjectID: "1.3.6.1.4.1.9.1.516",
+				Interfaces:  []string{"eth0"},
+				Port:        161, Version: config.SNMPV2c, Community: "s3cret-scan",
+			},
+			OIDs: map[string]probe.SNMPValue{
+				"1.3.6.1.2.1.1.3.0":               {Uint: 360000, OK: true},
+				"1.3.6.1.4.1.9.9.109.1.1.1.1.8.1": {Uint: 9, OK: true},
+				"1.3.6.1.2.1.47.1.1.1.1.13.1":     {Text: "C2960", OK: true, IsText: true},
+			},
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		body := string(readBody(t, scanned))
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, body)
+		}
+		for _, part := range []string{"Device-specific checks", "cisco", "cpu5min", "C2960"} {
+			if !strings.Contains(body, part) {
+				t.Fatalf("scan missing %q\n%s", part, body)
+			}
+		}
+		if strings.Contains(body, "s3cret-scan") {
+			t.Fatalf("scan leaked community\n%s", body)
+		}
+		target := mustOK(t, h, "/device/192.0.2.1")
+		if !strings.Contains(target, "Device-specific checks") || !strings.Contains(target, "cisco") {
+			t.Fatalf("target missing device checks\n%s", target)
+		}
+		if strings.Contains(target, "s3cret-scan") {
+			t.Fatalf("target page leaked community\n%s", target)
 		}
 	})
 
