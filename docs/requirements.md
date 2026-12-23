@@ -172,9 +172,9 @@ and collector profile (Linux, macOS, or Windows, with or without SMART).
 Checks:
 
 - key login works with no prompts
-- the host key fingerprint is shown and pinned in the config on first use
-  (trust on first use); a later mismatch blocks the connection and does
-  not overwrite the pin
+- the host key fingerprint is shown on first use and stored only after
+  the operator confirms it; a later mismatch blocks the connection and
+  does not overwrite the pin
 - OS detection matches the selected profile
 - each command the profile will run executes, and its output parses with
   the same parser the collector uses (`/proc`, `df -P`, `netstat`,

@@ -26,6 +26,7 @@
 <label><input type="checkbox" name="smart" value="1" {{if .Form.SMART}}checked{{end}}> SMART</label>
 <label><input type="checkbox" name="acknowledge" value="1" {{if .Form.Acknowledge}}checked{{end}}> Acknowledge warnings</label>
 <label><input type="checkbox" name="save" value="1" {{if .Form.Save}}checked{{end}}> Save when preflight allows it</label>
+<label>Confirm host key <input name="hostKey" value="{{.Form.HostKey}}" placeholder="SHA256:…"></label>
 <button type="submit">Run preflight</button>
 </form>
 <h2>Install key</h2>
@@ -50,13 +51,14 @@
 </label>
 <label><input type="checkbox" name="smart" value="1" {{if .Form.SMART}}checked{{end}}> SMART</label>
 <label><input type="checkbox" name="save" value="1"> Save when preflight allows it</label>
+<label>Confirm host key <input name="hostKey" value="{{.Form.HostKey}}" placeholder="SHA256:…"></label>
 <label>Login user <input name="login" autocomplete="off" required></label>
 <label>Password <input name="password" type="password" autocomplete="off" required></label>
 <button type="submit">Install key</button>
 </form>
 {{if .Report}}
 <h2>Report</h2>
-{{if .Report.Pin}}<p>Host key pin <code>{{.Report.Pin}}</code></p>{{end}}
+{{if .Report.Pin}}<p>Host key fingerprint <code>{{.Report.Pin}}</code>. Confirm it matches the host, then resubmit with that value before the pin is stored.</p>{{end}}
 <table class="checks">
 <thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Hint</th></tr></thead>
 <tbody>

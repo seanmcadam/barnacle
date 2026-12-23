@@ -39,6 +39,7 @@ type installForm struct {
 	SMART       bool   `json:"smart"`
 	Save        bool   `json:"save"`
 	Acknowledge bool   `json:"acknowledge"`
+	HostKey     string `json:"hostKey"`
 }
 
 func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +94,9 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pinned := s.pinnedHostKey(form.Name)
+	if pinned == "" {
+		pinned = form.HostKey
+	}
 	runner := s.password
 	if runner == nil {
 		runner = ssh.ClientPassword{}
@@ -112,11 +116,19 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.logf("install key failed for %s: %s", form.User, installLog(err))
+		if errors.Is(err, ssh.ErrUnconfirmed) {
+			s.installUnconfirmed(w, r, form, installed.Pin)
+			return
+		}
 		s.installError(w, r, http.StatusBadRequest, form, err.Error())
 		return
 	}
 	s.logf("install key %s on %s", form.User, form.Address)
-	s.preflightAfterInstall(w, r, form, installed.Pin)
+	pin := installed.Pin
+	if pin == "" {
+		pin = pinned
+	}
+	s.preflightAfterInstall(w, r, form, pin)
 }
 
 func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, form installForm, pin string) {
@@ -153,7 +165,7 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	pf := preflightForm{
 		Name: form.Name, Address: form.Address, Port: form.Port, User: form.User,
 		KeyID: form.KeyID, Profile: form.Profile, From: form.From, SMART: form.SMART,
-		Save: form.Save, Acknowledge: form.Acknowledge,
+		Save: form.Save, Acknowledge: form.Acknowledge, HostKey: form.HostKey,
 		// Install has no from field. A non-empty value was sent on purpose.
 		fromSet: form.From != "",
 	}
@@ -167,7 +179,10 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 		}
 	}
 	if form.Save {
-		if err := preflight.AllowSave(report, form.Acknowledge); err != nil {
+		stored := s.pinnedHostKey(form.Name)
+		if err := ssh.Confirm(stored, form.HostKey, report.Pin); err != nil {
+			refused = confirmHint(err, report.Pin)
+		} else if err := preflight.AllowSave(report, form.Acknowledge); err != nil {
 			refused = err.Error()
 		} else if err := s.saveSSH(pf, report.Pin); err != nil {
 			refused = err.Error()
@@ -196,6 +211,34 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	page.Saved = saved
 	page.Refused = refused
 	page.Polling = polling
+	s.render(w, "preflight", page)
+}
+
+func (s *Server) installUnconfirmed(w http.ResponseWriter, r *http.Request, form installForm, pin string) {
+	report := preflight.Report{
+		Pin: pin,
+		Checks: []preflight.Check{{
+			Name:   "hostkey",
+			Status: preflight.StatusFail,
+			Detail: "presented " + pin,
+			Hint:   "Confirm this SHA256 fingerprint matches the host, then resubmit with that fingerprint before the password is sent.",
+		}},
+	}
+	if wantsAPI(r) {
+		writeJSON(w, http.StatusOK, preflightJSON{
+			Checks: report.Checks, Pin: pin, Error: confirmHint(ssh.ErrUnconfirmed, pin),
+		})
+		return
+	}
+	page := s.blankPreflight()
+	page.CSRF = s.csrfToken(w, r)
+	page.Form = preflightForm{
+		Name: form.Name, Address: form.Address, Port: form.Port, User: form.User,
+		KeyID: form.KeyID, Profile: form.Profile, From: form.From, SMART: form.SMART,
+		HostKey: form.HostKey,
+	}
+	page.Report = &report
+	page.Refused = confirmHint(ssh.ErrUnconfirmed, pin)
 	s.render(w, "preflight", page)
 }
 
@@ -273,6 +316,7 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 		form.SMART = flagOn(r.FormValue("smart"))
 		form.Save = flagOn(r.FormValue("save"))
 		form.Acknowledge = flagOn(r.FormValue("acknowledge"))
+		form.HostKey = r.FormValue("hostKey")
 		password = []byte(r.FormValue("password"))
 		r.Form.Del("password")
 		r.PostForm.Del("password")
@@ -286,6 +330,7 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 	form.Name = strings.TrimSpace(form.Name)
 	form.Address = strings.TrimSpace(form.Address)
 	form.User = strings.TrimSpace(form.User)
+	form.HostKey = strings.TrimSpace(form.HostKey)
 	if err := validSSHForm(form.Name, form.Address, form.User, form.Port); err != nil {
 		wipeBytes(password)
 		return form, nil, err
@@ -314,6 +359,8 @@ func installLog(err error) string {
 		return "sudo failed"
 	case errors.Is(err, ssh.ErrHostKey):
 		return "host key mismatch"
+	case errors.Is(err, ssh.ErrUnconfirmed):
+		return "host key is not confirmed"
 	case errors.Is(err, ssh.ErrWindows):
 		return "windows is not supported"
 	default:

@@ -42,8 +42,15 @@ FROM alpine:3.25
 
 # fping is the ping collector. The binary stays static; fping is the
 # package the runtime image adds so the collector can send ICMP.
-RUN apk add --no-cache fping \
- && command -v fping
+# File capabilities let the non-root process bind 162/514 and let fping
+# send ICMP when Compose adds NET_BIND_SERVICE and NET_RAW.
+RUN apk add --no-cache fping libcap-utils \
+ && command -v fping \
+ && addgroup -g 10001 -S barnacle \
+ && adduser -u 10001 -S -G barnacle -H -D barnacle \
+ && mkdir -p /config /configs /data \
+ && chown barnacle:barnacle /config /configs /data \
+ && chmod 0700 /config /configs /data
 
 LABEL org.opencontainers.image.title="barnacle" \
       org.opencontainers.image.description="Lightweight monitoring system" \
@@ -54,5 +61,10 @@ LABEL org.opencontainers.image.title="barnacle" \
 COPY --from=build /out/barnacle /usr/local/bin/barnacle
 COPY LICENSE /usr/share/licenses/barnacle/LICENSE
 
+RUN setcap cap_net_bind_service=+ep /usr/local/bin/barnacle \
+ && setcap cap_net_raw=+ep "$(command -v fping)" \
+ && apk del libcap-utils
+
+USER barnacle
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/barnacle"]

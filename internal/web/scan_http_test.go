@@ -575,9 +575,9 @@ func TestTargetScanApply(t *testing.T) {
 	})
 
 	t.Run("scan: applying checked SSH saves onto the single IP entry", func(t *testing.T) {
-		h, path := scanApplySSHHandler(t)
+		h, path, pin := scanApplySSHHandler(t)
 		csrf := csrfOf(t, editorGet(t, h, "/device/192.0.2.1/scan"))
-		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}})
+		scanned := postFormCookie(t, h, "/device/192.0.2.1/scan", csrf, url.Values{"csrf": {csrf}, "hostKey": {pin}})
 		body := string(readBody(t, scanned))
 		if scanned.StatusCode != http.StatusOK {
 			t.Fatalf("scan %d %s", scanned.StatusCode, body)
@@ -666,7 +666,7 @@ func scanApplyHandler(t *testing.T, cfg config.Config, tr probe.Transport) (http
 	return editorHandlerOpt(t, cfg, nil, tr)
 }
 
-func scanApplySSHHandler(t *testing.T) (http.Handler, string) {
+func scanApplySSHHandler(t *testing.T) (http.Handler, string, string) {
 	t.Helper()
 	mat, err := keystore.Generate("pi")
 	if err != nil {
@@ -708,7 +708,7 @@ func scanApplySSHHandler(t *testing.T) (http.Handler, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return srv.Handler(), path
+	return srv.Handler(), path, gossh.FingerprintSHA256(host.PublicKey())
 }
 
 func scanLinuxOut(t *testing.T) map[string][]byte {

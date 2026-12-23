@@ -525,7 +525,7 @@ func sshProbe(t *testing.T, failDF bool) probe.Report {
 	tr := &pfake.Transport{TCP: map[int]bool{22: true}, Ident: "SSH-2.0-OpenSSH_9.0"}
 	report, err := probe.Run(context.Background(), probe.Options{
 		Host: "192.0.2.20", Transport: tr, Runner: &fake.Runner{Key: host.PublicKey(), Out: out},
-		Signer: signer, KeyID: "pi",
+		Signer: signer, KeyID: "pi", HostKey: gossh.FingerprintSHA256(host.PublicKey()),
 	})
 	if err != nil {
 		t.Fatal(err)

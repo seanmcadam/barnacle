@@ -44,6 +44,7 @@ docker build \
   .
 
 compose down -v --remove-orphans >/dev/null 2>&1 || true
+own_ci_dir "$CI_CONFIG_DIR"
 compose up -d
 
 addr=""
@@ -177,10 +178,10 @@ if ! read_ci_file "$CI_CONFIG_DIR" config.json | grep '"storagePath": "/data"'; 
   echo "upgrade: config on disk has no storagePath /data" >&2
   exit 1
 fi
-# The container runs as root, so a save leaves config.json mode 0600.
+# The container runs as UID 10001, so a save leaves config.json mode 0600.
 # Rewrite it from a throwaway container, then hand the directory back.
 docker run --rm -v "$CI_CONFIG_DIR":/c alpine:3.25 \
-  sh -c 'sed -i "s/\"storagePath\": \"\\/data\"/\"storagePath\": \"\"/" /c/config.json && chmod 600 /c/config.json'
+  sh -c 'sed -i "s/\"storagePath\": \"\\/data\"/\"storagePath\": \"\"/" /c/config.json && chmod 600 /c/config.json && chown 10001:10001 /c/config.json'
 if ! read_ci_file "$CI_CONFIG_DIR" config.json | grep '"storagePath": ""'; then
   echo "upgrade: config on disk was not switched to ephemeral storage" >&2
   exit 1

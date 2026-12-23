@@ -377,7 +377,7 @@ v2c rejects `user`, `authProtocol`, `authPass`, `privProtocol`, and
 | `port` | integer | default `22` (`0` is treated as omitted) | 1–65535 | SSH port. |
 | `keyId` | string | required | valid key id that exists in `keyStore.keys` | Key used for this login. |
 | `profile` | string | required after defaults; empty is rejected | `"linux"`, `"macos"`, or `"windows"` | Command profile. |
-| `hostKey` | string | empty until pinned | empty, or `SHA256:` plus 43 characters from `A–Z a–z 0–9 + /` | Pinned host-key fingerprint. |
+| `hostKey` | string | empty until pinned | empty, or `SHA256:` plus 43 characters from `A–Z a–z 0–9 + /` | Pinned host-key fingerprint. Preflight shows the presented fingerprint and stores it only after it is confirmed. |
 | `timeout` | string | default `"10s"` | Go duration from 1s through 2m | Dial and command budget. |
 | `from` | string | omitted | same rules as key `from` | Optional `authorized_keys` `from=` restriction recorded for this target. |
 | `warnAck` | boolean | default `false` | `true` or `false` | Operator accepted preflight warnings such as a root login. |

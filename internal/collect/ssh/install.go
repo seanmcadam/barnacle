@@ -111,6 +111,10 @@ func Install(ctx context.Context, runner PasswordRunner, req InstallRequest) (re
 			result.Pin = req.Pinned
 			return result, ErrHostKey
 		}
+		if errors.Is(err, ErrUnconfirmed) {
+			result.Pin = res.HostKey
+			return result, ErrUnconfirmed
+		}
 		if errors.Is(err, ErrAuth) {
 			return result, ErrAuth
 		}

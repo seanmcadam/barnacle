@@ -130,8 +130,10 @@ Flags on up win over the environment. When both an on flag and its
 --no- form are passed, the last one wins. A later up without --grafana
 or --host-stats turns those off. down removes stack.env.
 
-The container uses the host network and runs as root so fping can send
-ICMP. Production compose.yaml is not modified.
+The container uses the host network and runs as barnacle (UID/GID 10001).
+File capabilities plus NET_RAW and NET_BIND_SERVICE let fping send ICMP
+and let the process bind 514 and 162. Production compose.yaml is not
+modified.
 EOF
 }
 
@@ -469,6 +471,12 @@ ensure_dirs() {
     "$DEV_DIR/configs" \
     "$DEV_DIR/grafana/provisioning/datasources"
   chmod 700 "$DEV_DIR" "$DEV_DIR/config" "$DEV_DIR/config/keys" "$DEV_DIR/configs" "$DEV_DIR/data" || true
+  # The image runs as barnacle (UID/GID 10001). Bind mounts keep the
+  # host owner, so hand the runtime directories to that user.
+  if command -v docker >/dev/null 2>&1; then
+    docker run --rm -v "$DEV_DIR":/d alpine:3.25 \
+      chown -R 10001:10001 /d/config /d/configs /d/data >/dev/null 2>&1 || true
+  fi
 }
 
 require_docker() {

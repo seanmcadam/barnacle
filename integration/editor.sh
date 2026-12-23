@@ -15,6 +15,7 @@ compose() {
 }
 
 compose down -v --remove-orphans >/dev/null 2>&1 || true
+own_ci_dir "$CI_CONFIG_DIR"
 compose up -d
 
 cleanup() {

@@ -9,6 +9,7 @@
 {{range .Restart}}<p class="warnbox">{{.}}</p>{{end}}
 <form method="post" action="{{.Action}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Confirm host key <input name="hostKey" placeholder="SHA256:…"></label>
 <button type="submit">Scan</button>
 </form>
 {{if .Report}}

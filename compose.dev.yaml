@@ -7,10 +7,10 @@
 # BARNACLE_DEV_PORT (default 8080). BARNACLE_LISTEN is set only for an
 # explicit override, so a saved listen address survives restart. Syslog
 # listens on 514/udp and 514/tcp, and SNMP traps on 162/udp, on the host.
-# Stop host rsyslog if it already owns 514. The container runs as root so
-# ICMP can use NET_RAW. NET_BIND_SERVICE covers 514 and 162 if the process
-# is not root. Config, keys, and the metric store are bind mounts from
-# BARNACLE_DEV_DIR.
+# Stop host rsyslog if it already owns 514. The container runs as
+# barnacle (UID/GID 10001). NET_RAW lets fping send ICMP. NET_BIND_SERVICE
+# covers 514 and 162. Config, keys, and the metric store are bind mounts
+# from BARNACLE_DEV_DIR, which scripts/dev.sh chowns to 10001.
 #
 # The grafana profile is optional. Its datasource file is written by
 # scripts/dev.sh into the dev directory. Dashboards come from deploy/grafana.

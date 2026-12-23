@@ -41,7 +41,15 @@ const (
 	// still drops a flood before it fills the store.
 	defaultIngestRate  = 2000
 	defaultIngestBurst = 4000
+	// udpQueue is how many datagrams may wait while one message is parsed
+	// and stored. The read loop hands the copy off and reads again.
+	udpQueue = 256
 )
+
+type datagram struct {
+	payload []byte
+	addr    net.Addr
+}
 
 // LogWriter is the storage write the receiver is allowed to call.
 type LogWriter interface {
@@ -79,6 +87,10 @@ type Receiver struct {
 	rateMu sync.Mutex
 	tokens float64
 	filled time.Time
+
+	dropMu  sync.Mutex
+	dropped uint64
+	queue   int // tests; 0 uses udpQueue
 }
 
 // Bind opens the configured sockets. Serve reads them until Close or the
@@ -185,6 +197,38 @@ func (r *Receiver) rules() []alert.Rule {
 }
 
 func (r *Receiver) serveUDP(ctx context.Context, conn listen.PacketConn) error {
+	packets := make(chan datagram, r.udpQueueSize())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.consumeUDP(ctx, packets)
+	}()
+	err := r.readUDP(ctx, conn, packets)
+	close(packets)
+	wg.Wait()
+	return err
+}
+
+func (r *Receiver) udpQueueSize() int {
+	if r.queue > 0 {
+		return r.queue
+	}
+	return udpQueue
+}
+
+func (r *Receiver) consumeUDP(ctx context.Context, packets <-chan datagram) {
+	for pkt := range packets {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := r.ingest(context.WithoutCancel(ctx), pkt.payload, pkt.addr); err != nil {
+			r.logf("syslog udp: %v", err)
+		}
+	}
+}
+
+func (r *Receiver) readUDP(ctx context.Context, conn listen.PacketConn, packets chan<- datagram) error {
 	buf := make([]byte, parse.MaxSyslog)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -204,11 +248,49 @@ func (r *Receiver) serveUDP(ctx context.Context, conn listen.PacketConn) error {
 		if n == 0 {
 			continue
 		}
-		payload := append([]byte(nil), buf[:n]...)
-		if err := r.ingest(ctx, payload, addr); err != nil {
-			r.logf("syslog udp: %v", err)
+		pkt := datagram{
+			payload: append([]byte(nil), buf[:n]...),
+			addr:    cloneAddr(addr),
+		}
+		select {
+		case packets <- pkt:
+		case <-ctx.Done():
+			return nil
+		default:
+			r.noteDrop()
 		}
 	}
+}
+
+func (r *Receiver) noteDrop() {
+	r.dropMu.Lock()
+	r.dropped++
+	n := r.dropped
+	r.dropMu.Unlock()
+	if n == 1 || n%100 == 0 {
+		r.logf("syslog udp: queue full, dropped %d", n)
+	}
+}
+
+// Dropped is the number of UDP datagrams discarded because the ingest
+// queue was full.
+func (r *Receiver) Dropped() uint64 {
+	r.dropMu.Lock()
+	defer r.dropMu.Unlock()
+	return r.dropped
+}
+
+func cloneAddr(addr net.Addr) net.Addr {
+	if addr == nil {
+		return nil
+	}
+	udp, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return addr
+	}
+	ip := make(net.IP, len(udp.IP))
+	copy(ip, udp.IP)
+	return &net.UDPAddr{IP: ip, Port: udp.Port, Zone: udp.Zone}
 }
 
 func (r *Receiver) serveTCP(ctx context.Context, ln listen.Listener) error {

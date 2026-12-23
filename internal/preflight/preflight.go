@@ -165,6 +165,17 @@ func Run(ctx context.Context, runner ssh.Runner, req Request) (Report, error) {
 			}},
 		}, nil
 	}
+	if errors.Is(err, ssh.ErrUnconfirmed) {
+		return Report{
+			Pin: res.HostKey,
+			Checks: []Check{{
+				Name:   "hostkey",
+				Status: StatusFail,
+				Detail: "presented " + res.HostKey,
+				Hint:   "Confirm this SHA256 fingerprint matches the host, then resubmit with that fingerprint before the pin is stored.",
+			}},
+		}, nil
+	}
 	if err != nil {
 		return Report{Checks: []Check{loginFail(req, err)}}, nil
 	}
@@ -174,7 +185,7 @@ func Run(ctx context.Context, runner ssh.Runner, req Request) (Report, error) {
 	report := Report{Pin: res.HostKey}
 	report.Checks = append(report.Checks,
 		Check{Name: "login", Status: StatusPass, Detail: "key login succeeded"},
-		Check{Name: "hostkey", Status: StatusPass, Detail: "pinned " + res.HostKey},
+		Check{Name: "hostkey", Status: StatusPass, Detail: "confirmed " + res.HostKey},
 	)
 	var scan []parse.SmartDevice
 	for i, st := range steps {

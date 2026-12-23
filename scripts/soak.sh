@@ -7,11 +7,12 @@
 # container already named barnacle. The default sample time is 30 minutes
 # per store mode. --dry is the short run CI executes.
 #
-# The container runs as root. A save replaces config.json by rename, so
-# the new file is not writable by the host user. Each phase stops the
-# stack and resets the work directory from a throwaway Alpine container
-# before writing the next config. A failed phase still writes the report
-# and the script exits non-zero. Later modes are not started.
+# The container runs as barnacle (UID/GID 10001). A save replaces
+# config.json by rename, so the new file is not writable by the host
+# user. Each phase stops the stack and resets the work directory from a
+# throwaway Alpine container before writing the next config. A failed
+# phase still writes the report and the script exits non-zero. Later
+# modes are not started.
 #
 # Usage:
 #   scripts/soak.sh
@@ -497,7 +498,8 @@ cleanup() {
     docker compose -p "$project" -f "$compose_file" -f "$work/override.yml" down --remove-orphans >/dev/null 2>&1 || true
   fi
   if [ -n "$work" ] && [ -d "$work" ]; then
-    docker run --rm -v "$work":/w alpine:3.25 chmod -R a+rwx /w >/dev/null 2>&1 || true
+    docker run --rm -v "$work":/w alpine:3.25 \
+      sh -c "chmod -R a+rwx /w && chown -R $(id -u):$(id -g) /w" >/dev/null 2>&1 || true
     rm -rf "$work"
   fi
   exit "$status"
@@ -508,16 +510,17 @@ config_dir=$work/config
 data_dir=$work/data
 mkdir -p "$config_dir" "$data_dir"
 chmod 700 "$work" "$config_dir" "$data_dir"
+docker run --rm -v "$work":/w alpine:3.25 chown -R 10001:10001 /w/config /w/data
 trap on_err ERR
 trap cleanup EXIT
 
-# Barnacle runs as root (the image has no USER). Saving config replaces
-# config.json by rename, and the key directory is created mode 0700, so
-# the host user cannot truncate the file for the next phase. The exit
-# trap uses the same Alpine chmod so it can delete that tree. Do this
-# after compose down, before the next write, while nothing is recreating
-# the files. chown restores the invoking user; chmod is the fallback the
-# trap already relies on.
+# Barnacle runs as UID 10001. Saving config replaces config.json by
+# rename, and the key directory is created mode 0700, so the host user
+# cannot truncate the file for the next phase. The exit trap uses the
+# same Alpine chmod so it can delete that tree. Do this after compose
+# down, before the next write, while nothing is recreating the files.
+# chown restores the invoking user; chmod is the fallback the trap
+# already relies on.
 relax_work() {
   if docker run --rm -v "$work":/w alpine:3.25 \
     sh -c 'chown -R "$1:$2" /w && chmod -R a+rwx /w' sh "$uid" "$gid"; then
@@ -666,6 +669,7 @@ run_mode() {
   if [ -d "$data_dir" ]; then
     docker run --rm -v "$data_dir":/data alpine:3.25 sh -c 'rm -rf /data/* /data/.[!.]* /data/..?*' >/dev/null 2>&1 || true
   fi
+  docker run --rm -v "$work":/w alpine:3.25 chown -R 10001:10001 /w/config /w/data
   echo "soak.sh: docker compose up -d (${mode})"
   if ! compose up -d --force-recreate --no-deps barnacle; then
     phase_fail "$mode" "docker compose up failed"

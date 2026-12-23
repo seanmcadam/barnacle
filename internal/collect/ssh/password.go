@@ -23,8 +23,9 @@ var ErrAuth = errors.New("ssh: authentication failed")
 
 // PasswordDial is one password login. Password is used only to
 // authenticate this call. Callers should wipe it when the call returns.
-// Pinned is the stored SHA256 fingerprint. Empty means accept the
-// presented key and return it as the new pin.
+// Pinned is the stored or operator-confirmed SHA256 fingerprint. Empty
+// means the presented key is reported and the login is refused until
+// that fingerprint is confirmed.
 type PasswordDial struct {
 	Address  string
 	Port     int
@@ -97,6 +98,9 @@ func (ClientPassword) Run(ctx context.Context, dial PasswordDial, commands []Com
 		_ = conn.Close()
 		if errors.Is(err, ErrHostKey) {
 			return Result{HostKey: fp}, ErrHostKey
+		}
+		if errors.Is(err, ErrUnconfirmed) {
+			return Result{HostKey: fp}, ErrUnconfirmed
 		}
 		if authFailed(err) {
 			return Result{HostKey: fp}, ErrAuth

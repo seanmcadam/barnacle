@@ -99,7 +99,7 @@ func TestPreflightSaveKeepsSSH(t *testing.T) {
 
 	t.Run("preflight: saving without from keeps timeout, from, and a custom SMART interval", func(t *testing.T) {
 		h, path := preflightHandler(t, sshTarget(pin), runner)
-		body := `{"name":"pc","address":"192.0.2.21","port":22,"user":"monitor","keyId":"pi","profile":"linux","smart":true,"save":true}`
+		body := `{"name":"pc","address":"192.0.2.21","port":22,"user":"monitor","keyId":"pi","profile":"linux","smart":true,"save":true,"hostKey":"` + pin + `"}`
 		res := preflightJSONPost(t, h, "/api/preflight", body)
 		got := savedSSH(t, res, path)
 		if got.User != "monitor" || got.Timeout != "30s" || got.From != "192.0.2.10" || got.HostKey != pin {
@@ -122,7 +122,7 @@ func TestPreflightSaveKeepsSSH(t *testing.T) {
 		form := url.Values{
 			"name": {"pc"}, "address": {"192.0.2.20"}, "port": {"22"},
 			"user": {"barnacle"}, "keyId": {"pi"}, "profile": {"linux"},
-			"smart": {"1"}, "save": {"1"},
+			"smart": {"1"}, "save": {"1"}, "hostKey": {pin},
 		}
 		res := preflightFormPost(t, h, form)
 		page := string(readBody(t, res))
@@ -138,12 +138,12 @@ func TestPreflightSaveKeepsSSH(t *testing.T) {
 
 	t.Run("preflight: an explicit from updates, and an empty from clears", func(t *testing.T) {
 		h, path := preflightHandler(t, sshTarget(pin), runner)
-		res := preflightJSONPost(t, h, "/api/preflight", `{"name":"pc","address":"192.0.2.20","user":"barnacle","keyId":"pi","profile":"linux","from":"198.51.100.10","smart":true,"save":true}`)
+		res := preflightJSONPost(t, h, "/api/preflight", `{"name":"pc","address":"192.0.2.20","user":"barnacle","keyId":"pi","profile":"linux","from":"198.51.100.10","smart":true,"save":true,"hostKey":"`+pin+`"}`)
 		got := savedSSH(t, res, path)
 		if got.From != "198.51.100.10" || got.Timeout != "30s" || got.SMART.Interval != "6h" {
 			t.Fatalf("%+v", got)
 		}
-		res = preflightJSONPost(t, h, "/api/preflight", `{"name":"pc","address":"192.0.2.20","user":"barnacle","keyId":"pi","profile":"linux","from":"","smart":true,"save":true}`)
+		res = preflightJSONPost(t, h, "/api/preflight", `{"name":"pc","address":"192.0.2.20","user":"barnacle","keyId":"pi","profile":"linux","from":"","smart":true,"save":true,"hostKey":"`+pin+`"}`)
 		got = savedSSH(t, res, path)
 		if got.From != "" || got.Timeout != "30s" {
 			t.Fatalf("cleared %+v", got)
@@ -156,7 +156,7 @@ func TestPreflightSaveKeepsSSH(t *testing.T) {
 		h, path := preflightHandler(t, cfg, runner)
 		form := url.Values{
 			"name": {"pc"}, "address": {"192.0.2.20"}, "port": {"22"},
-			"user": {"barnacle"}, "keyId": {"pi"}, "profile": {"linux"}, "save": {"1"},
+			"user": {"barnacle"}, "keyId": {"pi"}, "profile": {"linux"}, "save": {"1"}, "hostKey": {pin},
 		}
 		res := preflightFormPost(t, h, form)
 		if res.StatusCode != http.StatusOK || !strings.Contains(string(readBody(t, res)), "Saved.") {
@@ -173,7 +173,7 @@ func TestPreflightSaveKeepsSSH(t *testing.T) {
 
 	t.Run("preflight: a new target still gets the default timeout and interval", func(t *testing.T) {
 		h, path := preflightHandler(t, sshTarget(pin), runner)
-		res := preflightJSONPost(t, h, "/api/preflight", `{"name":"nas","address":"192.0.2.30","user":"barnacle","keyId":"pi","profile":"linux","smart":true,"save":true}`)
+		res := preflightJSONPost(t, h, "/api/preflight", `{"name":"nas","address":"192.0.2.30","user":"barnacle","keyId":"pi","profile":"linux","smart":true,"save":true,"hostKey":"`+pin+`"}`)
 		body := readBody(t, res)
 		if res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"saved": true`) {
 			t.Fatalf("status %d %s", res.StatusCode, body)
@@ -192,6 +192,70 @@ func TestPreflightSaveKeepsSSH(t *testing.T) {
 			t.Fatal("existing target changed")
 		}
 	})
+}
+
+func TestPreflightRequiresHostKeyConfirm(t *testing.T) {
+	runner, pin := passingRunner(t)
+
+	t.Run("preflight: a new host key is shown and is not saved until it is confirmed", func(t *testing.T) {
+		h, path := preflightHandler(t, config.Default(), runner)
+		res := preflightJSONPost(t, h, "/api/preflight", `{"name":"nas","address":"192.0.2.30","user":"barnacle","keyId":"pi","profile":"linux","save":true}`)
+		body := readBody(t, res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d %s", res.StatusCode, body)
+		}
+		if !strings.Contains(string(body), pin) || strings.Contains(string(body), `"saved": true`) {
+			t.Fatalf("unconfirmed save: %s", body)
+		}
+		cfg := mustConfig(t, readFile(t, path))
+		if len(cfg.Targets) != 0 {
+			t.Fatalf("saved without confirm: %+v", cfg.Targets)
+		}
+		res = preflightJSONPost(t, h, "/api/preflight", `{"name":"nas","address":"192.0.2.30","user":"barnacle","keyId":"pi","profile":"linux","save":true,"hostKey":"`+pin+`"}`)
+		got := savedSSHNamed(t, res, path, "nas")
+		if got.HostKey != pin {
+			t.Fatalf("%+v", got)
+		}
+	})
+
+	t.Run("preflight: a confirmed fingerprint that does not match is refused", func(t *testing.T) {
+		h, path := preflightHandler(t, config.Default(), runner)
+		res := preflightJSONPost(t, h, "/api/preflight", `{"name":"nas","address":"192.0.2.30","user":"barnacle","keyId":"pi","profile":"linux","save":true,"hostKey":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`)
+		body := readBody(t, res)
+		if strings.Contains(string(body), `"saved": true`) {
+			t.Fatalf("mismatch saved: %s", body)
+		}
+		cfg := mustConfig(t, readFile(t, path))
+		if len(cfg.Targets) != 0 {
+			t.Fatalf("mismatch stored: %+v", cfg.Targets)
+		}
+	})
+}
+
+func savedSSHNamed(t *testing.T, res *http.Response, path, name string) config.SSH {
+	t.Helper()
+	body := readBody(t, res)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d %s", res.StatusCode, body)
+	}
+	var payload struct {
+		Saved bool   `json:"saved"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.Saved || payload.Error != "" {
+		t.Fatalf("not saved: %s", body)
+	}
+	cfg := mustConfig(t, readFile(t, path))
+	for _, target := range cfg.Targets {
+		if target.Name == name && target.SSH != nil {
+			return *target.SSH
+		}
+	}
+	t.Fatalf("missing %s", name)
+	return config.SSH{}
 }
 
 func sshTarget(pin string) config.Config {

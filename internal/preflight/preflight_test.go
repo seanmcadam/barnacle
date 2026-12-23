@@ -128,6 +128,7 @@ func TestSmartMultiDiskFitsTimeout(t *testing.T) {
 		report, err := Run(context.Background(), runner, Request{
 			Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
 			Signer: user, SMART: true, Timeout: 150 * time.Millisecond,
+			Pinned: gossh.FingerprintSHA256(host.PublicKey()),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -203,7 +204,7 @@ func runLinux(t *testing.T, tweak func(map[string][]byte), smart bool) Report {
 	runner := &fake.Runner{Key: host.PublicKey(), Out: out}
 	report, err := Run(context.Background(), runner, Request{
 		Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
-		Signer: user, SMART: smart,
+		Signer: user, SMART: smart, Pinned: gossh.FingerprintSHA256(host.PublicKey()),
 	})
 	if err != nil {
 		t.Fatal(err)

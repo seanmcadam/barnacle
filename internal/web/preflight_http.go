@@ -32,6 +32,7 @@ type preflightForm struct {
 	SMART       bool   `json:"smart"`
 	Save        bool   `json:"save"`
 	Acknowledge bool   `json:"acknowledge"`
+	HostKey     string `json:"hostKey"`
 	// fromSet is true when the request included from, even if the value
 	// was empty. The HTML forms have no from input, so a normal save leaves
 	// the stored restriction in place.
@@ -127,6 +128,9 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 			pinned = target.SSH.HostKey
 		}
 	}
+	if pinned == "" {
+		pinned = form.HostKey
+	}
 	if s.sshSlots != nil {
 		if _, ok := s.sshSlots.Get(form.Name); ok {
 			existed = true
@@ -161,7 +165,10 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 	refused := ""
 	polling := ""
 	if form.Save {
-		if err := preflight.AllowSave(report, form.Acknowledge); err != nil {
+		stored := s.pinnedHostKey(form.Name)
+		if err := ssh.Confirm(stored, form.HostKey, report.Pin); err != nil {
+			refused = confirmHint(err, report.Pin)
+		} else if err := preflight.AllowSave(report, form.Acknowledge); err != nil {
 			refused = err.Error()
 		} else if err := s.saveSSH(form, report.Pin); err != nil {
 			refused = err.Error()
@@ -330,7 +337,9 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 		form.SMART = flagOn(r.FormValue("smart"))
 		form.Save = flagOn(r.FormValue("save"))
 		form.Acknowledge = flagOn(r.FormValue("acknowledge"))
+		form.HostKey = r.FormValue("hostKey")
 	}
+	form.HostKey = strings.TrimSpace(form.HostKey)
 	form.Name = strings.TrimSpace(form.Name)
 	form.Address = strings.TrimSpace(form.Address)
 	form.User = strings.TrimSpace(form.User)
@@ -346,6 +355,19 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 		return form, err
 	}
 	return form, nil
+}
+
+func confirmHint(err error, pin string) string {
+	if errors.Is(err, ssh.ErrUnconfirmed) {
+		if pin != "" {
+			return "confirm the host key fingerprint " + pin + " before saving"
+		}
+		return "confirm the host key fingerprint before saving"
+	}
+	if errors.Is(err, ssh.ErrHostKey) {
+		return "confirmed fingerprint does not match the presented host key"
+	}
+	return err.Error()
 }
 
 func flagOn(v string) bool {

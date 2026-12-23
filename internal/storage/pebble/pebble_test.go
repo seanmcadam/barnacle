@@ -382,6 +382,28 @@ func TestOpenRejectsEmptyPath(t *testing.T) {
 	}
 }
 
+func TestOpenCreatesPrivateDir(t *testing.T) {
+	t.Run("store: Open creates the data directory mode 0700", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "store")
+		db, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Fatalf("mode %o", info.Mode().Perm())
+		}
+	})
+}
+
 func TestCrashRestart(t *testing.T) {
 	t.Run("store: close without a clean shutdown, then Open, returns the last synced batch", func(t *testing.T) {
 		ctx := context.Background()
