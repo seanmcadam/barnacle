@@ -40,6 +40,8 @@ const (
 	toneYellow      = "yellow"
 	toneRed         = "red"
 	toneGated       = "gated"
+	toneDisabled    = "disabled"
+	reasonDisabled  = "disabled"
 	freshIntervals  = 3
 	flapMinOutages  = 2
 	recentAlertRows = 20
@@ -73,20 +75,24 @@ type homeView struct {
 	HomeGraphs    []homeGraphPanel
 	SelectedGroup string
 	GroupRanges   []homeRangeChoice
+	CSRF          string
+	Next          string
 }
 
 // lightView is one homepage traffic light. Label is the display name,
 // or the address when the entry has no name. Detail is visible text, so
 // the reason does not depend on hover or color.
 type lightView struct {
-	Label  string
-	Addr   string
-	Title  string
-	Href   string
-	Tone   string
-	State  string
-	Reason string
-	Detail string
+	Label      string
+	Addr       string
+	Title      string
+	Href       string
+	Tone       string
+	State      string
+	Reason     string
+	Detail     string
+	Disabled   bool
+	ToggleHref string
 }
 
 type tileView struct {
@@ -246,6 +252,13 @@ func (s *Server) homeLights(ctx context.Context, cfg config.Config, now, sampleS
 	loaded := make([]loadedTarget, 0, len(cfg.Targets))
 	down := make(map[string]time.Time, len(cfg.Targets))
 	depends := make(map[string]string)
+	disabledParent := make(map[string]string)
+	for _, target := range cfg.Targets {
+		key := s.pageKey(target.Address)
+		if key != "" && target.Disabled {
+			disabledParent[key] = target.DependsOn
+		}
+	}
 	for _, target := range cfg.Targets {
 		key := s.pageKey(target.Address)
 		var outages []model.Outage
@@ -255,11 +268,13 @@ func (s *Server) homeLights(ctx context.Context, cfg config.Config, now, sampleS
 			if err != nil {
 				return nil, nil, false, err
 			}
-			if start, ok := openOutageStart(outages); ok {
-				down[key] = start
-			}
-			if target.DependsOn != "" {
-				depends[key] = target.DependsOn
+			if !target.Disabled {
+				if start, ok := openOutageStart(outages); ok {
+					down[key] = start
+				}
+				if target.DependsOn != "" {
+					depends[key] = skipDisabledDepends(target.DependsOn, disabledParent)
+				}
 			}
 		}
 		loaded = append(loaded, loadedTarget{target: target, key: key, outages: outages})
@@ -269,6 +284,10 @@ func (s *Server) homeLights(ctx context.Context, cfg config.Config, now, sampleS
 	lights := make([]lightView, 0, len(loaded))
 	collectorsOK := true
 	for _, row := range loaded {
+		if row.target.Disabled {
+			lights = append(lights, s.lightView(row.target, row.key, disabledLight()))
+			continue
+		}
 		in, fresh, err := s.lightInput(ctx, row.target, row.key, row.outages, now, sampleStart, sampleEnd, latest)
 		if err != nil {
 			return nil, nil, false, err
@@ -317,16 +336,41 @@ func (s *Server) lightView(target config.Target, key string, result lightResult)
 			state = "stale"
 		}
 	}
+	toggle := href + "/disabled"
 	return lightView{
-		Label:  label,
-		Addr:   addr,
-		Title:  title,
-		Href:   href,
-		Tone:   result.Tone,
-		State:  state,
-		Reason: result.Reason,
-		Detail: result.Detail,
+		Label:      label,
+		Addr:       addr,
+		Title:      title,
+		Href:       href,
+		Tone:       result.Tone,
+		State:      state,
+		Reason:     result.Reason,
+		Detail:     result.Detail,
+		Disabled:   target.Disabled,
+		ToggleHref: toggle,
 	}
+}
+
+func disabledLight() lightResult {
+	return lightResult{Tone: toneDisabled, Reason: reasonDisabled, Detail: "checks disabled"}
+}
+
+// skipDisabledDepends walks past disabled parents. disabled maps a
+// disabled target's canonical IP to that target's DependsOn.
+func skipDisabledDepends(parent string, disabled map[string]string) string {
+	seen := map[string]struct{}{}
+	for parent != "" {
+		next, skipped := disabled[parent]
+		if !skipped {
+			return parent
+		}
+		if _, loop := seen[parent]; loop {
+			return ""
+		}
+		seen[parent] = struct{}{}
+		parent = next
+	}
+	return ""
 }
 
 func (s *Server) lightInput(ctx context.Context, target config.Target, key string, outages []model.Outage, now, sampleStart, sampleEnd time.Time, latest map[alertKey]model.Alert) (lightInput, bool, error) {

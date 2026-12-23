@@ -79,6 +79,9 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 	policies := make(map[string]collect.Policy, len(cfg.Targets)+len(checks)+len(cfg.Starlink)+1)
 	parents := cfg.Parents()
 	for _, target := range cfg.Targets {
+		if target.Disabled {
+			continue
+		}
 		name := target.ScheduleName()
 		var parts []collect.Collector
 		if target.Pinged() {
@@ -132,7 +135,11 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 		policy.Parent = parents[name]
 		policies[name] = policy
 	}
+	disabledCheck := disabledChecks(cfg)
 	for _, check := range checks {
+		if disabledCheck[check.Name] {
+			continue
+		}
 		col, err := checkCollector(check, clk)
 		if err != nil {
 			return 0, nil, nil, nil, err
@@ -642,7 +649,7 @@ func compileRules(rules []config.Rule) ([]alert.Rule, error) {
 func trapDevices(cfg config.Config) []trap.Device {
 	var devices []trap.Device
 	for _, target := range cfg.Targets {
-		if target.SNMP == nil {
+		if target.Disabled || target.SNMP == nil {
 			continue
 		}
 		dev := trap.Device{Name: target.ScheduleName(), Address: target.Address}
@@ -666,6 +673,19 @@ func trapSecurity(cfg config.Traps) parse.Security {
 		PrivPass:     cfg.PrivPass,
 		EngineID:     cfg.EngineID,
 	}
+}
+
+func disabledChecks(cfg config.Config) map[string]bool {
+	out := map[string]bool{}
+	for _, target := range cfg.Targets {
+		if !target.Disabled {
+			continue
+		}
+		for _, check := range target.Checks {
+			out[check.Name] = true
+		}
+	}
+	return out
 }
 
 func monitorIdentity(address string) string {

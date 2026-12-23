@@ -10,6 +10,13 @@
 <p class="detail">{{.Detail}}</p>
 <p class="mode">{{.Mode}}</p>
 <p class="scan-entry"><a href="{{.ScanHref}}">Scan</a></p>
+<form class="disable-check" method="post" action="{{.ToggleHref}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="next" value="{{.Next}}">
+<input type="hidden" name="disabled" value="0">
+<label><input type="checkbox" name="disabled" value="1"{{if .Disabled}} checked{{end}}> Disable</label>
+<button type="submit">Save</button>
+</form>
 </div>
 </header>
 {{if .LastScan}}
@@ -93,4 +100,5 @@
 </section>
 {{end}}
 </main>
+<script src="/static/disable.js"></script>
 {{template "foot" .}}{{end}}

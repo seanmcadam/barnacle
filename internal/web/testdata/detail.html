@@ -19,6 +19,13 @@
 <p class="detail">up</p>
 <p class="mode">Status</p>
 <p class="scan-entry"><a href="/device/192.0.2.10/scan">Scan</a></p>
+<form class="disable-check" method="post" action="/device/192.0.2.10/disabled">
+<input type="hidden" name="csrf" value="csrf">
+<input type="hidden" name="next" value="/device/router">
+<input type="hidden" name="disabled" value="0">
+<label><input type="checkbox" name="disabled" value="1"> Disable</label>
+<button type="submit">Save</button>
+</form>
 </div>
 </header>
 
@@ -58,5 +65,6 @@
 </section>
 
 </main>
+<script src="/static/disable.js"></script>
 </body>
 </html>

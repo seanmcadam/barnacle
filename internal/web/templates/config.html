@@ -108,7 +108,7 @@
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="section" value="targets">
 <input type="hidden" name="name" value="{{.Key}}">
-<p>{{.Label}} {{.Address}} {{.Display}}{{if .Pinged}} ping{{else}} no ping{{end}}{{if .DependsOn}} depends on {{.DependsOn}}{{end}}{{range $i, $m := .Uplink}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.EditQuery}}">Edit</a> <button type="submit">Delete</button></p>
+<p>{{.Label}} {{.Address}} {{.Display}}{{if .Pinged}} ping{{else}} no ping{{end}}{{if .Disabled}} disabled{{end}}{{if .DependsOn}} depends on {{.DependsOn}}{{end}}{{range $i, $m := .Uplink}}{{if $i}},{{end}} {{$m}}{{end}} <a href="/config?edit={{.EditQuery}}">Edit</a> <button type="submit">Delete</button></p>
 </form>
 {{range .Checks}}
 <form method="post" action="/config/check/delete">
@@ -126,6 +126,7 @@
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="section" value="targets">
 <input type="hidden" name="pingSet" value="1">
+<input type="hidden" name="disabledSet" value="1">
 <input type="hidden" name="snmpSet" value="1">
 <input type="hidden" name="sshSet" value="1">
 {{if .Form.OrigName}}<input type="hidden" name="orig_name" value="{{.Form.OrigName}}">{{end}}
@@ -137,6 +138,7 @@
 </select>
 </label>
 <label><input type="checkbox" name="ping" value="1"{{if .Form.Ping}} checked{{end}}> Ping</label>
+<label><input type="checkbox" name="disabled" value="1"{{if .Form.Disabled}} checked{{end}}> Disable checks</label>
 <label>Display
 <select name="display">
 <option value="status"{{if ne .Form.Display "graph"}} selected{{end}}>status</option>
