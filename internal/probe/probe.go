@@ -21,6 +21,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
@@ -50,12 +51,25 @@ const (
 	slowCrit    = 2000
 	certWarn    = 30
 	certCrit    = 7
+
+	// maxIfaces caps the SNMP interface walk so a huge table cannot
+	// spend the 15s probe budget. The scan still lists every name up
+	// to this cap.
+	maxIfaces = 64
 )
 
-// TCPPorts and UDPPorts are the common ports from requirement 9.2.
+// TCPPorts and UDPPorts are the ports the scan tries. The v0.2.0 list
+// from requirement 9.2 is kept. Alternate web ports used by network
+// devices, appliances, and homelab UIs are added for O3-2.
+//
+// Alternate web ports: 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888,
+// 9000, 9090, 9443. TCP connects run concurrently with a short timeout
+// so closed or filtered ports do not spend the probe budget.
 var (
-	TCPPorts = []int{22, 53, 80, 443, 8080, 8443, 9100, 9200}
+	TCPPorts = []int{22, 53, 80, 443, 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888, 9000, 9090, 9100, 9200, 9443}
 	UDPPorts = []int{161, 53}
+	// WebPorts are the HTTP/HTTPS ports probed when TCP reports them open.
+	WebPorts = []int{80, 443, 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888, 9000, 9090, 9443}
 )
 
 // ErrLimited is returned when a probe for the same host is requested
@@ -67,6 +81,7 @@ var ErrLimited = errors.New("probe: rate limited")
 // so a checked box can be saved.
 type SNMPFacts struct {
 	SysDescr      string
+	SysObjectID   string
 	SysName       string
 	Interfaces    []string
 	Indexes       []int
@@ -192,19 +207,8 @@ func Run(ctx context.Context, opt Options) (Report, error) {
 		report.step("ping", "no reply", nil)
 	}
 
-	tcp := map[int]bool{}
-	var tcpDetail []string
-	for _, port := range TCPPorts {
-		open, openErr := opt.Transport.TCPOpen(ctx, opt.Host, port)
-		if openErr != nil {
-			report.step(fmt.Sprintf("tcp/%d", port), "", openErr)
-			continue
-		}
-		tcp[port] = open
-		if open {
-			tcpDetail = append(tcpDetail, fmt.Sprintf("%d", port))
-		}
-	}
+	tcp, tcpSteps, tcpDetail := scanTCP(ctx, opt.Transport, opt.Host, TCPPorts)
+	report.Steps = append(report.Steps, tcpSteps...)
 	report.step("tcp", strings.Join(tcpDetail, ","), nil)
 
 	udp := map[int]bool{}
@@ -238,6 +242,129 @@ func (r *Report) step(name, detail string, err error) {
 	r.Steps = append(r.Steps, st)
 }
 
+// scanTCP dials every port at once. Closed and filtered ports then cost
+// about one connect timeout instead of one timeout per port.
+func scanTCP(ctx context.Context, tr Transport, host string, ports []int) (map[int]bool, []Step, []string) {
+	type result struct {
+		port int
+		open bool
+		err  error
+	}
+	ch := make(chan result, len(ports))
+	for _, port := range ports {
+		go func(port int) {
+			open, err := tr.TCPOpen(ctx, host, port)
+			ch <- result{port: port, open: open, err: err}
+		}(port)
+	}
+	got := make(map[int]result, len(ports))
+	for range ports {
+		item := <-ch
+		got[item.port] = item
+	}
+	tcp := map[int]bool{}
+	var steps []Step
+	var detail []string
+	for _, port := range ports {
+		item := got[port]
+		if item.err != nil {
+			steps = append(steps, Step{Name: fmt.Sprintf("tcp/%d", port), Err: item.err.Error()})
+			continue
+		}
+		tcp[port] = item.open
+		if item.open {
+			detail = append(detail, strconv.Itoa(port))
+		}
+	}
+	return tcp, steps, detail
+}
+
+func snmpDetail(facts SNMPFacts) string {
+	detail := facts.SysDescr
+	if facts.SysName != "" {
+		detail = facts.SysName + " " + detail
+	}
+	if facts.SysObjectID != "" {
+		detail = strings.TrimSpace(detail + " " + facts.SysObjectID)
+	}
+	if facts.HostResources {
+		detail = strings.TrimSpace(detail + " host-resources")
+	}
+	if n := len(facts.Interfaces); n > 0 {
+		detail = strings.TrimSpace(fmt.Sprintf("%s %d interfaces: %s", detail, n, strings.Join(facts.Interfaces, ", ")))
+	}
+	return strings.TrimSpace(detail)
+}
+
+func tlsTypical(port int) bool {
+	switch port {
+	case 443, 8443, 8006, 9443:
+		return true
+	default:
+		return false
+	}
+}
+
+func httpSiteName(scheme string, port int, metrics bool) string {
+	if metrics {
+		return "metrics"
+	}
+	switch {
+	case port == 80 && scheme == "http":
+		return "http"
+	case port == 443 && scheme == "https":
+		return "https"
+	case port == 8080 && scheme == "http":
+		return "http-8080"
+	case port == 8443 && scheme == "https":
+		return "https-8443"
+	default:
+		return scheme + "-" + strconv.Itoa(port)
+	}
+}
+
+func httpDetail(rawURL string, facts HTTPFacts) string {
+	detail := fmt.Sprintf("%s status %d", rawURL, facts.Status)
+	if facts.Server != "" {
+		detail += " server " + facts.Server
+	}
+	if facts.Title != "" {
+		detail += " title " + facts.Title
+	}
+	if facts.CertOK {
+		detail += fmt.Sprintf(" cert %.0f days", facts.CertDays)
+	}
+	return detail
+}
+
+// probeHTTP tries the scheme that matches the port, then the other
+// scheme, so an HTTPS-only or HTTP-only alternate port is still found.
+func probeHTTP(ctx context.Context, tr Transport, host string, port int, path string, metrics bool) (name, rawURL string, facts HTTPFacts, err error) {
+	primary, fallback := "http", "https"
+	if tlsTypical(port) {
+		primary, fallback = "https", "http"
+	}
+	if metrics {
+		fallback = ""
+	}
+	try := func(scheme string) (HTTPFacts, error) {
+		return tr.HTTP(ctx, httpURL(scheme, host, port, path))
+	}
+	facts, err = try(primary)
+	scheme := primary
+	if !httpOK(facts, err) && fallback != "" {
+		altFacts, altErr := try(fallback)
+		if httpOK(altFacts, altErr) {
+			facts, err, scheme = altFacts, altErr, fallback
+		}
+	}
+	return httpSiteName(scheme, port, metrics), httpURL(scheme, host, port, path), facts, err
+}
+
+func httpOK(facts HTTPFacts, err error) bool {
+	return err == nil && facts.Err == "" && facts.Status > 0
+}
+
 func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) {
 	ports := snmpPorts(opt.Host, opt.Config, portOpen)
 	if len(ports) == 0 {
@@ -266,14 +393,7 @@ func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) {
 		facts.Version = config.SNMPV2c
 		facts.Community = "public"
 	} else {
-		detail := facts.SysDescr
-		if facts.SysName != "" {
-			detail = facts.SysName + " " + detail
-		}
-		if facts.HostResources {
-			detail = strings.TrimSpace(detail + " host-resources")
-		}
-		r.step("snmp", strings.TrimSpace(detail), nil)
+		r.step("snmp", snmpDetail(facts), nil)
 	}
 	if facts.Port == 0 {
 		facts.Port = ports[0]
@@ -340,44 +460,55 @@ func (r *Report) ssh(ctx context.Context, opt Options, open bool) {
 }
 
 func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) {
-	type site struct {
-		port int
-		url  string
-		name string
+	type webSite struct {
+		port    int
+		path    string
+		metrics bool
 	}
-	sites := []site{
-		{80, httpURL("http", opt.Host, 80, "/"), "http"},
-		{443, httpURL("https", opt.Host, 443, "/"), "https"},
-		{8080, httpURL("http", opt.Host, 8080, "/"), "http-8080"},
-		{8443, httpURL("https", opt.Host, 8443, "/"), "https-8443"},
-		{9100, httpURL("http", opt.Host, 9100, "/metrics"), "metrics"},
+	var sites []webSite
+	for _, port := range WebPorts {
+		if tcp[port] {
+			sites = append(sites, webSite{port: port, path: "/"})
+		}
 	}
+	if tcp[9100] {
+		sites = append(sites, webSite{port: 9100, path: "/metrics", metrics: true})
+	}
+	type hit struct {
+		name  string
+		url   string
+		facts HTTPFacts
+		err   error
+	}
+	hits := make([]hit, len(sites))
+	var wg sync.WaitGroup
+	for i, item := range sites {
+		wg.Add(1)
+		go func(i int, item webSite) {
+			defer wg.Done()
+			name, rawURL, facts, err := probeHTTP(ctx, opt.Transport, opt.Host, item.port, item.path, item.metrics)
+			hits[i] = hit{name: name, url: rawURL, facts: facts, err: err}
+		}(i, item)
+	}
+	wg.Wait()
 	var found []string
-	for _, site := range sites {
-		if !tcp[site.port] {
-			continue
-		}
-		facts, err := opt.Transport.HTTP(ctx, site.url)
-		detail := fmt.Sprintf("%s status %d", site.url, facts.Status)
-		if facts.Server != "" {
-			detail += " server " + facts.Server
-		}
-		if facts.Title != "" {
-			detail += " title " + facts.Title
-		}
-		if err != nil {
-			r.step("http/"+site.name, detail, err)
-		} else if facts.Err != "" {
-			r.step("http/"+site.name, detail, errors.New(facts.Err))
+	for _, got := range hits {
+		detail := httpDetail(got.url, got.facts)
+		if got.err != nil {
+			r.step("http/"+got.name, detail, got.err)
+		} else if got.facts.Err != "" {
+			r.step("http/"+got.name, detail, errors.New(got.facts.Err))
 		} else {
-			r.step("http/"+site.name, detail, nil)
+			r.step("http/"+got.name, detail, nil)
 		}
-		found = append(found, site.name)
-		r.Suggestions = append(r.Suggestions, httpSuggestion(r.Device, site.name, site.url, facts))
+		found = append(found, got.name)
+		r.Suggestions = append(r.Suggestions, httpSuggestion(r.Device, got.name, got.url, got.facts))
 	}
 	if len(found) == 0 {
 		r.step("http", "no open http port", nil)
+		return
 	}
+	r.step("http", strings.Join(found, ","), nil)
 }
 
 func (r *Report) dns(ctx context.Context, opt Options, open bool) {

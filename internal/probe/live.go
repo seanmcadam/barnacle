@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,10 @@ import (
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
 
-const dialBudget = 500 * time.Millisecond
+const (
+	dialBudget = 500 * time.Millisecond
+	snmpBudget = 2 * time.Second
+)
 
 // Live dials the network. A zero Live is ready to use.
 type Live struct {
@@ -105,9 +109,10 @@ func (l Live) UDPOpen(ctx context.Context, host string, port int, cfg config.Con
 }
 
 // SNMP reads sysDescr, sysObjectID, sysName, interface names, and
-// hrSystemUptime. Names come from ifName, then ifDescr when that walk
-// fails or is empty. v2c communities already in the config are tried
-// before v3 users. An empty config tries the community public.
+// hrSystemUptime. Names come from ifXTable ifName, then ifTable ifDescr
+// for any index ifName did not list. The walk keeps at most maxIfaces
+// names. v2c communities already in the config are tried before v3
+// users. An empty config tries the community public.
 func (l Live) SNMP(ctx context.Context, host string, port int, cfg config.Config) (SNMPFacts, error) {
 	dialer := l.Dialer
 	if dialer == nil {
@@ -304,14 +309,14 @@ func credFrom(s *config.SNMP) snmpCred {
 }
 
 func snmpOne(ctx context.Context, dialer snmp.Dialer, host string, port int, cred snmpCred) (SNMPFacts, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialBudget)
+	ctx, cancel := context.WithTimeout(ctx, snmpBudget)
 	defer cancel()
 	client, err := dialer.Dial(ctx, snmp.Target{
 		Address: host, Port: uint16(port), Version: cred.version,
 		Community: cred.community, User: cred.user,
 		AuthProtocol: cred.authProtocol, AuthPass: cred.authPass,
 		PrivProtocol: cred.privProtocol, PrivPass: cred.privPass,
-		Timeout: dialBudget, Retries: 0,
+		Timeout: snmpBudget, Retries: 0,
 	})
 	if err != nil {
 		return SNMPFacts{}, err
@@ -338,6 +343,8 @@ func snmpOne(ctx context.Context, dialer snmp.Dialer, host string, port int, cre
 		switch v.OID {
 		case "1.3.6.1.2.1.1.1.0":
 			facts.SysDescr = v.Text
+		case "1.3.6.1.2.1.1.2.0":
+			facts.SysObjectID = v.Text
 		case "1.3.6.1.2.1.1.5.0":
 			facts.SysName = v.Text
 		case "1.3.6.1.2.1.25.1.1.0":
@@ -348,17 +355,61 @@ func snmpOne(ctx context.Context, dialer snmp.Dialer, host string, port int, cre
 	return facts, nil
 }
 
-// interfaceNames walks ifName, then ifDescr when that walk fails or
-// returns nothing. An empty result is left empty so the caller can decide
-// what to suggest. Indexes are the ifIndex values from the walk OIDs.
+// interfaceNames walks ifXTable ifName and ifTable ifDescr. ifName wins
+// when both tables name the same ifIndex. An empty result is left empty
+// so the caller can decide what to suggest. Indexes are the ifIndex
+// values from the walk OIDs. At most maxIfaces names are kept.
 func interfaceNames(ctx context.Context, client snmp.Client) ([]string, []int) {
+	byIndex := map[int]string{}
 	names, indexes, err := walkNames(ctx, client, snmp.OIDIfName)
-	if err == nil && len(names) > 0 {
-		return names, indexes
+	if err == nil {
+		mergeIface(byIndex, names, indexes)
 	}
 	descr, descrIdx, derr := walkNames(ctx, client, snmp.OIDIfDescr)
-	if derr == nil && len(descr) > 0 {
-		return descr, descrIdx
+	if derr == nil {
+		mergeIface(byIndex, descr, descrIdx)
+	}
+	if len(byIndex) == 0 {
+		if err == nil && len(names) > 0 {
+			return capIfaces(names, indexes)
+		}
+		return capIfaces(descr, descrIdx)
+	}
+	order := make([]int, 0, len(byIndex))
+	for index := range byIndex {
+		order = append(order, index)
+	}
+	sort.Ints(order)
+	if len(order) > maxIfaces {
+		order = order[:maxIfaces]
+	}
+	outNames := make([]string, len(order))
+	outIdx := make([]int, len(order))
+	for i, index := range order {
+		outNames[i] = byIndex[index]
+		outIdx[i] = index
+	}
+	return outNames, outIdx
+}
+
+func mergeIface(dst map[int]string, names []string, indexes []int) {
+	for i, name := range names {
+		if name == "" || i >= len(indexes) || indexes[i] <= 0 {
+			continue
+		}
+		if _, ok := dst[indexes[i]]; ok {
+			continue
+		}
+		dst[indexes[i]] = name
+	}
+}
+
+func capIfaces(names []string, indexes []int) ([]string, []int) {
+	if len(names) > maxIfaces {
+		names = names[:maxIfaces]
+		if len(indexes) > maxIfaces {
+			indexes = indexes[:maxIfaces]
+		}
 	}
 	return names, indexes
 }
@@ -375,6 +426,9 @@ func walkNames(ctx context.Context, client snmp.Client, oid string) ([]string, [
 			names = append(names, v.Text)
 			index, _ := oidIndex(v.OID, oid)
 			indexes = append(indexes, index)
+			if len(names) >= maxIfaces {
+				break
+			}
 		}
 	}
 	return names, indexes, nil

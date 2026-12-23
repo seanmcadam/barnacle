@@ -1,5 +1,5 @@
 #!/bin/sh
-# HTTPS target for the service-check job.
+# HTTPS target for the service-check job, plus HTTP on 8000 for the probe.
 # The certificate is created at start and is valid for 30 days, which is
 # what the cert-days assertion allows. DNS for this container's name is
 # the compose resolver at 127.0.0.11, not a server on this container:
@@ -23,4 +23,6 @@ fi
 openssl x509 -in /tmp/cert.pem -noout -enddate
 
 cd /srv
+# Alternate HTTP port for the M9 probe. HTTPS stays on 443.
+httpd -p 8000 -h /srv
 exec openssl s_server -accept 443 -cert /tmp/cert.pem -key /tmp/key.pem -WWW -quiet

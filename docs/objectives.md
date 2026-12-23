@@ -1048,6 +1048,28 @@ web on the accepted alternate-port list.
 **Depends on.** O3-1. Scan scope and port list. Whether every
 discovered interface is walked.
 
+Settled for this slice:
+
+- TCP ports: `22`, `53`, `80`, `443`, `3000`, `5000`, `8000`, `8006`,
+  `8080`, `8081`, `8443`, `8888`, `9000`, `9090`, `9100`, `9200`,
+  `9443`. UDP stays `161` and `53`. Connects run concurrently with
+  the existing short timeout so closed ports stay inside the 15s
+  probe budget.
+- Alternate web ports beyond 80/443 are `3000`, `5000`, `8000`,
+  `8006`, `8080`, `8081`, `8443`, `8888`, `9000`, `9090`, and
+  `9443`. TLS-typical ports `443`, `8443`, `8006`, and `9443` try
+  HTTPS first, then HTTP. The other web ports try HTTP first, then
+  HTTPS. An open port is reported with status, server header, title,
+  and TLS certificate days when HTTPS answers.
+- SNMP walks `ifXTable` `ifName` and `ifTable` `ifDescr`, keeps
+  real names such as `GigabitEthernet1/0/1`, and lists every
+  discovered interface up to 64. The scan step records the count
+  and names. `SNMPFacts` stores `sysObjectID` with `sysDescr` and
+  `sysName`.
+- When port 22, or the target's saved SSH port, answers, the SSH
+  banner step records the identification line even if no key is
+  configured or key auth fails.
+
 **Verification.**
 
 - `probe: an open alternate web port is reported`
@@ -1271,7 +1293,10 @@ These are undecided. Later work can settle them from this list.
 - Scan scope and port list: which TCP and UDP ports the on-demand
   query tries, including alternate web ports beyond the `v0.2.0`
   probe list in requirement 9.2, and whether every discovered
-  interface is walked or only a chosen set.
+  interface is walked or only a chosen set. Settled in O3-2: the
+  scan tries the TCP list in that slice, walks every discovered
+  interface up to 64, and probes the alternate web ports named
+  there.
 - Device-fingerprinting heuristics and signatures: which SNMP,
   SSH, HTTP, and other facts identify vendor, model, and device
   type, and what happens when identification is incomplete.

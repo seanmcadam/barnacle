@@ -398,6 +398,7 @@ type agentDialer struct {
 	ifNameErr       error
 	ifName          []string
 	ifDescr         []string
+	sysObjectID     string
 	blockV3         bool
 }
 
@@ -440,7 +441,11 @@ func (c *agentClient) Get(ctx context.Context, oids []string) ([]snmp.Var, error
 	}
 	out := make([]snmp.Var, len(oids))
 	for i, oid := range oids {
-		out[i] = snmp.Var{OID: oid, Text: "agent", OK: true, IsText: true}
+		text := "agent"
+		if oid == "1.3.6.1.2.1.1.2.0" && c.d.sysObjectID != "" {
+			text = c.d.sysObjectID
+		}
+		out[i] = snmp.Var{OID: oid, Text: text, OK: true, IsText: true}
 	}
 	return out, nil
 }
