@@ -458,7 +458,7 @@ func TestEditorUplink(t *testing.T) {
 		cfg.Targets = []config.Target{{
 			Name: "gw", Address: "192.0.2.1", Display: config.DisplayStatus,
 			UplinkMetrics: []string{config.UplinkMin, config.UplinkMax},
-			Unreachable:   &config.Threshold{Warn: 1, Critical: 2},
+			Unreachable:   &config.Threshold{Warn: 1, Critical: 1},
 			SNMP: &config.SNMP{
 				Version: config.SNMPV2c, Community: "public",
 				Interfaces: []config.Interface{{Name: "eth0"}},
@@ -474,7 +474,7 @@ func TestEditorUplink(t *testing.T) {
 		if target.Display != config.DisplayStatus || strings.Join(target.UplinkMetrics, ",") != "min,max" {
 			t.Fatalf("kept %+v", target.UplinkMetrics)
 		}
-		if target.SNMP == nil || target.SNMP.Community != "public" || target.Unreachable == nil || target.Unreachable.Critical != 2 {
+		if target.SNMP == nil || target.SNMP.Community != "public" || target.Unreachable == nil || target.Unreachable.Critical != 1 {
 			t.Fatalf("sections dropped %+v", target)
 		}
 		assertUplink(t, got)

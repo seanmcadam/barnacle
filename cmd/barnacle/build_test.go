@@ -10,10 +10,12 @@ package main
 import (
 	"bytes"
 	"debug/elf"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -45,11 +47,11 @@ func TestLdflagsAndSIGTERM(t *testing.T) {
 		" -X github.com/seanmcadam/barnacle/internal/version.Date=" + date
 	bin := build(t, runtime.GOARCH, ldflags)
 	// Privileged ports 514 and 162 need root. This process test uses
-	// ephemeral ports so it can still start the receivers and stop them.
+	// unused high ports so it can still start the receivers and stop them.
 	cfg := config.Default()
-	cfg.Syslog.UDP = "127.0.0.1:0"
-	cfg.Syslog.TCP = "127.0.0.1:0"
-	cfg.Traps.Listen = "127.0.0.1:0"
+	cfg.Syslog.UDP = net.JoinHostPort("127.0.0.1", freeUDPPort(t))
+	cfg.Syslog.TCP = net.JoinHostPort("127.0.0.1", freeTCPPort(t))
+	cfg.Traps.Listen = net.JoinHostPort("127.0.0.1", freeUDPPort(t))
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := config.Save(path, cfg); err != nil {
 		t.Fatal(err)
@@ -209,4 +211,30 @@ func assertStaticELF(t *testing.T, path, arch string) {
 			t.Fatal("binary has a dynamic interpreter")
 		}
 	}
+}
+
+func freeTCPPort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return strconv.Itoa(port)
+}
+
+func freeUDPPort(t *testing.T) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	if err := pc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return strconv.Itoa(port)
 }

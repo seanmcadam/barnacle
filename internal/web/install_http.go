@@ -53,7 +53,11 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 	form, password, err := decodeInstall(r)
 	if err != nil {
 		wipeBytes(password)
-		s.installError(w, r, http.StatusBadRequest, form, "the install form could not be read")
+		msg := err.Error()
+		if msg == "" || strings.Contains(strings.ToLower(msg), "password") {
+			msg = "the install form could not be read"
+		}
+		s.installError(w, r, http.StatusBadRequest, form, msg)
 		return
 	}
 	defer wipeBytes(password)
@@ -250,7 +254,7 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 		form.Profile = r.FormValue("profile")
 		form.From = r.FormValue("from")
 		if raw := r.FormValue("port"); raw != "" {
-			n, err := atoiPort(raw)
+			n, err := parseSSHFormPort(raw)
 			if err != nil {
 				return form, nil, err
 			}
@@ -269,6 +273,13 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 	if form.Port == 0 {
 		form.Port = config.DefaultSSHPort
 	}
+	form.Name = strings.TrimSpace(form.Name)
+	form.Address = strings.TrimSpace(form.Address)
+	form.User = strings.TrimSpace(form.User)
+	if err := validSSHForm(form.Name, form.Address, form.User, form.Port); err != nil {
+		wipeBytes(password)
+		return form, nil, err
+	}
 	if len(password) > 1024 {
 		wipeBytes(password)
 		return form, nil, errors.New("ssh: password rejected")
@@ -283,20 +294,6 @@ func (s *Server) pinnedHostKey(name string) string {
 		}
 	}
 	return ""
-}
-
-func atoiPort(raw string) (int, error) {
-	n := 0
-	for _, r := range raw {
-		if r < '0' || r > '9' {
-			return 0, errors.New("ssh: port")
-		}
-		n = n*10 + int(r-'0')
-		if n > 65535 {
-			return 0, errors.New("ssh: port")
-		}
-	}
-	return n, nil
 }
 
 func installLog(err error) string {

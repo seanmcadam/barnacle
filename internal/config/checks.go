@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -81,8 +80,8 @@ func (c *Check) prepare() {
 }
 
 func (c Check) validate() error {
-	if c.DownAfter < 1 || c.UpAfter < 1 {
-		return fmt.Errorf("config: check %s downAfter %d upAfter %d", c.Name, c.DownAfter, c.UpAfter)
+	if err := validAfter("check", c.Name, c.DownAfter, c.UpAfter); err != nil {
+		return err
 	}
 	if c.Display != DisplayStatus {
 		return fmt.Errorf("config: check %s display %q", c.Name, c.Display)
@@ -133,6 +132,9 @@ func (c Check) validateHTTP() error {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" || len(c.URL) > 2048 {
 		return fmt.Errorf("config: %s url %q", c.Name, c.URL)
 	}
+	if err := validURLHost(u); err != nil {
+		return fmt.Errorf("config: %s url %q", c.Name, c.URL)
+	}
 	switch c.Method {
 	case "GET", "HEAD", "POST":
 	default:
@@ -157,7 +159,7 @@ func (c Check) validateHTTP() error {
 	if err := c.Match.validate(); err != nil {
 		return fmt.Errorf("config: %s %w", c.Name, err)
 	}
-	if err := validThreshold(c.Name+" slow", c.Slow); err != nil {
+	if err := validBoundedThreshold(c.Name+" slow", c.Slow, maxSlowMS); err != nil {
 		return err
 	}
 	if c.CertDays != nil {
@@ -209,32 +211,24 @@ func validCertDays(days CertDays) error {
 	if days.Warn < 0 || days.Critical < 0 || days.Critical > days.Warn {
 		return fmt.Errorf("certDays warn %v critical %v", days.Warn, days.Critical)
 	}
+	if days.Warn > maxCertDaysValue || days.Critical > maxCertDaysValue {
+		return fmt.Errorf("certDays warn %v critical %v", days.Warn, days.Critical)
+	}
 	return nil
 }
 
 func validAbsPath(what, path string) error {
-	if path == "" || len(path) > 256 || strings.ContainsRune(path, 0) || !strings.HasPrefix(path, "/") || filepath.Clean(path) != path {
+	if path == "" || len(path) > 256 || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return fmt.Errorf("config: %s %q", what, path)
 	}
 	return nil
 }
 
 func validDNSServer(server string) error {
-	if server == "" || len(server) > 253 {
+	if err := validServer(server); err != nil {
 		return fmt.Errorf("dns server %q", server)
 	}
-	host := server
-	if h, port, err := net.SplitHostPort(server); err == nil {
-		n, nerr := strconv.Atoi(port)
-		if nerr != nil || n < 1 || n > 65535 || h == "" {
-			return fmt.Errorf("dns server %q", server)
-		}
-		host = h
-	}
-	if net.ParseIP(host) != nil {
-		return nil
-	}
-	return validDNSName(host)
+	return nil
 }
 
 // HomeGraphAmbiguousError is a homeGraphs DNS or HTTP series that omits

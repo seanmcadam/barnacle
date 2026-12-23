@@ -77,6 +77,10 @@ func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
 	if comment == "" {
 		comment = "barnacle"
 	}
+	if err := validKeyComment(comment); err != nil {
+		s.keysError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	profile := r.FormValue("profile")
 	if profile == "" {
 		profile = ssh.ProfileLinux
@@ -158,6 +162,10 @@ func (s *Server) keysExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	passphrase := r.FormValue("passphrase")
+	if err := validOptionalPassphrase(passphrase); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	dl, err := keystore.Export(s.config(), s.keys, passphrase)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

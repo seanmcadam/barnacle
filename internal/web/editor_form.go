@@ -46,9 +46,9 @@ func applyGeneral(cfg *config.Config, v url.Values) error {
 	}
 	cfg.Grafana.URL = strings.TrimSpace(v.Get("grafanaUrl"))
 	if org := strings.TrimSpace(v.Get("grafanaOrg")); org != "" {
-		n, err := strconv.Atoi(org)
+		n, err := parseFormInt("grafana.orgId", org)
 		if err != nil {
-			return fmt.Errorf("config: grafana.orgId")
+			return err
 		}
 		cfg.Grafana.OrgID = n
 	}
@@ -57,9 +57,9 @@ func applyGeneral(cfg *config.Config, v url.Values) error {
 	}
 	cfg.Grafana.AllowEmbedding = flagOn(v.Get("grafanaEmbed"))
 	if raw := strings.TrimSpace(v.Get("pingCount")); raw != "" {
-		n, err := strconv.Atoi(raw)
+		n, err := parseFormInt("ping count", raw)
 		if err != nil {
-			return fmt.Errorf("config: ping count")
+			return err
 		}
 		cfg.Ping.Count = n
 	}
@@ -99,6 +99,9 @@ func applyAuth(cfg *config.Config, v url.Values) error {
 			pass = passwords[i]
 		}
 		if pass != "" {
+			if err := validUIPassword(pass); err != nil {
+				return err
+			}
 			sum, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
 			if err != nil {
 				return err
@@ -175,16 +178,16 @@ func applyRule(cfg *config.Config, v url.Values) error {
 		Message: strings.TrimSpace(v.Get("message")),
 	}
 	if raw := strings.TrimSpace(v.Get("severity")); raw != "" {
-		n, err := strconv.Atoi(raw)
+		n, err := parseFormInt("rule severity", raw)
 		if err != nil {
-			return fmt.Errorf("config: rule severity")
+			return err
 		}
 		rule.Severity = &n
 	}
 	if raw := strings.TrimSpace(v.Get("facility")); raw != "" {
-		n, err := strconv.Atoi(raw)
+		n, err := parseFormInt("rule facility", raw)
 		if err != nil {
-			return fmt.Errorf("config: rule facility")
+			return err
 		}
 		rule.Facility = &n
 	}
@@ -854,9 +857,9 @@ func patchCheck(check *config.Check, v url.Values) error {
 		if raw := strings.TrimSpace(v.Get("status")); raw != "" {
 			var codes []int
 			for _, part := range strings.Split(raw, ",") {
-				n, err := strconv.Atoi(strings.TrimSpace(part))
+				n, err := parseFormInt("status", strings.TrimSpace(part))
 				if err != nil {
-					return fmt.Errorf("config: status")
+					return err
 				}
 				codes = append(codes, n)
 			}
@@ -983,9 +986,16 @@ func optInt(raw string) (int, error) {
 	if raw == "" {
 		return 0, nil
 	}
+	return parseFormInt("integer", raw)
+}
+
+func parseFormInt(what, raw string) (int, error) {
 	n, err := strconv.Atoi(raw)
 	if err != nil {
-		return 0, fmt.Errorf("config: %q", raw)
+		return 0, fmt.Errorf("config: %s %q", what, raw)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("config: %s %d is negative", what, n)
 	}
 	return n, nil
 }

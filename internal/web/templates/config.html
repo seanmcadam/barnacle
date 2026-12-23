@@ -169,9 +169,22 @@
 <label>Community <input name="community" value="{{.Form.Community}}"></label>
 <label>Port <input name="snmpPort" value="{{.Form.SNMPPort}}" inputmode="numeric"></label>
 <label>User <input name="snmpUser" value="{{.Form.SNMPUser}}"></label>
-<label>Auth protocol <input name="authProtocol" value="{{.Form.AuthProtocol}}"></label>
+<label>Auth protocol
+<select name="authProtocol">
+<option value=""{{if eq .Form.AuthProtocol ""}} selected{{end}}></option>
+<option value="MD5"{{if eq .Form.AuthProtocol "MD5"}} selected{{end}}>MD5</option>
+<option value="SHA"{{if eq .Form.AuthProtocol "SHA"}} selected{{end}}>SHA</option>
+<option value="SHA256"{{if eq .Form.AuthProtocol "SHA256"}} selected{{end}}>SHA256</option>
+</select>
+</label>
 <label>Auth password <input name="authPass" type="password" placeholder="leave blank to keep"></label>
-<label>Priv protocol <input name="privProtocol" value="{{.Form.PrivProtocol}}"></label>
+<label>Priv protocol
+<select name="privProtocol">
+<option value=""{{if eq .Form.PrivProtocol ""}} selected{{end}}></option>
+<option value="DES"{{if eq .Form.PrivProtocol "DES"}} selected{{end}}>DES</option>
+<option value="AES"{{if eq .Form.PrivProtocol "AES"}} selected{{end}}>AES</option>
+</select>
+</label>
 <label>Priv password <input name="privPass" type="password" placeholder="leave blank to keep"></label>
 <label>Timeout <input name="snmpTimeout" value="{{.Form.SNMPTimeout}}"></label>
 <label>Retries <input name="snmpRetries" value="{{.Form.SNMPRetries}}" inputmode="numeric"></label>
@@ -271,10 +284,28 @@
 </label>
 <label>Server <input name="server" value="{{.Form.CheckForm.Server}}"></label>
 <label>Query <input name="query" value="{{.Form.CheckForm.Query}}"></label>
-<label>Type <input name="type" value="{{.Form.CheckForm.Type}}" placeholder="A"></label>
+<label>Type
+<select name="type">
+<option value=""{{if eq .Form.CheckForm.Type ""}} selected{{end}}></option>
+<option value="A"{{if eq .Form.CheckForm.Type "A"}} selected{{end}}>A</option>
+<option value="AAAA"{{if eq .Form.CheckForm.Type "AAAA"}} selected{{end}}>AAAA</option>
+<option value="CNAME"{{if eq .Form.CheckForm.Type "CNAME"}} selected{{end}}>CNAME</option>
+<option value="MX"{{if eq .Form.CheckForm.Type "MX"}} selected{{end}}>MX</option>
+<option value="TXT"{{if eq .Form.CheckForm.Type "TXT"}} selected{{end}}>TXT</option>
+<option value="NS"{{if eq .Form.CheckForm.Type "NS"}} selected{{end}}>NS</option>
+<option value="PTR"{{if eq .Form.CheckForm.Type "PTR"}} selected{{end}}>PTR</option>
+</select>
+</label>
 <label>Expected <input name="expected" value="{{.Form.CheckForm.Expected}}"></label>
 <label>URL <input name="url" value="{{.Form.CheckForm.URL}}"></label>
-<label>Method <input name="method" value="{{.Form.CheckForm.Method}}" placeholder="GET"></label>
+<label>Method
+<select name="method">
+<option value=""{{if eq .Form.CheckForm.Method ""}} selected{{end}}></option>
+<option value="GET"{{if eq .Form.CheckForm.Method "GET"}} selected{{end}}>GET</option>
+<option value="HEAD"{{if eq .Form.CheckForm.Method "HEAD"}} selected{{end}}>HEAD</option>
+<option value="POST"{{if eq .Form.CheckForm.Method "POST"}} selected{{end}}>POST</option>
+</select>
+</label>
 <label>Status <input name="status" value="{{.Form.CheckForm.Status}}" placeholder="200"></label>
 <label>Timeout <input name="timeout" value="{{.Form.CheckForm.Timeout}}" placeholder="5s"></label>
 <label>Down after <input name="downAfter" value="{{.Form.CheckForm.DownAfter}}" inputmode="numeric"></label>
@@ -282,7 +313,13 @@
 <label><input type="checkbox" name="liveness" value="1"{{if .Form.CheckForm.Liveness}} checked{{end}}> Liveness</label>
 <label><input type="checkbox" name="follow" value="1"{{if .Form.CheckForm.Follow}} checked{{end}}> Follow redirects</label>
 <label><input type="checkbox" name="skipVerify" value="1"{{if .Form.CheckForm.SkipVerify}} checked{{end}}> Skip TLS verify</label>
-<label>Match kind <input name="matchKind" value="{{.Form.CheckForm.MatchKind}}" placeholder="substring"></label>
+<label>Match kind
+<select name="matchKind">
+<option value=""{{if eq .Form.CheckForm.MatchKind ""}} selected{{end}}></option>
+<option value="substring"{{if eq .Form.CheckForm.MatchKind "substring"}} selected{{end}}>substring</option>
+<option value="regex"{{if eq .Form.CheckForm.MatchKind "regex"}} selected{{end}}>regex</option>
+</select>
+</label>
 <label>Match expression <input name="matchExpr" value="{{.Form.CheckForm.MatchExpr}}"></label>
 <label>Slow warn <input name="slowWarn" value="{{.Form.CheckForm.SlowWarn}}"></label>
 <label>Slow critical <input name="slowCritical" value="{{.Form.CheckForm.SlowCritical}}"></label>
@@ -353,13 +390,37 @@
 </label>
 <label>Server <input name="server" value="{{.Form.CheckForm.Server}}"></label>
 <label>Query <input name="query" value="{{.Form.CheckForm.Query}}"></label>
-<label>Type <input name="type" value="{{.Form.CheckForm.Type}}" placeholder="A"></label>
+<label>Type
+<select name="type">
+<option value=""{{if eq .Form.CheckForm.Type ""}} selected{{end}}></option>
+<option value="A"{{if eq .Form.CheckForm.Type "A"}} selected{{end}}>A</option>
+<option value="AAAA"{{if eq .Form.CheckForm.Type "AAAA"}} selected{{end}}>AAAA</option>
+<option value="CNAME"{{if eq .Form.CheckForm.Type "CNAME"}} selected{{end}}>CNAME</option>
+<option value="MX"{{if eq .Form.CheckForm.Type "MX"}} selected{{end}}>MX</option>
+<option value="TXT"{{if eq .Form.CheckForm.Type "TXT"}} selected{{end}}>TXT</option>
+<option value="NS"{{if eq .Form.CheckForm.Type "NS"}} selected{{end}}>NS</option>
+<option value="PTR"{{if eq .Form.CheckForm.Type "PTR"}} selected{{end}}>PTR</option>
+</select>
+</label>
 <label>URL <input name="url" value="{{.Form.CheckForm.URL}}"></label>
-<label>Method <input name="method" value="{{.Form.CheckForm.Method}}" placeholder="GET"></label>
+<label>Method
+<select name="method">
+<option value=""{{if eq .Form.CheckForm.Method ""}} selected{{end}}></option>
+<option value="GET"{{if eq .Form.CheckForm.Method "GET"}} selected{{end}}>GET</option>
+<option value="HEAD"{{if eq .Form.CheckForm.Method "HEAD"}} selected{{end}}>HEAD</option>
+<option value="POST"{{if eq .Form.CheckForm.Method "POST"}} selected{{end}}>POST</option>
+</select>
+</label>
 <label>Status <input name="status" value="{{.Form.CheckForm.Status}}" placeholder="200"></label>
 <label><input type="checkbox" name="liveness" value="1"{{if .Form.CheckForm.Liveness}} checked{{end}}> Liveness</label>
 <label><input type="checkbox" name="skipVerify" value="1"{{if .Form.CheckForm.SkipVerify}} checked{{end}}> Skip TLS verify</label>
-<label>Match kind <input name="matchKind" value="{{.Form.CheckForm.MatchKind}}" placeholder="substring"></label>
+<label>Match kind
+<select name="matchKind">
+<option value=""{{if eq .Form.CheckForm.MatchKind ""}} selected{{end}}></option>
+<option value="substring"{{if eq .Form.CheckForm.MatchKind "substring"}} selected{{end}}>substring</option>
+<option value="regex"{{if eq .Form.CheckForm.MatchKind "regex"}} selected{{end}}>regex</option>
+</select>
+</label>
 <label>Match expression <input name="matchExpr" value="{{.Form.CheckForm.MatchExpr}}"></label>
 <button type="submit">Save check</button>
 </form>
@@ -428,9 +489,22 @@
 <label>Listen <input name="listen" value="{{.Config.Traps.Listen}}"></label>
 <label>Community <input name="community" value="{{.Config.Traps.Community}}"></label>
 <label>v3 user <input name="user" value="{{.Config.Traps.User}}"></label>
-<label>Auth protocol <input name="authProtocol" value="{{.Config.Traps.AuthProtocol}}"></label>
+<label>Auth protocol
+<select name="authProtocol">
+<option value=""{{if eq .Config.Traps.AuthProtocol ""}} selected{{end}}></option>
+<option value="MD5"{{if eq .Config.Traps.AuthProtocol "MD5"}} selected{{end}}>MD5</option>
+<option value="SHA"{{if eq .Config.Traps.AuthProtocol "SHA"}} selected{{end}}>SHA</option>
+<option value="SHA256"{{if eq .Config.Traps.AuthProtocol "SHA256"}} selected{{end}}>SHA256</option>
+</select>
+</label>
 <label>Auth password <input name="authPass" type="password" value="{{.Config.Traps.AuthPass}}"></label>
-<label>Priv protocol <input name="privProtocol" value="{{.Config.Traps.PrivProtocol}}"></label>
+<label>Priv protocol
+<select name="privProtocol">
+<option value=""{{if eq .Config.Traps.PrivProtocol ""}} selected{{end}}></option>
+<option value="DES"{{if eq .Config.Traps.PrivProtocol "DES"}} selected{{end}}>DES</option>
+<option value="AES"{{if eq .Config.Traps.PrivProtocol "AES"}} selected{{end}}>AES</option>
+</select>
+</label>
 <label>Priv password <input name="privPass" type="password" value="{{.Config.Traps.PrivPass}}"></label>
 <label>Engine ID <input name="engineId" value="{{.Config.Traps.EngineID}}"></label>
 <button type="submit">Save traps</button>

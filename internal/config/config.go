@@ -28,7 +28,9 @@ package config
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -45,6 +47,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
@@ -1256,6 +1259,9 @@ func (s *SNMP) prepare(display string) {
 }
 
 func (c Config) validate() error {
+	if err := validStoragePath(c.StoragePath); err != nil {
+		return err
+	}
 	switch c.Clock {
 	case timefmt.Hour24, timefmt.Hour12:
 	default:
@@ -1288,6 +1294,11 @@ func (c Config) validate() error {
 		seen[key.ID] = struct{}{}
 		if key.PrivateKey != "" && c.KeyStore.Mode != ModeInline {
 			return fmt.Errorf("config: private key %q is not stored in the config in keystore mode", key.ID)
+		}
+		if key.PrivateKey != "" {
+			if err := validInlinePrivateKey(key.ID, key.PrivateKey); err != nil {
+				return err
+			}
 		}
 		if err := key.validate(); err != nil {
 			return err
@@ -1371,16 +1382,16 @@ func (c Config) validate() error {
 		if !target.Pinged() && target.SNMP == nil && target.SSH == nil && len(target.Checks) == 0 {
 			return fmt.Errorf("config: target %s has nothing to collect", label)
 		}
-		if target.DownAfter < 1 || target.UpAfter < 1 {
-			return fmt.Errorf("config: target %s downAfter %d upAfter %d", label, target.DownAfter, target.UpAfter)
-		}
-		if err := validThreshold("latency", target.Latency); err != nil {
+		if err := validAfter("target", label, target.DownAfter, target.UpAfter); err != nil {
 			return err
 		}
-		if err := validThreshold("loss", target.Loss); err != nil {
+		if err := validBoundedThreshold("latency", target.Latency, maxLatencyMS); err != nil {
 			return err
 		}
-		if err := validThreshold("unreachable", target.Unreachable); err != nil {
+		if err := validBoundedThreshold("loss", target.Loss, maxLossPercent); err != nil {
+			return err
+		}
+		if err := validBoundedThreshold("unreachable", target.Unreachable, maxUnreachable); err != nil {
 			return err
 		}
 		if err := validDisplay(target.Display); err != nil {
@@ -1507,11 +1518,20 @@ func (h *HomeGraphs) validate(targets []Target, strictCheck bool) error {
 		if err := validToken("homeGraphs group id", group.ID, 64); err != nil {
 			return err
 		}
+		if err := validHomeTitle("homeGraphs group title", group.Title); err != nil {
+			return err
+		}
+		if group.Order < minHomeOrder || group.Order > maxHomeOrder {
+			return fmt.Errorf("config: homeGraphs group %s order %d", group.ID, group.Order)
+		}
 		if _, ok := ids[group.ID]; ok {
 			return fmt.Errorf("config: duplicate homeGraphs group %q", group.ID)
 		}
 		ids[group.ID] = struct{}{}
 		for _, graph := range group.Graphs {
+			if err := validHomeTitle("homeGraphs graph title", graph.Title); err != nil {
+				return err
+			}
 			for _, series := range graph.Series {
 				if series.Metric == "" || len(series.Metric) > 128 || strings.ContainsAny(series.Metric, " \r\n\x00") {
 					return fmt.Errorf("config: homeGraphs series metric %q", series.Metric)
@@ -1719,13 +1739,8 @@ func (r Rule) validate() error {
 		return fmt.Errorf("config: rule %s matches everything", r.Name)
 	}
 	if r.Host != "" {
-		if len(r.Host) > 255 {
-			return fmt.Errorf("config: rule %s host", r.Name)
-		}
-		for _, c := range r.Host {
-			if c < 0x21 || c > 0x7e {
-				return fmt.Errorf("config: rule %s host", r.Name)
-			}
+		if err := validHost(r.Host); err != nil {
+			return fmt.Errorf("config: rule %s host %q", r.Name, r.Host)
 		}
 	}
 	if r.Severity != nil && (*r.Severity < 0 || *r.Severity > 7) {
@@ -1814,17 +1829,82 @@ func validRetention(name, value string) error {
 	return nil
 }
 
-func validListen(addr string) error {
-	if addr == "" || len(addr) > 256 {
-		return fmt.Errorf("config: listen %q", addr)
+func validStoragePath(path string) error {
+	if path == "" {
+		return nil
 	}
-	_, port, err := net.SplitHostPort(addr)
+	if err := validAbsPath("storagePath", path); err != nil {
+		return err
+	}
+	for _, part := range strings.Split(path, string(filepath.Separator)) {
+		if part == ".." {
+			return fmt.Errorf("config: storagePath %q", path)
+		}
+	}
+	return nil
+}
+
+func validInlinePrivateKey(id, privateKey string) error {
+	block, _ := pem.Decode([]byte(privateKey))
+	if block == nil {
+		return fmt.Errorf("config: key %s privateKey is not PEM", id)
+	}
+	raw, err := ssh.ParseRawPrivateKey([]byte(privateKey))
 	if err != nil {
-		return fmt.Errorf("config: listen %q", addr)
+		var missing *ssh.PassphraseMissingError
+		if errors.As(err, &missing) {
+			return nil
+		}
+		return fmt.Errorf("config: key %s privateKey: %w", id, err)
 	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 0 || n > 65535 {
-		return fmt.Errorf("config: listen %q", addr)
+	switch key := raw.(type) {
+	case ed25519.PrivateKey:
+		return nil
+	case *ed25519.PrivateKey:
+		if key == nil {
+			return fmt.Errorf("config: key %s privateKey is not ed25519", id)
+		}
+		return nil
+	default:
+		return fmt.Errorf("config: key %s privateKey is not ed25519", id)
+	}
+}
+
+const (
+	maxDownUpAfter   = 100
+	maxLatencyMS     = 60000
+	maxLossPercent   = 100
+	maxUnreachable   = 1
+	maxBandwidthRate = 1.25e10
+	maxErrorRate     = 1e6
+	maxTemperatureC  = 150
+	maxSlowMS        = 60000
+	maxCertDaysValue = 3650
+	minHomeOrder     = -1000
+	maxHomeOrder     = 1000
+	maxHomeTitle     = 128
+)
+
+func validAfter(kind, label string, down, up int) error {
+	if down < 1 || down > maxDownUpAfter || up < 1 || up > maxDownUpAfter {
+		return fmt.Errorf("config: %s %s downAfter %d upAfter %d", kind, label, down, up)
+	}
+	return nil
+}
+
+func validHomeTitle(what, title string) error {
+	if title == "" || len(title) > maxHomeTitle || strings.ContainsAny(title, "\r\n\x00") {
+		return fmt.Errorf("config: %s %q", what, title)
+	}
+	return nil
+}
+
+func validBoundedThreshold(name string, th *Threshold, max float64) error {
+	if err := validThreshold(name, th); err != nil {
+		return err
+	}
+	if th != nil && (th.Warn > max || th.Critical > max) {
+		return fmt.Errorf("config: %s warn %v critical %v", name, th.Warn, th.Critical)
 	}
 	return nil
 }
@@ -2020,16 +2100,8 @@ func (c Config) validateDependsOn() error {
 }
 
 func validAddress(address string) error {
-	if address == "" || len(address) > 253 || strings.HasPrefix(address, "-") {
+	if err := validHost(address); err != nil {
 		return fmt.Errorf("config: address %q", address)
-	}
-	for _, r := range address {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '.' || r == '-' || r == '_' || r == ':' || r == '%':
-		default:
-			return fmt.Errorf("config: address %q", address)
-		}
 	}
 	return nil
 }
@@ -2075,6 +2147,9 @@ func validGrafana(g Grafana) error {
 			return fmt.Errorf("config: grafana.url %q", g.URL)
 		}
 		if len(g.URL) > 256 {
+			return fmt.Errorf("config: grafana.url %q", g.URL)
+		}
+		if err := validURLHost(u); err != nil {
 			return fmt.Errorf("config: grafana.url %q", g.URL)
 		}
 	}
@@ -2146,10 +2221,10 @@ func (s SNMP) validate(target string) error {
 		if err := validIfaceMetrics(iface.Metrics); err != nil {
 			return err
 		}
-		if err := validThreshold(iface.Name+" bandwidth", iface.Bandwidth); err != nil {
+		if err := validBoundedThreshold(iface.Name+" bandwidth", iface.Bandwidth, maxBandwidthRate); err != nil {
 			return err
 		}
-		if err := validThreshold(iface.Name+" errors", iface.Errors); err != nil {
+		if err := validBoundedThreshold(iface.Name+" errors", iface.Errors, maxErrorRate); err != nil {
 			return err
 		}
 	}
@@ -2187,7 +2262,7 @@ func (s SSH) validate(target string, keyIDs map[string]struct{}) error {
 		if err := positiveDuration(target+" smart.interval", s.SMART.Interval, time.Minute, 24*time.Hour); err != nil {
 			return err
 		}
-		if err := validThreshold(target+" smart.temperature", s.SMART.Temperature); err != nil {
+		if err := validBoundedThreshold(target+" smart.temperature", s.SMART.Temperature, maxTemperatureC); err != nil {
 			return err
 		}
 	}
@@ -2235,16 +2310,8 @@ func validFrom(from string) error {
 		return fmt.Errorf("ssh from %q", from)
 	}
 	for _, part := range strings.Split(from, ",") {
-		if part == "" || len(part) > 128 {
+		if err := validFromToken(part); err != nil {
 			return fmt.Errorf("ssh from %q", from)
-		}
-		for _, r := range part {
-			switch {
-			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			case r == '.' || r == ':' || r == '*' || r == '?' || r == '/' || r == '-' || r == '_':
-			default:
-				return fmt.Errorf("ssh from %q", from)
-			}
 		}
 	}
 	return nil

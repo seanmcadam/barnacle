@@ -9,11 +9,16 @@ package config
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestPerIPRoundTrip(t *testing.T) {
@@ -66,9 +71,10 @@ func TestPerIPRoundTrip(t *testing.T) {
 			}},
 		}},
 	}
+	inlineKey := testInlinePEM(t)
 	cfg.KeyStore = KeyStoreConfig{
 		Mode: ModeInline, InlineAck: true,
-		Keys: []KeyRef{{ID: "edge", PrivateKey: "example-key-material"}},
+		Keys: []KeyRef{{ID: "edge", PrivateKey: inlineKey}},
 	}
 
 	first, err := Marshal(cfg)
@@ -98,7 +104,7 @@ func TestPerIPRoundTrip(t *testing.T) {
 	if loaded.Targets[1].SNMP == nil || loaded.Targets[1].SNMP.Community != "public" {
 		t.Fatalf("community %+v", loaded.Targets[1].SNMP)
 	}
-	if loaded.KeyStore.Keys[0].PrivateKey != "example-key-material" {
+	if loaded.KeyStore.Keys[0].PrivateKey != inlineKey {
 		t.Fatalf("inline key %+v", loaded.KeyStore.Keys)
 	}
 	if loaded.Targets[2].Name != "" || loaded.Targets[2].ScheduleName() != "2001:db8::10" {
@@ -337,4 +343,17 @@ func TestLegacyBundleMigrates(t *testing.T) {
 	if _, ok := doc["checks"]; ok {
 		t.Fatal("bundle save kept top-level checks")
 	}
+}
+
+func testInlinePEM(t *testing.T) string {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(block))
 }

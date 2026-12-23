@@ -10,8 +10,6 @@ package config
 import (
 	"fmt"
 	"net"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -73,8 +71,8 @@ func (d *StarlinkDish) prepare() {
 }
 
 func (d StarlinkDish) validate() error {
-	if d.DownAfter < 1 || d.UpAfter < 1 {
-		return fmt.Errorf("config: starlink %s downAfter %d upAfter %d", d.Name, d.DownAfter, d.UpAfter)
+	if err := validAfter("starlink", d.Name, d.DownAfter, d.UpAfter); err != nil {
+		return err
 	}
 	if err := validDisplay(d.Display); err != nil {
 		return fmt.Errorf("config: starlink %s %w", d.Name, err)
@@ -102,39 +100,14 @@ func (d StarlinkDish) validate() error {
 }
 
 func validStarlinkAddress(address string) (string, error) {
-	if address == "" || len(address) > 256 {
+	if err := validHostPort(address, false); err != nil {
 		return "", fmt.Errorf("address %q", address)
 	}
-	host, port, err := net.SplitHostPort(address)
-	if err != nil || host == "" {
-		return "", fmt.Errorf("address %q", address)
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n < 1 || n > 65535 {
-		return "", fmt.Errorf("address %q", address)
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return host, nil
-	}
-	if err := validStarlinkHost(host); err != nil {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
 		return "", fmt.Errorf("address %q", address)
 	}
 	return host, nil
-}
-
-func validStarlinkHost(host string) error {
-	if host == "" || len(host) > 253 || strings.HasPrefix(host, "-") {
-		return fmt.Errorf("host %q", host)
-	}
-	for _, r := range host {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '.' || r == '-' || r == '_':
-		default:
-			return fmt.Errorf("host %q", host)
-		}
-	}
-	return nil
 }
 
 func validStarlinkSourceIP(source, host string) error {

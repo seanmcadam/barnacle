@@ -586,9 +586,11 @@ func (s *Server) configExport(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.config()
 	pass := r.FormValue("passphrase")
-	if flagOn(r.FormValue("include")) && pass == "" {
-		s.failConfig(w, r, errors.New("passphrase is required"))
-		return
+	if flagOn(r.FormValue("include")) {
+		if err := validRequiredPassphrase(pass); err != nil {
+			s.failConfig(w, r, err)
+			return
+		}
 	}
 	doc, err := keystore.Export(cfg, s.keys, pass)
 	if err != nil {
@@ -636,8 +638,8 @@ func (s *Server) restoreDocument(w http.ResponseWriter, r *http.Request, data []
 	}
 	var snap map[string][]byte
 	if bundle.Keys != nil {
-		if pass == "" {
-			s.failConfig(w, r, errors.New("passphrase is required"))
+		if err := validRequiredPassphrase(pass); err != nil {
+			s.failConfig(w, r, err)
 			return
 		}
 		if s.keys == nil {
