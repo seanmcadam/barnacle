@@ -45,6 +45,27 @@ TARGET=barnacle-dev-smoke-target
 URL="http://127.0.0.1:${PORT}/"
 started=0
 
+# After the container starts, bind mounts are owned by UID 10001 and
+# mode 0700/0600, so the host user reads them through a throwaway container.
+read_dev() {
+  docker run --rm -v "$TMP":/d:ro alpine:3.25 cat "/d/$1"
+}
+
+same_dev() {
+  a=$(mktemp)
+  b=$(mktemp)
+  read_dev "$1" > "$a"
+  read_dev "$2" > "$b"
+  cmp -s "$a" "$b"
+  status=$?
+  rm -f "$a" "$b"
+  return "$status"
+}
+
+exists_dev() {
+  docker run --rm -v "$TMP":/d:ro alpine:3.25 test -e "/d/$1"
+}
+
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ] && [ "$started" = 1 ]; then
@@ -99,7 +120,7 @@ for addr in 192.0.2.1 198.51.100.20 203.0.113.5; do
   fi
 done
 canon=$(mktemp)
-docker run --rm --network none \
+docker run --rm --user 0 --network none \
   -v "${example}:/in/config.json:ro" \
   "$BARNACLE_DEV_IMAGE" check --print /in/config.json > "$canon"
 if ! cmp -s "$canon" "$example"; then
@@ -202,7 +223,7 @@ for part in 'id="lights"' 'class="name">answer</span>' 'class="name">resolver</s
 done
 
 "$DEV" config save copy1 >/dev/null
-if ! cmp -s "$TMP/configs/copy1.json" "$TMP/configs/smoke.json"; then
+if ! same_dev configs/copy1.json configs/smoke.json; then
   echo "dev-smoke: save did not keep the active config" >&2
   exit 1
 fi
@@ -221,12 +242,13 @@ if grep -F -q 'class="name">answer</span>' "$page"; then
   exit 1
 fi
 
-cp "$TMP/config/config.json" "$TMP/before-bad.json"
+read_dev config/config.json > "$TMP/before-bad.json"
 if "$DEV" config new bad --ping 'still bad' >/dev/null 2>&1; then
   echo "dev-smoke: invalid config was accepted while running" >&2
   exit 1
 fi
-if ! cmp -s "$TMP/before-bad.json" "$TMP/config/config.json"; then
+read_dev config/config.json > "$TMP/after-bad.json"
+if ! cmp -s "$TMP/before-bad.json" "$TMP/after-bad.json"; then
   echo "dev-smoke: invalid config replaced the running file" >&2
   exit 1
 fi
@@ -249,21 +271,21 @@ if grep -F -q 'class="name">otheronly</span>' "$page"; then
 fi
 
 "$DEV" config export copy1 "$TMP/exported.json" >/dev/null
-if ! cmp -s "$TMP/exported.json" "$TMP/configs/copy1.json"; then
+if ! same_dev exported.json configs/copy1.json; then
   echo "dev-smoke: export file differs" >&2
   exit 1
 fi
 "$DEV" config export copy1 - > "$TMP/exported-stdout.json"
-if ! cmp -s "$TMP/exported-stdout.json" "$TMP/configs/copy1.json"; then
+if ! same_dev exported-stdout.json configs/copy1.json; then
   echo "dev-smoke: export stdout differs" >&2
   exit 1
 fi
 "$DEV" config import copy2 "$TMP/exported.json" >/dev/null
-if ! cmp -s "$TMP/configs/copy2.json" "$TMP/configs/copy1.json"; then
+if ! same_dev configs/copy2.json configs/copy1.json; then
   echo "dev-smoke: import differs" >&2
   exit 1
 fi
-if ! cmp -s "$TMP/config/config.json" "$TMP/configs/copy1.json"; then
+if ! same_dev config/config.json configs/copy1.json; then
   echo "dev-smoke: import activated the file" >&2
   exit 1
 fi
@@ -272,7 +294,7 @@ if "$DEV" config import broken "$TMP/broken.json" >/dev/null 2>&1; then
   echo "dev-smoke: broken import was accepted" >&2
   exit 1
 fi
-if [ -e "$TMP/configs/broken.json" ]; then
+if exists_dev configs/broken.json; then
   echo "dev-smoke: broken import was stored" >&2
   exit 1
 fi
