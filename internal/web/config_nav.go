@@ -164,24 +164,24 @@ func readConfigFlash(w http.ResponseWriter, r *http.Request) configFlash {
 }
 
 func configSectionFromPath(path string) string {
-	switch {
-	case path == "/config/general":
+	switch path {
+	case "/config/general":
 		return configSectionGeneral
-	case path == "/config/auth":
+	case "/config/auth":
 		return configSectionAuth
-	case path == "/config/host":
+	case "/config/host":
 		return configSectionHost
-	case path == "/config/target" || path == "/config/target/delete":
+	case "/config/target", "/config/target/delete":
 		return configSectionTargets
-	case path == "/config/starlink" || path == "/config/starlink/delete":
+	case "/config/starlink", "/config/starlink/delete":
 		return configSectionStarlink
-	case path == "/config/check" || path == "/config/check/delete":
+	case "/config/check", "/config/check/delete":
 		return configSectionChecks
-	case path == "/config/homegraphs" || path == "/config/homegraphs/target":
+	case "/config/homegraphs", "/config/homegraphs/target":
 		return configSectionHomeGraphs
-	case path == "/config/syslog" || path == "/config/traps" || path == "/config/rule" || path == "/config/rule/delete":
+	case "/config/syslog", "/config/traps", "/config/rule", "/config/rule/delete":
 		return configSectionSyslog
-	case path == "/config/export" || path == "/config/upload" || path == "/config/history/restore" || path == "/config/named/save" || path == "/config/named/restore":
+	case "/config/export", "/config/upload", "/config/history/restore", "/config/named/save", "/config/named/restore":
 		return configSectionFiles
 	default:
 		return ""
