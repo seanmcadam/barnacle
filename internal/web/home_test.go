@@ -751,6 +751,9 @@ func TestHomeLights(t *testing.T) {
 		if !strings.Contains(body, `href="/device/host"`) || strings.Count(body, `class="light `) != 1 {
 			t.Fatalf("host tile\n%s", body)
 		}
+		if !strings.Contains(body, `<h2>Barnacle Host and Starlink(s)</h2>`) {
+			t.Fatalf("host heading\n%s", body)
+		}
 	})
 
 	t.Run("home: about 40 lights stay in config order", func(t *testing.T) {

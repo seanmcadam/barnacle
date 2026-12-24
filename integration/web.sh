@@ -83,6 +83,7 @@ done
 # Host stats stay a tile under the lights when host collection is on.
 if printf '%s\n' "$home" | grep -q 'id="devices"'; then
   printf '%s\n' "$home" | grep -q 'href="/device/host"'
+  printf '%s\n' "$home" | grep -q -F 'Barnacle Host and Starlink(s)'
 fi
 # Existing name URLs still open. The light itself links by IP when it has one.
 curl -fsS "http://${addr}/device/blackhole" | grep -q 'blackhole'
