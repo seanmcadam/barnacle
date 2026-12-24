@@ -59,10 +59,11 @@ loads. Loading does not rewrite the file. The next save writes the
 per-IP shape. Two entries with the same canonical IP are rejected.
 Hostnames are not looked up while the file is loaded.
 
-The home page starts with one traffic light per target entry. Each
-light has a Disable checkbox. Checking it writes `"disabled": true`
-and greys that light. The same checkbox is on `/device/<ip>`. The
-status bar is below those lights. A pinged target is red only when
+The home page starts with a header: the status bar, the menu, and
+the tug banner on the right. One traffic light per target entry
+follows. Each light has a Disable checkbox. Checking it writes
+`"disabled": true` and greys that light. The same checkbox is on
+`/device/<ip>`. A pinged target is red only when
 it is down. Latency at or above that target's warn threshold, a
 failing nested check, or another warn condition on a reachable
 target is yellow. A current SNMP failure yellows a reachable target

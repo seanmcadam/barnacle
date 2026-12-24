@@ -9,6 +9,27 @@
 <body>
 
 <main>
+<header class="home-head" id="home-head">
+<ol class="status" id="status" aria-label="System status">
+<li class="status-clock"><a href="/status">2026 12 10 (Thu) 17:16:05  dev (none)</a></li>
+<li class="status-alerts"><a href="/status">alerts 2</a></li>
+<li class="status-storage"><a href="/status">storage persistent</a></li>
+<li class="status-collectors"><a href="/status">collectors ok</a></li>
+<li class="status-config"><a href="/status">config not persistent</a></li>
+<li class="status-reserve"><a href="/status">..</a></li>
+</ol>
+<div class="home-head-bar">
+<nav class="home-menu" id="menu" aria-label="Menu">
+<a href="/logs">Logs and traps</a>
+<a href="/config">Config</a>
+<a href="/probe">Probe</a>
+
+</nav>
+<div class="tug-banner-frame">
+<img class="tug-banner" src="/static/tug-banner.jpg" alt="Barnacle" width="1280" height="720">
+</div>
+</div>
+</header>
 <section class="lights" id="lights" aria-label="Target status">
 <h2>Targets</h2>
 <ul class="lamps">
@@ -38,14 +59,6 @@
 </form></li>
 </ul>
 </section>
-<ol class="status" id="status" aria-label="System status">
-<li class="status-clock"><a href="/status">2026 12 10 (Thu) 17:16:05  dev (none)</a></li>
-<li class="status-alerts"><a href="/status">alerts 2</a></li>
-<li class="status-storage"><a href="/status">storage persistent</a></li>
-<li class="status-collectors"><a href="/status">collectors ok</a></li>
-<li class="status-config"><a href="/status">config not persistent</a></li>
-<li class="status-reserve"><a href="/status">..</a></li>
-</ol>
 
 
 <section class="graph" id="uplink" data-renderer="native" data-range="1d">
@@ -110,8 +123,6 @@
 
 </div>
 </section>
-
-<p class="more"><a href="/logs">Logs and traps</a> · <a href="/config">Config</a> · <a href="/probe">Probe</a></p>
 
 
 </main>

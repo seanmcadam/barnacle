@@ -33,7 +33,7 @@ func TestHomeGraphGroups(t *testing.T) {
 		f := homeGraphFixture(t, now)
 		body := mustOK(t, f.handler(t), "/")
 		prev := -1
-		for _, id := range []string{"lights", "status", "home-graphs"} {
+		for _, id := range []string{"status", "menu", "lights", "home-graphs"} {
 			i := strings.Index(body, `id="`+id+`"`)
 			if i < 0 || i <= prev {
 				t.Fatalf("region %s at %d after %d\n%s", id, i, prev, body)
@@ -374,16 +374,16 @@ func TestHomeGraphGroups(t *testing.T) {
 		}
 	})
 
-	t.Run("home: host tiles stay between the status bar and the graphs", func(t *testing.T) {
+	t.Run("home: host tiles stay between the lights and the graphs", func(t *testing.T) {
 		f := homeGraphFixture(t, now)
 		f.cfg.Host.Enabled = true
 		f.metric(t, "host", model.MetricProbeFail, now, 0)
 		body := mustOK(t, f.handler(t), "/")
-		statusAt := strings.Index(body, `id="status"`)
+		lightsAt := strings.Index(body, `id="lights"`)
 		tilesAt := strings.Index(body, `id="devices"`)
 		graphsAt := strings.Index(body, `id="home-graphs"`)
-		if statusAt < 0 || tilesAt <= statusAt || graphsAt <= tilesAt {
-			t.Fatalf("order status=%d tiles=%d graphs=%d\n%s", statusAt, tilesAt, graphsAt, body)
+		if lightsAt < 0 || tilesAt <= lightsAt || graphsAt <= tilesAt {
+			t.Fatalf("order lights=%d tiles=%d graphs=%d\n%s", lightsAt, tilesAt, graphsAt, body)
 		}
 	})
 }

@@ -1,4 +1,4 @@
-/* Barnacle home page. One file, no images, system fonts. */
+/* Barnacle pages. System fonts. The home header uses tug-banner.jpg. */
 :root {
   color-scheme: light;
   --ink: #1c1917;
@@ -34,6 +34,67 @@ ol.status {
 ol.status li { display: inline; }
 ol.status a { text-decoration: none; }
 ol.status a:hover { text-decoration: underline; }
+header.home-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.65rem 1rem 0.75rem;
+  background: var(--bar);
+  color: var(--bar-ink);
+}
+header.home-head ol.status {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  font-size: 1.2rem;
+  line-height: 1.35;
+  font-weight: 600;
+  gap: 0.7rem;
+}
+.home-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.25rem;
+  min-width: 0;
+}
+nav.home-menu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.15rem;
+  font-size: 1.22rem;
+  line-height: 1.35;
+  font-weight: 600;
+}
+nav.home-menu a { text-decoration: none; }
+nav.home-menu a:hover { text-decoration: underline; }
+header.home-head form.signout { padding: 0; margin: 0; }
+header.home-head form.signout button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.3rem;
+  padding: 0.12rem 0.55rem;
+  cursor: pointer;
+}
+.tug-banner-frame {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0.28rem;
+  background: #fff;
+  border-radius: 0.45rem;
+  line-height: 0;
+}
+img.tug-banner {
+  display: block;
+  height: 5.4rem;
+  width: auto;
+  max-width: min(20rem, 40vw);
+  object-fit: contain;
+}
 section.graph, section.board, section.lights, section.home-graphs, main.page, main.login { padding: 0.75rem 1rem 0; }
 section.home-graphs { max-width: 100%; }
 nav.groups { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; margin: 0.25rem 0 0.5rem; }
@@ -256,10 +317,28 @@ form.target-row, p.nested-check { overflow-wrap: anywhere; }
 p.nested-check { margin: 0.15rem 0 0.15rem 1rem; }
 textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; font-size: 0.85rem; }
 @media (max-width: 40rem) {
+  header.home-head { padding: 0.55rem 0.75rem 0.65rem; }
+  header.home-head ol.status { font-size: 1.08rem; }
+  nav.home-menu { font-size: 1.08rem; }
+  .home-head-bar {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  nav.home-menu { flex: 1 1 12rem; }
+  .tug-banner-frame {
+    margin-left: auto;
+    max-width: 100%;
+  }
+  img.tug-banner {
+    height: auto;
+    width: min(100%, 14rem);
+    max-width: 100%;
+  }
   main.page section { padding: 0.6rem 0.7rem; }
   form label { margin: 0.4rem 0; }
   input, select, textarea, button { width: 100%; }
   input[type="checkbox"] { width: auto; }
+  header.home-head form.signout button { width: auto; }
   a.light { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
   li.lamp-row { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
   nav.ranges a, nav.groups a, nav.config-sections a { display: inline-block; margin: 0.15rem 0.5rem 0.15rem 0; }

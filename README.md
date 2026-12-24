@@ -28,9 +28,10 @@ the HTTP server, and stays running, so Compose leaves the container up.
 The first boot writes a blank `/config/config.json`. The next boot
 reuses that file. Metric storage is ephemeral until the config sets
 `storagePath`. A set path is created on boot and kept across restarts.
-The home page starts with one traffic light per target, then the
-status line, then the homepage graphs. Host stats and
-Starlink dishes stay tiles under the lights. With no `homeGraphs`
+The home page starts with a header that holds the status line, the
+menu, and the tug banner, then one traffic light per target, then
+the homepage graphs. Host stats and Starlink dishes stay tiles
+under the lights. With no `homeGraphs`
 groups, those graphs are the uplink and bandwidth graphs. With
 groups configured, the selected group replaces them. A visit can
 choose another group with `?group=`. A light opens

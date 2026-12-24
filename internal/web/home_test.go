@@ -23,7 +23,7 @@ import (
 )
 
 func TestHome(t *testing.T) {
-	t.Run("home: the first content region is the per-target traffic lights", func(t *testing.T) {
+	t.Run("home: the top header holds status, menu, and the tug banner", func(t *testing.T) {
 		_, h := wireframe(t)
 		body := mustOK(t, h, "/")
 		main := strings.Index(body, "<main>")
@@ -31,13 +31,22 @@ func TestHome(t *testing.T) {
 			t.Fatal("no main")
 		}
 		rest := strings.TrimSpace(body[main+len("<main>"):])
-		if !strings.HasPrefix(rest, `<section class="lights" id="lights"`) {
+		if !strings.HasPrefix(rest, `<header class="home-head" id="home-head"`) {
 			t.Fatalf("first region %q", rest[:min(120, len(rest))])
 		}
 		statusAt := strings.Index(body, `<ol class="status" id="status"`)
+		menuAt := strings.Index(body, `id="menu"`)
+		bannerAt := strings.Index(body, `src="/static/tug-banner.jpg"`)
 		lightsAt := strings.Index(body, `id="lights"`)
-		if lightsAt < 0 || statusAt < 0 || lightsAt > statusAt {
-			t.Fatal("status bar is not below the lights")
+		if statusAt < 0 || menuAt < 0 || bannerAt < 0 || lightsAt < 0 || statusAt >= menuAt || menuAt >= bannerAt || bannerAt >= lightsAt {
+			t.Fatal("status, menu, and tug banner are not above the lights")
+		}
+		if !strings.Contains(body, `href="/logs"`) || !strings.Contains(body, `href="/config"`) || !strings.Contains(body, `href="/probe"`) {
+			t.Fatal("home menu links missing")
+		}
+		code, banner := get(t, h, "/static/tug-banner.jpg")
+		if code != 200 || len(banner) < 100 || banner[0] != 0xff || banner[1] != 0xd8 {
+			t.Fatalf("tug banner %d len %d", code, len(banner))
 		}
 		if strings.Count(body, `<ol class="status"`) != 1 {
 			t.Fatalf("status lists %d", strings.Count(body, `<ol class="status"`))
@@ -96,11 +105,11 @@ func TestHome(t *testing.T) {
 		}
 	})
 
-	t.Run("home: regions follow lights, status bar, uplink graph, bandwidth graph", func(t *testing.T) {
+	t.Run("home: regions follow header, lights, uplink graph, bandwidth graph", func(t *testing.T) {
 		_, h := wireframe(t)
 		body := mustOK(t, h, "/")
 		prev := -1
-		for _, id := range []string{"lights", "status", "uplink", "bandwidth"} {
+		for _, id := range []string{"status", "menu", "lights", "uplink", "bandwidth"} {
 			i := strings.Index(body, `id="`+id+`"`)
 			if i < 0 || i <= prev {
 				t.Fatalf("region %s at %d after %d", id, i, prev)
