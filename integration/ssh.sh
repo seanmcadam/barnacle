@@ -73,7 +73,9 @@ install_key() {
 apk add --no-cache curl >/dev/null
 body='{"name":"pc","address":"sshd","port":22,"user":"barnacle","login":"admin","password":"ci-install-secret","keyId":"ci","profile":"linux","smart":true,"save":false}'
 if [ -n "$PIN" ]; then
-  body=$(printf '%s' "$body" | sed "s/\"save\":false/\"save\":false,\"hostKey\":\"$PIN\"/")
+  # SHA256 fingerprints are base64 and may contain '/'. Splice the pin
+  # into the JSON so a sed s/// replacement cannot treat it as a delimiter.
+  body=$(printf '%s,"hostKey":"%s"}' "${body%\}}" "$PIN")
 fi
 curl -fsS \
   -H 'Content-Type: application/json' \
