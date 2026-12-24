@@ -4,7 +4,7 @@
 <section class="lights" id="lights" aria-label="Target status">
 <h2>Targets</h2>
 <ul class="lamps">
-{{range .Lights}}<li class="lamp-row{{if .Disabled}} lamp-disabled{{end}}"><a class="light light-{{.Tone}}" href="{{.Href}}" data-reason="{{.Reason}}" title="{{.Title}}" aria-label="{{.Label}}, {{.State}}, {{.Detail}}"><span class="lamp" aria-hidden="true"></span><span class="name">{{.Label}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="state">{{.State}}</span><span class="detail">{{.Detail}}</span></a>
+{{range .Lights}}<li class="lamp-row{{if .Disabled}} lamp-disabled{{end}}" data-schedule="{{.Name}}"><a class="light light-{{.Tone}}" href="{{.Href}}" data-reason="{{.Reason}}" title="{{.Title}}" aria-label="{{.Label}}, {{.State}}, {{.Detail}}" draggable="false"><span class="lamp" aria-hidden="true"></span><span class="name">{{.Label}}</span>{{if .Addr}}<span class="addr">{{.Addr}}</span>{{end}}<span class="state">{{.State}}</span><span class="detail">{{.Detail}}</span></a>
 <form class="disable-check" method="post" action="{{.ToggleHref}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="next" value="{{$.Next}}">
@@ -56,4 +56,5 @@
 {{if .Charts}}{{template "charts" .}}{{end}}
 </main>
 <script src="/static/disable.js"></script>
+<script src="/static/reorder.js"></script>
 {{template "foot" .}}{{end}}

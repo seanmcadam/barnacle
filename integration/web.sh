@@ -80,7 +80,7 @@ if [ -z "$header_at" ] || [ -z "$main_at" ] || [ "$header_at" -ge "$main_at" ]; 
   printf '%s\n' "$home" >&2
   exit 1
 fi
-for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'blackhole' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'href="https://github.com/seanmcadam/barnacle"' 'id="uplink"' 'id="bandwidth"'; do
+for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'data-schedule=' 'src="/static/reorder.js"' 'blackhole' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'href="https://github.com/seanmcadam/barnacle"' 'id="uplink"' 'id="bandwidth"'; do
   if ! printf '%s\n' "$home" | grep -q -F "$part"; then
     echo "home page missing $part" >&2
     printf '%s\n' "$home" >&2

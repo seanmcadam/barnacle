@@ -62,7 +62,9 @@ Hostnames are not looked up while the file is loaded.
 Every web UI page starts with the same header: the status bar, the menu
 on the line below it, and the tug banner on the right. The banner links
 to the Barnacle GitHub repository. One traffic light per target entry
-follows. Each light has a Disable checkbox. Checking it writes
+follows, in `targets` array order. Drag a light to rearrange those
+boxes; the new order is saved to the config file. Each light has a
+Disable checkbox. Checking it writes
 `"disabled": true` and greys that light. The same checkbox is on
 `/device/<ip>`. A pinged target is red only when
 it is down. Latency at or above that target's warn threshold, a

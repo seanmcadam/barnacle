@@ -210,6 +210,10 @@ a.light-unknown .lamp { border-radius: 50%; background: #fff; border-style: dott
 a.light-disabled { background: #d6d3d1; color: #57534e; border-color: #a8a29e; filter: grayscale(1); }
 a.light-disabled .lamp { border-radius: 50%; background: #a8a29e; border-color: #78716c; }
 li.lamp-row { display: flex; flex-direction: column; gap: 0.2rem; min-width: 10.5rem; max-width: 16rem; }
+li.lamp-row a.light { cursor: grab; }
+ul.lamps.lamps-reordering, ul.lamps.lamps-reordering a.light { cursor: grabbing; }
+li.lamp-row.lamp-dragging { opacity: 0.72; }
+li.lamp-row.lamp-dragging a.light { outline: 2px dashed #44403c; outline-offset: 2px; }
 form.disable-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin: 0; font-size: 0.75rem; color: #44403c; }
 form.disable-check label { display: inline; margin: 0; }
 form.disable-check button { font-size: 0.75rem; padding: 0.1rem 0.4rem; }

@@ -84,6 +84,7 @@ type homeView struct {
 // or the address when the entry has no name. Detail is visible text, so
 // the reason does not depend on hover or color.
 type lightView struct {
+	Name       string
 	Label      string
 	Addr       string
 	Title      string
