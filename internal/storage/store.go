@@ -87,6 +87,11 @@ type Store interface {
 	// every earlier point in the series.
 	LatestSample(ctx context.Context, series model.Series, end time.Time) (model.Sample, bool, error)
 
+	// EarliestSample returns the oldest sample in series. ok is false
+	// when the series has no sample. The read is the oldest chunk that
+	// holds a point, not every later point in the series.
+	EarliestSample(ctx context.Context, series model.Series) (model.Sample, bool, error)
+
 	// QueryRollup returns buckets of width Rollup5m or Rollup1h that
 	// overlap the time range, ordered by start.
 	QueryRollup(ctx context.Context, series model.Series, start, end time.Time, width time.Duration) ([]Rollup, error)

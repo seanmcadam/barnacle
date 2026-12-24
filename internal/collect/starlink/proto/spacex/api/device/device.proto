@@ -95,6 +95,8 @@ message DishOutage {
     INHIBIT_RF = 14;
   }
   Cause cause = 1;
+  // Nanoseconds since the GPS epoch (1980-01-06T00:00:00Z), not Unix.
+  // GPS time is 18 seconds ahead of UTC.
   int64 start_timestamp_ns = 2;
   uint64 duration_ns = 3;
   bool did_switch = 4;

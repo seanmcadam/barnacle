@@ -421,7 +421,7 @@ func (c *Collector) collectHistory(ctx context.Context, client devicepb.DeviceCl
 		if o == nil {
 			continue
 		}
-		start := time.Unix(0, o.GetStartTimestampNs()).UTC()
+		start := GPSTime(o.GetStartTimestampNs())
 		outages = append(outages, Outage{
 			Cause:    o.GetCause().String(),
 			Start:    start,

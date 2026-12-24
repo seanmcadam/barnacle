@@ -33,6 +33,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: identical labels return the same series id; different labels do not", testSeriesID},
 		{"store: a Gorilla chunk round-trips its samples", testChunkRoundTrip},
 		{"store: the newest sample is the latest point before end", testLatestSample},
+		{"store: the oldest sample is the earliest point in the series", testEarliestSample},
 		{"store: a 5-minute bucket stores that bucket's min, avg, and max", testRollup5m},
 		{"store: a 1-hour bucket stores that bucket's min, avg, and max", testRollup1h},
 		{"store: DeleteRange removes samples older than the horizon and keeps newer ones", testDeleteRange},
@@ -201,6 +202,38 @@ func testLatestSample(t *testing.T, s storage.Store) {
 		t.Fatalf("before first = %+v", before)
 	}
 	missing, ok, err := s.LatestSample(ctx, model.Series{Name: "absent"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatalf("missing series = %+v", missing)
+	}
+}
+
+func testEarliestSample(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: "target_ip", Labels: []model.Label{
+		{Name: "target", Value: "gw"},
+		{Name: "ip", Value: "192.0.2.50"},
+	}}
+	base := at(1, 0, 0)
+	samples := []model.Sample{
+		{Series: series, Time: base, Value: 1},
+		{Series: series, Time: base.Add(time.Minute), Value: 2},
+		{Series: series, Time: base.Add(3 * time.Hour), Value: 3},
+		{Series: series, Time: base.Add(6 * time.Hour), Value: 4},
+	}
+	if err := s.AppendSamples(ctx, samples); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.EarliestSample(ctx, series)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || got.Value != 1 || !got.Time.Equal(samples[0].Time) || got.Series.Name != series.Name {
+		t.Fatalf("earliest = %+v ok %v", got, ok)
+	}
+	missing, ok, err := s.EarliestSample(ctx, model.Series{Name: "absent"})
 	if err != nil {
 		t.Fatal(err)
 	}

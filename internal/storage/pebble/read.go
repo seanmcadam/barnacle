@@ -177,6 +177,29 @@ func (d *DB) LatestSample(ctx context.Context, series model.Series, end time.Tim
 	return model.Sample{Series: series, Time: instant(pt.t), Value: pt.v}, true, nil
 }
 
+// EarliestSample returns the oldest sample in series. ok is false when
+// the series has no sample. The iterator starts at the oldest chunk and
+// stops at the first chunk with a point.
+func (d *DB) EarliestSample(ctx context.Context, series model.Series) (model.Sample, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return model.Sample{}, false, err
+	}
+	if err := d.usable(); err != nil {
+		return model.Sample{}, false, err
+	}
+	id, _, found, err := d.lookupSeries(series)
+	if err != nil || !found {
+		return model.Sample{}, false, err
+	}
+	pt, ok, _, err := d.earliestPoint(id)
+	if err != nil || !ok {
+		return model.Sample{}, false, err
+	}
+	return model.Sample{Series: series, Time: instant(pt.t), Value: pt.v}, true, nil
+}
+
 // latestPoint reads backward from the newest chunk that can contain a
 // sample before end. chunks is how many chunks were decoded.
 func (d *DB) latestPoint(id uint64, end time.Time) (pt point, ok bool, chunks int, err error) {
@@ -227,6 +250,54 @@ func (d *DB) latestPoint(id uint64, end time.Time) (pt point, ok bool, chunks in
 		return point{}, false, chunks, fmt.Errorf("storage: iter: %w", err)
 	}
 	return point{}, false, chunks, nil
+}
+
+// earliestPoint reads forward from the oldest chunk. chunks is how many
+// chunks were decoded.
+func (d *DB) earliestPoint(id uint64) (pt point, ok bool, chunks int, err error) {
+	lower := idPrefix(prefixSample, id)
+	upper := prefixSuccessor(lower)
+	iter, err := d.pdb.NewIter(&pebble.IterOptions{
+		LowerBound: lower,
+		UpperBound: upper,
+	})
+	if err != nil {
+		return point{}, false, 0, fmt.Errorf("storage: iter: %w", err)
+	}
+	defer func() {
+		cerr := iter.Close()
+		if err == nil && cerr != nil {
+			err = fmt.Errorf("storage: iter: %w", cerr)
+		}
+	}()
+	for valid := iter.First(); valid; valid = iter.Next() {
+		chunks++
+		val := append([]byte(nil), iter.Value()...)
+		pts, decErr := decodeChunk(val)
+		if decErr != nil {
+			return point{}, false, chunks, decErr
+		}
+		if best, found := oldestPoint(pts); found {
+			return best, true, chunks, nil
+		}
+	}
+	if err = iter.Error(); err != nil {
+		return point{}, false, chunks, fmt.Errorf("storage: iter: %w", err)
+	}
+	return point{}, false, chunks, nil
+}
+
+// oldestPoint is the earliest point in pts.
+func oldestPoint(pts []point) (point, bool) {
+	var best point
+	found := false
+	for _, p := range pts {
+		if !found || p.t < best.t {
+			best = p
+			found = true
+		}
+	}
+	return best, found
 }
 
 // newestPoint is the latest point in pts. When unbounded is false, points

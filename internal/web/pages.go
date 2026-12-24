@@ -307,7 +307,11 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 	if err != nil {
 		return detailView{}, err
 	}
-	tile := classify(name, key, now, outages, latestAlerts(alerts), sample, fresh)
+	upSince, err := s.monitorUpSince(ctx, monitor, key)
+	if err != nil {
+		return detailView{}, err
+	}
+	tile := classify(name, key, now, outages, latestAlerts(alerts), sample, fresh, upSince)
 	if gates.gated[key] {
 		tile = upstreamTile(name, now, gates.since[key])
 	}

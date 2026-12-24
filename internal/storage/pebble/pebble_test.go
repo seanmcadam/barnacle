@@ -541,7 +541,7 @@ func TestQueryRangeExcludesOutside(t *testing.T) {
 	}
 }
 
-func TestLatestSampleReadsOneChunk(t *testing.T) {
+func TestLatestAndEarliestSampleReadOneChunk(t *testing.T) {
 	ctx := context.Background()
 	db, err := OpenFS(vfs.NewMem(), "barnacle")
 	if err != nil {
@@ -599,6 +599,19 @@ func TestLatestSampleReadsOneChunk(t *testing.T) {
 		}
 		if chunks > 2 {
 			t.Fatalf("n=%d bounded read decoded %d chunks", n, chunks)
+		}
+
+		db.mu.Lock()
+		pt, ok, chunks, err = db.earliestPoint(id)
+		db.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok || pt.v != 0 || pt.t != samples[0].Time.UnixNano() {
+			t.Fatalf("n=%d earliest point %+v ok %v", n, pt, ok)
+		}
+		if chunks > 2 {
+			t.Fatalf("n=%d decoded %d chunks; earliest-point read scaled with history", n, chunks)
 		}
 	}
 }
