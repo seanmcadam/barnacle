@@ -109,6 +109,7 @@ need "$iface" 'eth0' 'interface name'
 need "$iface" 'href="/device/192.0.2.1"' 'back link'
 need "$iface" 'Skipped because ping failed' 'interface skip message'
 need "$iface" 'id="iface-range">1d' 'default range'
+need "$iface" 'range=6h' '6h range choice'
 # Name URL opens the same interface page.
 if ! name_iface="$(curl -fsS "http://${addr}/device/blackhole/interface/eth0")"; then
   echo "named interface page fetch failed" >&2

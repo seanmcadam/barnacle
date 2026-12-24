@@ -41,6 +41,9 @@ func TestDrawingHelpers(t *testing.T) {
 		if spec.Kind != "uplink" || spec.Range != "1d" || len(spec.Series) != 1 {
 			t.Fatalf("spec %+v", spec)
 		}
+		if spec.Span != 86400 || spec.Step != 300 {
+			t.Fatalf("1d window %+v", spec)
+		}
 		if spec.YLabel != "" || spec.Dashes || spec.SpanGaps != nil {
 			t.Fatalf("graph spec gained home fields %+v", spec)
 		}

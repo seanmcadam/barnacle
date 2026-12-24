@@ -364,7 +364,7 @@ new device defaults to Status.
    first ordered group is used. A visit chooses another group with
    `?group=<id>`. That pick is not written to config. An unknown
    group falls back to the default and says so. The time range is
-   1d, 7d, 30d, or 1y, default 1d. Changing the range keeps the
+   6h, 1d, 7d, 30d, or 1y, default 1d. Changing the range keeps the
    group, and changing the group keeps the range. A graph with no
    samples in the range says so. A series with no data does not hide
    the others. Series with different units are drawn as separate
@@ -494,7 +494,7 @@ outbound bandwidth (`if_in_octets_per_second`,
 `if_out_octets_per_second`, labeled octets/s) and inbound and
 outbound errors (`if_in_errors_per_second`,
 `if_out_errors_per_second`, labeled errors/s), as two charts. The
-time range is 1d, 7d, 30d, or 1y, default 1d. The native renderer
+time range is 6h, 1d, 7d, 30d, or 1y, default 1d. The native renderer
 reads `/api/v1/query_range`. Grafana is not used on this page. The
 header shows the same light and reason as the target page, and the
 page links back to that target. When SNMP is not skipped, the page

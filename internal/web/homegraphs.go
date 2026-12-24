@@ -182,8 +182,8 @@ func homeHref(group, span string) string {
 }
 
 func homeRangeChoices(group, span string) []homeRangeChoice {
-	out := make([]homeRangeChoice, 0, 4)
-	for _, choice := range []string{"1d", "7d", "30d", "1y"} {
+	out := make([]homeRangeChoice, 0, 5)
+	for _, choice := range []string{"6h", "1d", "7d", "30d", "1y"} {
 		out = append(out, homeRangeChoice{
 			Span: choice,
 			Href: homeHref(group, choice),

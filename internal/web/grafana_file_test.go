@@ -19,7 +19,7 @@ import (
 )
 
 func TestGrafanaFile(t *testing.T) {
-	t.Run("grafana file: ranges are 1d, 7d, 30d, and 1y; inbound is an area; outbound is a line; legend has max, avg, and current", func(t *testing.T) {
+	t.Run("grafana file: ranges are 6h, 1d, 7d, 30d, and 1y; inbound is an area; outbound is a line; legend has max, avg, and current", func(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join("..", "..", "deploy", "grafana", "dashboards", "traffic.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -52,17 +52,29 @@ func TestGrafanaFile(t *testing.T) {
 		if err := json.Unmarshal(data, &doc); err != nil {
 			t.Fatal(err)
 		}
-		if doc.UID != "barnacle" || len(doc.Panels) != 8 {
+		if doc.UID != "barnacle" || len(doc.Panels) != 10 {
 			t.Fatalf("dashboard %+v panels %d", doc.UID, len(doc.Panels))
 		}
-		want := []string{"1d", "7d", "30d", "1y"}
-		for i, span := range want {
-			bw := doc.Panels[i]
-			up := doc.Panels[i+4]
-			if bw.ID != panelID("bandwidth", span) || bw.TimeFrom != span {
+		byID := map[int]int{}
+		for i, panel := range doc.Panels {
+			byID[panel.ID] = i
+		}
+		want := []string{"6h", "1d", "7d", "30d", "1y"}
+		for _, span := range want {
+			bwIdx, ok := byID[panelID("bandwidth", span)]
+			if !ok {
+				t.Fatalf("missing bandwidth panel for %s", span)
+			}
+			upIdx, ok := byID[panelID("uplink", span)]
+			if !ok {
+				t.Fatalf("missing uplink panel for %s", span)
+			}
+			bw := doc.Panels[bwIdx]
+			up := doc.Panels[upIdx]
+			if bw.TimeFrom != span {
 				t.Fatalf("bandwidth %s = id %d time %s", span, bw.ID, bw.TimeFrom)
 			}
-			if up.ID != panelID("uplink", span) || up.TimeFrom != span {
+			if up.TimeFrom != span {
 				t.Fatalf("uplink %s = id %d time %s", span, up.ID, up.TimeFrom)
 			}
 			if !hasCalc(bw.Options.Legend.Calcs, "max") || !hasCalc(bw.Options.Legend.Calcs, "mean") || !hasCalc(bw.Options.Legend.Calcs, "lastNotNull") {

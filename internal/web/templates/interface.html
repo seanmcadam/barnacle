@@ -13,6 +13,7 @@
 {{if .Skip}}<p class="note-line" id="snmp-skip">{{.Skip}}</p>{{end}}
 {{if .IfaceState}}<p class="iface-state{{if eq .IfaceState "no data"}} nodata{{end}}" id="iface-state">{{.IfaceState}}</p>{{end}}
 <nav class="ranges" id="iface-ranges">
+<a href="{{.Self}}?range=6h">6h</a>
 <a href="{{.Self}}?range=1d">1d</a>
 <a href="{{.Self}}?range=7d">7d</a>
 <a href="{{.Self}}?range=30d">30d</a>

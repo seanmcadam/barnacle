@@ -76,6 +76,26 @@
     });
   }
 
+  function pad2(n) {
+    return (n < 10 ? "0" : "") + n;
+  }
+
+  // A six-hour window uses hour:minute ticks. Ranges longer than six
+  // hours use uPlot's default date and time labels.
+  function timeAxis(span) {
+    if (!(span > 0) || span > 6 * 3600) {
+      return {};
+    }
+    return {
+      values: function (u, splits) {
+        return splits.map(function (v) {
+          var d = new Date(v * 1000);
+          return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+        });
+      }
+    };
+  }
+
   function draw(el) {
     var spec;
     try {
@@ -172,7 +192,7 @@
       }
       var yLabel = spec.yLabel || (spec.kind === "bandwidth" ? "octets/s" : "ms");
       var axes = [
-        {},
+        timeAxis(spec.span),
         { label: yLabel, size: 72 }
       ];
       if (loss) {
@@ -183,6 +203,9 @@
         height: 180,
         series: series,
         axes: axes,
+        scales: {
+          x: { time: true, min: start, max: end }
+        },
         legend: { show: true }
       };
       var bands = [];

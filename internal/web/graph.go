@@ -278,7 +278,7 @@ func pageRange(r *http.Request) string {
 		return "1d"
 	}
 	switch r.URL.Query().Get("range") {
-	case "7d", "30d", "1y":
+	case "6h", "7d", "30d", "1y":
 		return r.URL.Query().Get("range")
 	default:
 		return "1d"
@@ -287,7 +287,7 @@ func pageRange(r *http.Request) string {
 
 func pageRangeValue(raw string) string {
 	switch raw {
-	case "7d", "30d", "1y":
+	case "6h", "7d", "30d", "1y":
 		return raw
 	default:
 		return "1d"
@@ -296,6 +296,10 @@ func pageRangeValue(raw string) string {
 
 func rangeWindow(span string) (time.Duration, time.Duration) {
 	switch span {
+	case "6h":
+		// Six hours is shorter than a day, so query_range returns the
+		// stored samples. A one-minute step keeps that raw path.
+		return 6 * time.Hour, time.Minute
 	case "7d":
 		return 7 * 24 * time.Hour, time.Hour
 	case "30d":
@@ -313,6 +317,11 @@ func panelID(kind, span string) int {
 		base = 5
 	}
 	switch span {
+	case "6h":
+		if kind == "uplink" {
+			return 10
+		}
+		return 9
 	case "7d":
 		return base + 1
 	case "30d":
@@ -331,6 +340,8 @@ func grafanaSolo(g config.Grafana, kind, span string) string {
 	}
 	from := "now-1d"
 	switch span {
+	case "6h":
+		from = "now-6h"
 	case "7d":
 		from = "now-7d"
 	case "30d":
