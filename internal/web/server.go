@@ -369,7 +369,15 @@ func (s *Server) renderStatus(w http.ResponseWriter, status int, name string, da
 }
 
 func (s *Server) favicon(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNoContent)
+	b, err := assets.ReadFile("static/favicon.ico")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/x-icon")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b)
 }
 
 func (s *Server) logf(format string, args ...any) {
