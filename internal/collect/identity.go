@@ -12,9 +12,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"strings"
 
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/netutil"
 )
 
 // HostIdentity is the canonical IP of the local host collector.
@@ -30,15 +30,7 @@ type LookupIP func(ctx context.Context, network, host string) ([]net.IP, error)
 // literal, including host:port and a bracketed IPv6 address. A hostname
 // returns empty.
 func LiteralIdentity(address string) string {
-	host := hostOf(address)
-	if host == "" {
-		return ""
-	}
-	ip, err := model.CanonicalIP(host)
-	if err != nil {
-		return ""
-	}
-	return ip
+	return netutil.Literal(address)
 }
 
 // ResolveIdentity turns address into the canonical target key.
@@ -49,7 +41,7 @@ func ResolveIdentity(ctx context.Context, address string, lookup LookupIP) (stri
 	if ip := LiteralIdentity(address); ip != "" {
 		return ip, nil
 	}
-	host := hostOf(address)
+	host := netutil.Host(address)
 	if host == "" {
 		return "", fmt.Errorf("collect: identity %q", address)
 	}
@@ -84,17 +76,6 @@ func URLIdentity(raw string) string {
 		return ""
 	}
 	return u.Hostname()
-}
-
-func hostOf(address string) string {
-	address = strings.TrimSpace(address)
-	if address == "" {
-		return ""
-	}
-	if host, _, err := net.SplitHostPort(address); err == nil {
-		return host
-	}
-	return strings.Trim(address, "[]")
 }
 
 // StoreKey is the outage and alert identity of c. An empty Identity

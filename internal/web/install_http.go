@@ -20,6 +20,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/preflight"
+	"github.com/seanmcadam/barnacle/internal/secret"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -53,7 +54,7 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 	}
 	form, password, err := decodeInstall(r)
 	if err != nil {
-		wipeBytes(password)
+		secret.Wipe(password)
 		msg := err.Error()
 		if msg == "" || strings.Contains(strings.ToLower(msg), "password") {
 			msg = "the install form could not be read"
@@ -61,7 +62,7 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 		s.installError(w, r, http.StatusBadRequest, form, msg)
 		return
 	}
-	defer wipeBytes(password)
+	defer secret.Wipe(password)
 	if err := s.guardInstall(r); err != nil {
 		s.installError(w, r, http.StatusForbidden, form, err.Error())
 		return
@@ -295,8 +296,7 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 		password = []byte(raw.Password)
 		raw.Password = ""
 	} else {
-		r.Body = http.MaxBytesReader(nil, r.Body, maxFormBytes)
-		if err := r.ParseForm(); err != nil {
+		if err := parseForm(nil, r, maxFormBytes); err != nil {
 			return form, nil, err
 		}
 		form.Name = r.FormValue("name")
@@ -332,11 +332,11 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 	form.User = strings.TrimSpace(form.User)
 	form.HostKey = strings.TrimSpace(form.HostKey)
 	if err := validSSHForm(form.Name, form.Address, form.User, form.Port); err != nil {
-		wipeBytes(password)
+		secret.Wipe(password)
 		return form, nil, err
 	}
 	if len(password) > 1024 {
-		wipeBytes(password)
+		secret.Wipe(password)
 		return form, nil, errors.New("ssh: password rejected")
 	}
 	return form, password, nil
@@ -365,11 +365,5 @@ func installLog(err error) string {
 		return "windows is not supported"
 	default:
 		return "failed"
-	}
-}
-
-func wipeBytes(b []byte) {
-	for i := range b {
-		b[i] = 0
 	}
 }

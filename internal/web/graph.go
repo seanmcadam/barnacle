@@ -9,7 +9,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"html"
 	"html/template"
 	"io"
@@ -138,31 +137,21 @@ func draw(kind, title, span, renderer string, grafana config.Grafana, series []s
 	if len(series) == 0 {
 		return ""
 	}
-	key := seriesKey(series)
 	var inner string
 	if renderer == config.RendererGrafana {
 		inner = `<iframe class="grafana" title="` + html.EscapeString(title) + `" src="` + html.EscapeString(grafanaSolo(grafana, kind, span)) + `"></iframe>`
 	} else {
-		inner = `<div class="chart" data-chart="` + html.EscapeString(string(chartJSON(kind, span, series))) + `"></div>`
+		raw, err := marshalChart(chartSpecOf(kind, span, series))
+		if err != nil {
+			raw = []byte("{}")
+		}
+		inner = chartInner(raw)
 	}
-	return template.HTML(`<div class="drawing" data-series="` + html.EscapeString(key) + `">` + inner + `</div>`)
+	return drawingWrap(series, inner)
 }
 
 func chartJSON(kind, span string, series []seriesView) []byte {
-	window, step := rangeWindow(span)
-	spec := chartSpec{
-		Kind:  kind,
-		Range: span,
-		Span:  int64(window / time.Second),
-		Step:  int64(step / time.Second),
-	}
-	for _, item := range series {
-		spec.Series = append(spec.Series, chartSeries{
-			Label: item.Legend, Query: item.Query, Role: item.Role, Target: item.Target,
-			Stroke: item.Stroke, Style: item.Style, Dash: item.Dash,
-		})
-	}
-	raw, err := json.Marshal(spec)
+	raw, err := marshalChart(chartSpecOf(kind, span, series))
 	if err != nil {
 		return []byte("{}")
 	}

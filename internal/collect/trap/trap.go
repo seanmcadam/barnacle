@@ -26,6 +26,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect/listen"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/netutil"
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
 
@@ -293,7 +294,7 @@ func (r *Receiver) ingest(ctx context.Context, payload []byte, addr net.Addr) er
 	}
 	now := r.now()
 	source := ""
-	if ip := ipOf(addr); ip != nil {
+	if ip := netutil.IPFromAddr(addr); ip != nil {
 		source = ip.String()
 	}
 	binds := make([]model.VarBind, len(decoded.VarBinds))
@@ -362,27 +363,13 @@ func (r *Receiver) resolve(ctx context.Context, devices []Device) map[string][]n
 
 func candidates(addr net.Addr, agent string) []net.IP {
 	var out []net.IP
-	if ip := ipOf(addr); ip != nil {
+	if ip := netutil.IPFromAddr(addr); ip != nil {
 		out = append(out, ip)
 	}
 	if ip := net.ParseIP(agent); ip != nil {
 		out = append(out, ip)
 	}
 	return out
-}
-
-func ipOf(addr net.Addr) net.IP {
-	if addr == nil {
-		return nil
-	}
-	if u, ok := addr.(*net.UDPAddr); ok {
-		return u.IP
-	}
-	host, _, err := net.SplitHostPort(addr.String())
-	if err != nil {
-		return net.ParseIP(addr.String())
-	}
-	return net.ParseIP(host)
 }
 
 func (r *Receiver) now() time.Time {

@@ -402,12 +402,7 @@ func promFail(w http.ResponseWriter, err error) {
 }
 
 func promOK(w http.ResponseWriter, data any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(map[string]any{"status": "success", "data": data})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "success", "data": data})
 }
 
 func sortedKeys(set map[string]struct{}) []string {

@@ -314,8 +314,7 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 		}
 		_, form.fromSet = raw["from"]
 	} else {
-		r.Body = http.MaxBytesReader(nil, r.Body, maxFormBytes)
-		if err := r.ParseForm(); err != nil {
+		if err := parseForm(nil, r, maxFormBytes); err != nil {
 			return form, err
 		}
 		form.Name = r.FormValue("name")

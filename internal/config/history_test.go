@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/seanmcadam/barnacle/internal/fsutil"
 )
 
 func TestHistory(t *testing.T) {
@@ -132,10 +134,10 @@ func TestHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		prevFile := syncFile
-		t.Cleanup(func() { syncFile = prevFile })
+		prevFile := fsutil.SyncFile
+		t.Cleanup(func() { fsutil.SyncFile = prevFile })
 		saveFailed := errors.New("config save failed")
-		syncFile = func(f *os.File) error {
+		fsutil.SyncFile = func(f *os.File) error {
 			if filepath.Dir(f.Name()) == dir {
 				return saveFailed
 			}

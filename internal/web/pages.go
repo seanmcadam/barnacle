@@ -252,8 +252,7 @@ func (s *Server) loginGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
-	if err := r.ParseForm(); err != nil {
+	if err := parseForm(w, r, maxFormBytes); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}

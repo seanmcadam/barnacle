@@ -24,6 +24,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect/listen"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/netutil"
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
 
@@ -357,7 +358,7 @@ func (r *Receiver) serveConn(ctx context.Context, conn listen.Conn) {
 		}
 		if err != nil {
 			if isTimeout(err) {
-				r.logf("syslog tcp: idle timeout from %s", hostOf(remote))
+				r.logf("syslog tcp: idle timeout from %s", netutil.HostFromAddr(remote))
 				return
 			}
 			if err == io.EOF {
@@ -474,7 +475,7 @@ func (r *Receiver) ingest(ctx context.Context, payload []byte, remote net.Addr) 
 		return err
 	}
 	if msg.Host == "" {
-		msg.Host = hostOf(remote)
+		msg.Host = netutil.HostFromAddr(remote)
 	}
 	event := model.LogEvent{
 		Time:     msg.Time,
@@ -539,17 +540,6 @@ func (r *Receiver) logf(format string, args ...any) {
 	if r.Log != nil {
 		r.Log.Printf(format, args...)
 	}
-}
-
-func hostOf(addr net.Addr) string {
-	if addr == nil {
-		return ""
-	}
-	host, _, err := net.SplitHostPort(addr.String())
-	if err != nil {
-		return addr.String()
-	}
-	return host
 }
 
 func isTimeout(err error) bool {

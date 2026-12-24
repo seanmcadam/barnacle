@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/seanmcadam/barnacle/internal/secret"
 )
 
 // ErrSudo means sudo -S did not accept the command. The password is not
@@ -51,7 +53,7 @@ type InstallResult struct {
 // a sudoers drop-in for smartctl. The same line is not appended twice.
 // Windows returns ErrWindows and does not dial.
 func Install(ctx context.Context, runner PasswordRunner, req InstallRequest) (result InstallResult, err error) {
-	defer wipe(req.Password)
+	defer secret.Wipe(req.Password)
 	if runner == nil {
 		return InstallResult{}, errors.New("ssh: no password runner")
 	}
@@ -84,7 +86,7 @@ func Install(ctx context.Context, runner PasswordRunner, req InstallRequest) (re
 	}
 	defer func() {
 		for i := range commands {
-			wipe(commands[i].Stdin)
+			secret.Wipe(commands[i].Stdin)
 		}
 	}()
 	port := req.Port
@@ -275,12 +277,6 @@ func safeUser(user string) error {
 		}
 	}
 	return nil
-}
-
-func wipe(b []byte) {
-	for i := range b {
-		b[i] = 0
-	}
 }
 
 func oneLine(s string) string {
