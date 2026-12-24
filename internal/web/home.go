@@ -371,7 +371,10 @@ func latestAlerts(alerts []model.Alert) map[alertKey]model.Alert {
 // Degraded is an up target whose latest fresh unreachable sample is at
 // least 1, which is a failing probe that has not reached N yet.
 // A target with no display mode is Status: a tile, and not a graph series.
-func classify(name, key string, now time.Time, outages []model.Outage, latest map[alertKey]model.Alert, sample model.Sample, fresh bool) tileView {
+// upSince is the first stored liveness sample. An up target with no
+// closed outage uses that time, so "up for" is not 0s just because the
+// target has never gone down.
+func classify(name, key string, now time.Time, outages []model.Outage, latest map[alertKey]model.Alert, sample model.Sample, fresh bool, upSince time.Time) tileView {
 	var open *model.Outage
 	var lastClose time.Time
 	var flaps []model.Outage
@@ -395,6 +398,9 @@ func classify(name, key string, now time.Time, outages []model.Outage, latest ma
 
 	reason := reasonUp
 	since := lastClose
+	if since.IsZero() {
+		since = upSince
+	}
 	switch {
 	case open != nil:
 		reason = reasonDown

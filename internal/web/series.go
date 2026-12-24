@@ -61,6 +61,47 @@ func (s *Server) latestMonitorSample(ctx context.Context, monitor config.Monitor
 	return s.latestCheckSample(ctx, device, check, model.MetricProbeFail, start, end)
 }
 
+// monitorUpSince is the first stored liveness sample for monitor.
+// classify uses it as "up since" when the target has never closed an outage.
+func (s *Server) monitorUpSince(ctx context.Context, monitor config.Monitor, key string) (time.Time, error) {
+	if key == "" {
+		return time.Time{}, nil
+	}
+	sample, ok, err := s.earliestMonitorSample(ctx, monitor, key)
+	if err != nil || !ok {
+		return time.Time{}, err
+	}
+	return sample.Time, nil
+}
+
+func (s *Server) earliestMonitorSample(ctx context.Context, monitor config.Monitor, key string) (model.Sample, bool, error) {
+	if monitor.Check == "" {
+		return s.earliestSample(ctx, key, failSeries(monitor.Kind))
+	}
+	device, check, ok := model.SplitCheckTarget(key)
+	if !ok {
+		device, check = key, monitor.Check
+	}
+	return s.earliestCheckSample(ctx, device, check, model.MetricProbeFail)
+}
+
+func (s *Server) earliestSample(ctx context.Context, target, series string) (model.Sample, bool, error) {
+	return s.store.EarliestSample(ctx, model.Series{
+		Name:   series,
+		Labels: []model.Label{{Name: labelTarget, Value: target}},
+	})
+}
+
+func (s *Server) earliestCheckSample(ctx context.Context, target, check, series string) (model.Sample, bool, error) {
+	return s.store.EarliestSample(ctx, model.Series{
+		Name: series,
+		Labels: []model.Label{
+			{Name: labelTarget, Value: target},
+			{Name: model.LabelCheck, Value: check},
+		},
+	})
+}
+
 // latestIfaceSample reads one SNMP series for a canonical IP and interface.
 func (s *Server) latestIfaceSample(ctx context.Context, target, iface, series string, start, end time.Time) (model.Sample, bool, error) {
 	sample, ok, err := s.store.LatestSample(ctx, model.Series{

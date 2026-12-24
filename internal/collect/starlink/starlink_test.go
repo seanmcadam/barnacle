@@ -61,7 +61,7 @@ func TestCollectAgainstFake(t *testing.T) {
 			UplinkThroughputBps:   []float32{4, 5, 6},
 			PowerIn:               []float32{50, 51, 52},
 			Outages: []*devicepb.DishOutage{{
-				Cause: devicepb.DishOutage_OBSTRUCTED, StartTimestampNs: time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC).UnixNano(), DurationNs: uint64(2 * time.Second),
+				Cause: devicepb.DishOutage_OBSTRUCTED, StartTimestampNs: gpsNanos(time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)), DurationNs: uint64(2 * time.Second),
 			}},
 		},
 		Map: &devicepb.DishGetObstructionMapResponse{
@@ -130,8 +130,9 @@ func TestCollectAgainstFake(t *testing.T) {
 	if gotMap.Rows != 2 || len(gotMap.SNR) != 4 {
 		t.Fatalf("map = %+v", gotMap)
 	}
-	if len(outages) != 1 || outages[0].Cause != "OBSTRUCTED" {
-		t.Fatalf("outages = %+v", outages)
+	wantStart := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+	if len(outages) != 1 || outages[0].Cause != "OBSTRUCTED" || !outages[0].Start.Equal(wantStart) {
+		t.Fatalf("outages = %+v, want start %s", outages, wantStart)
 	}
 	png, err := starlink.RenderMapPNG(mustBlob(t, res.Blobs, model.BlobStarlinkMap))
 	if err != nil || len(png) < 8 || string(png[:8]) != "\x89PNG\r\n\x1a\n" {
@@ -294,6 +295,15 @@ func countSeries(samples []model.Sample, name string) int {
 		}
 	}
 	return n
+}
+
+// gpsNanos is the dish encoding of t: nanoseconds since the GPS epoch,
+// with GPS time 18 seconds ahead of UTC.
+func gpsNanos(t time.Time) int64 {
+	const gpsEpochUnix = 315964800
+	const gpsLeapSeconds = 18
+	gpsSec := t.Unix() - gpsEpochUnix + gpsLeapSeconds
+	return gpsSec*1_000_000_000 + int64(t.Nanosecond())
 }
 
 func mustBlob(t *testing.T, blobs []model.Blob, kind string) []byte {

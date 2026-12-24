@@ -330,6 +330,76 @@ func TestStarlinkObstructionPNG(t *testing.T) {
 	}
 }
 
+func TestStarlinkDeviceSinceAndOutageTime(t *testing.T) {
+	now := time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC)
+	first := now.Add(-3 * time.Hour)
+	f := newFixture(t, now)
+	f.cfg.Starlink = []config.StarlinkDish{{
+		Name: "starlink", Address: "192.168.100.1:9200", Display: config.DisplayStatus,
+		DownAfter: 3, UpAfter: 2, Timeout: "5s",
+		StatusInterval: "15s", HistoryInterval: "5m", MapInterval: "1h",
+	}}
+	f.metric(t, "starlink", model.MetricProbeFail, first, 0)
+	f.metric(t, "starlink", model.MetricProbeFail, now, 0)
+	f.metric(t, "starlink", model.MetricStarlinkUptimeS, now, 325991)
+	f.metric(t, "starlink", seriesUnreachable, now, 0)
+	outages, err := json.Marshal([]map[string]any{{
+		"cause": "NO_PINGS", "start": time.Date(2026, 12, 23, 10, 38, 4, 0, time.UTC), "duration": "880.076164ms",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.PutBlob(context.Background(), model.Blob{
+		Target: "192.168.100.1", Kind: model.BlobStarlinkOutages, Time: now, Data: outages,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := f.handler(t)
+	body := mustOK(t, h, "/device/starlink")
+	if strings.Contains(body, "up for 0s") {
+		t.Fatalf("never-down starlink showed up for 0s\n%s", body)
+	}
+	if !strings.Contains(body, `<p class="since">up for 3h</p>`) {
+		t.Fatalf("since line\n%s", body)
+	}
+	if !strings.Contains(body, "2026 12 23 (Wed) 10:38:04") {
+		t.Fatalf("dish outage start\n%s", body)
+	}
+	home := mustOK(t, h, "/")
+	if !strings.Contains(home, "up for 3h") {
+		t.Fatalf("home tile since\n%s", home)
+	}
+
+	f.outage(t, model.Outage{
+		Target: "starlink",
+		Start:  now.Add(-2 * time.Hour),
+		End:    now.Add(-time.Hour),
+	})
+	recovered := mustOK(t, f.handler(t), "/device/starlink")
+	if !strings.Contains(recovered, `<p class="since">up for 1h</p>`) {
+		t.Fatalf("recovered since should follow the last close\n%s", recovered)
+	}
+}
+
+func TestClassifyUpSince(t *testing.T) {
+	now := time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC)
+	sample := model.Sample{Time: now, Value: 0}
+	got := classify("starlink", "192.168.100.1", now, nil, nil, sample, true, now.Add(-3*time.Hour))
+	if got.Since != "up for 3h" {
+		t.Fatalf("never down = %q", got.Since)
+	}
+	closed := []model.Outage{{
+		Target: "192.168.100.1",
+		Start:  now.Add(-2 * time.Hour),
+		End:    now.Add(-time.Hour),
+	}}
+	got = classify("starlink", "192.168.100.1", now, closed, nil, sample, true, now.Add(-3*time.Hour))
+	if got.Since != "up for 1h" {
+		t.Fatalf("after recovery = %q", got.Since)
+	}
+}
+
 func TestNewRejects(t *testing.T) {
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("nil store accepted")

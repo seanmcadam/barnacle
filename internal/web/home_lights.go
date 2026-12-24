@@ -404,7 +404,11 @@ func (s *Server) sideTiles(ctx context.Context, cfg config.Config, now, sampleSt
 		if !fresh {
 			ok = false
 		}
-		tile := classify(monitor.Name, key, now, outages, latest, sample, fresh)
+		upSince, err := s.monitorUpSince(ctx, monitor, key)
+		if err != nil {
+			return nil, false, err
+		}
+		tile := classify(monitor.Name, key, now, outages, latest, sample, fresh, upSince)
 		shown := monitor.Address
 		if key != "" {
 			shown = key
