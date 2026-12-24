@@ -12,9 +12,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/secret"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -59,6 +59,7 @@ var _ PasswordRunner = ClientPassword{}
 // ErrAuth means the server refused the password. Neither error includes
 // the password. The caller's stored pin is not modified here.
 func (ClientPassword) Run(ctx context.Context, dial PasswordDial, commands []Command) (Result, error) {
+	defer secret.Wipe(dial.Password)
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -71,88 +72,38 @@ func (ClientPassword) Run(ctx context.Context, dial PasswordDial, commands []Com
 	}
 	var presented gossh.PublicKey
 	cfg := &gossh.ClientConfig{
-		User: dial.User,
-		Auth: []gossh.AuthMethod{gossh.Password(string(dial.Password))},
-		HostKeyCallback: func(_ string, _ net.Addr, key gossh.PublicKey) error {
-			presented = key
-			_, err := Pin(dial.Pinned, key)
-			return err
-		},
-		Timeout: timeout,
+		User:            dial.User,
+		Auth:            []gossh.AuthMethod{gossh.Password(string(dial.Password))},
+		HostKeyCallback: hostKeyCallback(dial.Pinned, &presented),
+		Timeout:         timeout,
 	}
-	addr := net.JoinHostPort(dial.Address, fmt.Sprintf("%d", dial.Port))
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	conn, addr, err := dialSSH(ctx, dial.Address, dial.Port, timeout)
 	if err != nil {
 		return Result{}, fmt.Errorf("ssh: dial %s: %w", addr, scrubError(err, dial.Password))
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
-	cconn, chans, reqs, err := gossh.NewClientConn(conn, addr, cfg)
-	fp := ""
-	if presented != nil {
-		fp = gossh.FingerprintSHA256(presented)
-	}
+	client, fp, err := handshakeSSH(conn, addr, cfg, &presented)
 	if err != nil {
-		_ = conn.Close()
-		if errors.Is(err, ErrHostKey) {
-			return Result{HostKey: fp}, ErrHostKey
-		}
-		if errors.Is(err, ErrUnconfirmed) {
-			return Result{HostKey: fp}, ErrUnconfirmed
+		if res, mapped, ok := hostKeyFailure(fp, err); ok {
+			return res, mapped
 		}
 		if authFailed(err) {
 			return Result{HostKey: fp}, ErrAuth
 		}
 		return Result{HostKey: fp}, fmt.Errorf("ssh: %s", scrub(err.Error(), dial.Password))
 	}
-	client := gossh.NewClient(cconn, chans, reqs)
 	defer func() { _ = client.Close() }()
 	res := Result{HostKey: fp}
 	for _, cmd := range commands {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		out, runErr := combinedStdin(ctx, client, cmd.Text, cmd.Stdin)
+		out, runErr := runSession(ctx, client, cmd.Text, cmd.Stdin, true)
 		if runErr != nil {
 			runErr = fmt.Errorf("%s", scrub(runErr.Error(), dial.Password))
 		}
 		res.Commands = append(res.Commands, CommandResult{Output: scrubBytes(out, dial.Password), Err: runErr})
 	}
 	return res, nil
-}
-
-func combinedStdin(ctx context.Context, client *gossh.Client, cmd string, stdin []byte) ([]byte, error) {
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = session.Close() }()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = session.Close()
-		case <-done:
-		}
-	}()
-	if len(stdin) > 0 {
-		session.Stdin = bytes.NewReader(stdin)
-	}
-	var buf limited
-	buf.max = maxOutput
-	session.Stdout = &buf
-	session.Stderr = &buf
-	runErr := session.Run(cmd)
-	if errors.Is(buf.err, errOutput) {
-		return buf.buf.Bytes(), errOutput
-	}
-	if ctx.Err() != nil {
-		return buf.buf.Bytes(), ctx.Err()
-	}
-	return buf.buf.Bytes(), runErr
 }
 
 func authFailed(err error) bool {

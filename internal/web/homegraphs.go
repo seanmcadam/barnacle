@@ -9,7 +9,7 @@ package web
 
 import (
 	"context"
-	"encoding/json"
+	"html"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -482,18 +482,15 @@ func homeDrawing(span, unit string, series []seriesView) template.HTML {
 	if len(series) == 0 {
 		return ""
 	}
-	raw := chartJSON("home", span, series)
-	spec := chartSpec{}
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		return ""
-	}
+	spec := chartSpecOf("home", span, series)
 	spec.YLabel = unit
 	gaps := false
 	spec.SpanGaps = &gaps
 	spec.Dashes = true
-	encoded, err := json.Marshal(spec)
+	encoded, err := marshalChart(spec)
 	if err != nil {
 		return ""
 	}
-	return template.HTML(`<div class="drawing" data-series="` + template.HTMLEscapeString(seriesKey(series)) + `"><p class="unit">` + template.HTMLEscapeString(unit) + `</p><div class="chart" data-chart="` + template.HTMLEscapeString(string(encoded)) + `"></div></div>`)
+	inner := `<p class="unit">` + html.EscapeString(unit) + `</p>` + chartInner(encoded)
+	return drawingWrap(series, inner)
 }

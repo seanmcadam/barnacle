@@ -49,6 +49,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/seanmcadam/barnacle/internal/fsutil"
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
@@ -2549,64 +2550,8 @@ func decodeObject(data []byte, dest any) error {
 	return nil
 }
 
-// syncFile and syncDir make an atomic replace durable across power loss.
-// syncFile runs on the temporary file before it is closed and renamed.
-// syncDir runs on the parent directory after the rename. Tests replace
-// them to record that order and to inject errors.
-var (
-	syncFile = func(f *os.File) error { return f.Sync() }
-	syncDir  = fsyncDir
-)
-
-func fsyncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	syncErr := d.Sync()
-	closeErr := d.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
-}
-
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
-	if err != nil {
-		return saveErr(path, err)
-	}
-	tmpName := tmp.Name()
-	done := false
-	defer func() {
-		if !done {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return saveErr(path, err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return saveErr(path, err)
-	}
-	if err := syncFile(tmp); err != nil {
-		_ = tmp.Close()
-		return saveErr(path, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return saveErr(path, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return saveErr(path, err)
-	}
-	done = true
-	if err := syncDir(dir); err != nil {
-		return saveErr(path, err)
-	}
-	if err := os.Chmod(path, mode); err != nil {
+	if err := fsutil.WriteAtomic(path, data, mode, ".config-*.tmp"); err != nil {
 		return saveErr(path, err)
 	}
 	return nil

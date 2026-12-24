@@ -10,10 +10,9 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"strings"
 
-	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/netutil"
 )
 
 // legacyConfig is the on-disk document plus the v0.2.0 top-level checks
@@ -183,15 +182,11 @@ func unitKey(address string) string {
 	if address == "" {
 		return ""
 	}
-	if ip, ok := canonicalLiteral(address); ok {
+	if ip, ok := netutil.CanonicalOK(address); ok {
 		return "ip:" + ip
 	}
-	host := address
-	if h, _, err := net.SplitHostPort(address); err == nil && h != "" {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if ip, ok := canonicalLiteral(host); ok {
+	host := netutil.HostKeepPortHost(address)
+	if ip, ok := netutil.CanonicalOK(host); ok {
 		return "ip:" + ip
 	}
 	host = strings.TrimSuffix(host, ".")
@@ -206,26 +201,14 @@ func unitKey(address string) string {
 // still unresolved.
 func canonicalAddress(address string) string {
 	address = strings.TrimSpace(address)
-	if ip, ok := canonicalLiteral(address); ok {
+	if ip, ok := netutil.CanonicalOK(address); ok {
 		return ip
 	}
-	host := address
-	if h, _, err := net.SplitHostPort(address); err == nil && h != "" {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	if ip, ok := canonicalLiteral(host); ok {
+	host := netutil.HostKeepPortHost(address)
+	if ip, ok := netutil.CanonicalOK(host); ok {
 		return ip
 	}
 	return strings.TrimSuffix(host, ".")
-}
-
-func canonicalLiteral(address string) (string, bool) {
-	ip, err := model.CanonicalIP(strings.TrimSpace(address))
-	if err != nil {
-		return "", false
-	}
-	return ip, true
 }
 
 // legacyChecksField reports whether data is a JSON object with a top-level

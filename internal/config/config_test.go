@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/seanmcadam/barnacle/internal/fsutil"
 	"github.com/seanmcadam/barnacle/internal/testutil"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
@@ -836,8 +837,8 @@ func assertCallerUntouched(t *testing.T, cfg Config, snmp *SNMP, sshCfg *SSH, sm
 }
 
 func TestWriteAtomicSyncsBeforeAndAfterRename(t *testing.T) {
-	prevFile, prevDir := syncFile, syncDir
-	restore := func() { syncFile, syncDir = prevFile, prevDir }
+	prevFile, prevDir := fsutil.SyncFile, fsutil.SyncDir
+	restore := func() { fsutil.SyncFile, fsutil.SyncDir = prevFile, prevDir }
 
 	t.Run("syncs the temp file before rename and the directory after", func(t *testing.T) {
 		t.Cleanup(restore)
@@ -858,7 +859,7 @@ func TestWriteAtomicSyncsBeforeAndAfterRename(t *testing.T) {
 			t.Fatal(err)
 		}
 		var order []string
-		syncFile = func(f *os.File) error {
+		fsutil.SyncFile = func(f *os.File) error {
 			order = append(order, "file")
 			got, err := os.ReadFile(path)
 			if err != nil {
@@ -869,7 +870,7 @@ func TestWriteAtomicSyncsBeforeAndAfterRename(t *testing.T) {
 			}
 			return prevFile(f)
 		}
-		syncDir = func(parent string) error {
+		fsutil.SyncDir = func(parent string) error {
 			order = append(order, "dir")
 			if parent != dir {
 				t.Fatalf("parent = %s", parent)
@@ -909,8 +910,8 @@ func TestWriteAtomicSyncsBeforeAndAfterRename(t *testing.T) {
 			t.Fatal(err)
 		}
 		syncFailed := errors.New("file sync failed")
-		syncFile = func(*os.File) error { return syncFailed }
-		syncDir = func(string) error {
+		fsutil.SyncFile = func(*os.File) error { return syncFailed }
+		fsutil.SyncDir = func(string) error {
 			t.Fatal("directory sync ran after a file sync error")
 			return nil
 		}
@@ -933,8 +934,8 @@ func TestWriteAtomicSyncsBeforeAndAfterRename(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.json")
 		syncFailed := errors.New("dir sync failed")
-		syncFile = prevFile
-		syncDir = func(string) error { return syncFailed }
+		fsutil.SyncFile = prevFile
+		fsutil.SyncDir = func(string) error { return syncFailed }
 		cfg := Default()
 		cfg.Timezone = "UTC"
 		err := Save(path, cfg)

@@ -12,7 +12,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
@@ -78,81 +77,32 @@ func (ClientRunner) Run(ctx context.Context, dial Dial, commands []string) (Resu
 	}
 	var presented gossh.PublicKey
 	cfg := &gossh.ClientConfig{
-		User: dial.User,
-		Auth: []gossh.AuthMethod{gossh.PublicKeys(dial.Signer)},
-		HostKeyCallback: func(_ string, _ net.Addr, key gossh.PublicKey) error {
-			presented = key
-			_, err := Pin(dial.Pinned, key)
-			return err
-		},
-		Timeout: timeout,
+		User:            dial.User,
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(dial.Signer)},
+		HostKeyCallback: hostKeyCallback(dial.Pinned, &presented),
+		Timeout:         timeout,
 	}
-	addr := net.JoinHostPort(dial.Address, fmt.Sprintf("%d", dial.Port))
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", addr)
+	conn, addr, err := dialSSH(ctx, dial.Address, dial.Port, timeout)
 	if err != nil {
 		return Result{}, fmt.Errorf("ssh: dial %s: %w", addr, err)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
-	cconn, chans, reqs, err := gossh.NewClientConn(conn, addr, cfg)
-	fp := ""
-	if presented != nil {
-		fp = gossh.FingerprintSHA256(presented)
-	}
+	client, fp, err := handshakeSSH(conn, addr, cfg, &presented)
 	if err != nil {
-		_ = conn.Close()
-		if errors.Is(err, ErrHostKey) {
-			return Result{HostKey: fp}, ErrHostKey
-		}
-		if errors.Is(err, ErrUnconfirmed) {
-			return Result{HostKey: fp}, ErrUnconfirmed
+		if res, mapped, ok := hostKeyFailure(fp, err); ok {
+			return res, mapped
 		}
 		return Result{HostKey: fp}, fmt.Errorf("ssh: %w", err)
 	}
-	client := gossh.NewClient(cconn, chans, reqs)
 	defer func() { _ = client.Close() }()
 	res := Result{HostKey: fp}
 	for _, cmd := range commands {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		out, runErr := combined(ctx, client, cmd)
+		out, runErr := runSession(ctx, client, cmd, nil, false)
 		res.Commands = append(res.Commands, CommandResult{Output: out, Err: runErr})
 	}
 	return res, nil
-}
-
-func combined(ctx context.Context, client *gossh.Client, cmd string) ([]byte, error) {
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = session.Close() }()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = session.Close()
-		case <-done:
-		}
-	}()
-	var stdout, stderr limited
-	stdout.max = maxOutput
-	stderr.max = maxOutput
-	session.Stdout = &stdout
-	session.Stderr = &stderr
-	runErr := session.Run(cmd)
-	out := stdout.buf.Bytes()
-	if errors.Is(stdout.err, errOutput) || errors.Is(stderr.err, errOutput) {
-		return out, errOutput
-	}
-	if ctx.Err() != nil {
-		return out, ctx.Err()
-	}
-	return out, attachStderr(runErr, stderr.buf.Bytes())
 }
 
 // attachStderr keeps diagnostics out of the bytes parsers read.

@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/fsutil"
 	"github.com/seanmcadam/barnacle/internal/keystore"
 )
 
@@ -56,7 +57,7 @@ func (s *FS) Put(id string, privateKey []byte) error {
 	if err := os.Chmod(s.dir, 0o700); err != nil {
 		return fmt.Errorf("keystore: %w", err)
 	}
-	if err := writeFile(filepath.Join(s.dir, id), privateKey, 0o600); err != nil {
+	if err := fsutil.WriteAtomic(filepath.Join(s.dir, id), privateKey, 0o600, ".tmp-*"); err != nil {
 		return fmt.Errorf("keystore: %w", err)
 	}
 	return nil
@@ -124,64 +125,4 @@ func checkKey(id string, privateKey []byte) error {
 		return err
 	}
 	return nil
-}
-
-// syncFile and syncDir make an atomic replace durable across power loss.
-// syncFile runs on the temporary file before it is closed and renamed.
-// syncDir runs on the parent directory after the rename. Tests replace
-// them to record that order and to inject errors.
-var (
-	syncFile = func(f *os.File) error { return f.Sync() }
-	syncDir  = fsyncDir
-)
-
-func fsyncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	syncErr := d.Sync()
-	closeErr := d.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
-}
-
-func writeFile(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	done := false
-	defer func() {
-		if !done {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := syncFile(tmp); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	done = true
-	if err := syncDir(dir); err != nil {
-		return err
-	}
-	return os.Chmod(path, mode)
 }

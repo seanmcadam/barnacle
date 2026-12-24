@@ -9,7 +9,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -301,18 +300,14 @@ func ifaceSeries(legend, role, metric, key, iface string) seriesView {
 
 func ifaceDrawing(kind, span, unit string, series []seriesView) template.HTML {
 	gaps := false
-	raw := chartJSON(kind, span, series)
-	spec := chartSpec{}
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		return ""
-	}
+	spec := chartSpecOf(kind, span, series)
 	spec.YLabel = unit
 	spec.SpanGaps = &gaps
-	encoded, err := json.Marshal(spec)
+	encoded, err := marshalChart(spec)
 	if err != nil {
 		return ""
 	}
-	return template.HTML(`<div class="drawing" data-series="` + template.HTMLEscapeString(seriesKey(series)) + `"><div class="chart" data-chart="` + template.HTMLEscapeString(string(encoded)) + `"></div></div>`)
+	return drawingWrap(series, chartInner(encoded))
 }
 
 func targetHref(ref string) string {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/netutil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -1074,15 +1075,15 @@ func certPair(v url.Values) (float64, float64, bool, error) {
 }
 
 func canonicalAddressIP(address string) (string, error) {
-	return model.CanonicalIP(strings.TrimSpace(address))
+	return netutil.Canonical(address)
 }
 
 func guardTargetChange(cfg config.Config, prev config.Target, next *config.Target) error {
 	if next == nil {
 		return guardTargetRemoval(cfg, prev)
 	}
-	oldIP, oldOK := canonicalIP(prev.Address)
-	newIP, newOK := canonicalIP(next.Address)
+	oldIP, oldOK := netutil.CanonicalOK(prev.Address)
+	newIP, newOK := netutil.CanonicalOK(next.Address)
 	nameChanged := prev.ScheduleName() != next.ScheduleName()
 	addrChanged := strings.TrimSpace(prev.Address) != strings.TrimSpace(next.Address)
 	pingOff := prev.Pinged() && !next.Pinged()
@@ -1105,7 +1106,7 @@ func guardTargetChange(cfg config.Config, prev config.Target, next *config.Targe
 }
 
 func guardTargetRemoval(cfg config.Config, prev config.Target) error {
-	if ip, ok := canonicalIP(prev.Address); ok {
+	if ip, ok := netutil.CanonicalOK(prev.Address); ok {
 		if refs := dependRefs(cfg, prev.ScheduleName(), ip); len(refs) > 0 {
 			return fmt.Errorf("cannot delete %s: %s depend on %s", prev.ScheduleName(), strings.Join(refs, ", "), ip)
 		}
@@ -1122,7 +1123,7 @@ func dependRefs(cfg config.Config, self, ip string) []string {
 		if target.ScheduleName() == self {
 			continue
 		}
-		parent, ok := canonicalIP(target.DependsOn)
+		parent, ok := netutil.CanonicalOK(target.DependsOn)
 		if ok && parent == ip {
 			refs = append(refs, target.ScheduleName())
 		}
@@ -1177,14 +1178,6 @@ func seriesMatches(target config.Target, ref string) bool {
 	if err != nil {
 		return false
 	}
-	got, ok := canonicalIP(target.Address)
+	got, ok := netutil.CanonicalOK(target.Address)
 	return ok && got == want
-}
-
-func canonicalIP(address string) (string, bool) {
-	ip, err := model.CanonicalIP(strings.TrimSpace(address))
-	if err != nil {
-		return "", false
-	}
-	return ip, true
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/starlink"
 	"github.com/seanmcadam/barnacle/internal/config"
+	"github.com/seanmcadam/barnacle/internal/netutil"
 	"github.com/seanmcadam/barnacle/internal/parse"
 )
 
@@ -66,7 +67,7 @@ func (l Live) Ping(ctx context.Context, host string) (parse.Burst, error) {
 
 // Reverse looks up the PTR name. A hostname is returned unchanged.
 func (Live) Reverse(ctx context.Context, host string) (string, error) {
-	if net.ParseIP(host) == nil {
+	if !netutil.IsIP(host) {
 		return host, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, dialBudget)

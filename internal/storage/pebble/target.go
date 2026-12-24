@@ -12,6 +12,7 @@ import (
 	"fmt"
 
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/netutil"
 )
 
 // PutTargetMeta stores the display name for one canonical IP.
@@ -100,8 +101,5 @@ func canonicalStoreTarget(target string) string {
 }
 
 func canonicalIPOrKeep(value string) string {
-	if ip, err := model.CanonicalIP(value); err == nil {
-		return ip
-	}
-	return value
+	return netutil.CanonicalOrKeep(value)
 }

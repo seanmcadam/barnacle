@@ -840,8 +840,7 @@ func (s *Server) configName(r *http.Request) (string, bool, error) {
 }
 
 func (s *Server) readForm(r *http.Request) error {
-	r.Body = http.MaxBytesReader(nil, r.Body, maxUpload)
-	if err := r.ParseForm(); err != nil {
+	if err := parseForm(nil, r, maxUpload); err != nil {
 		return err
 	}
 	return checkFormCSRF(r)

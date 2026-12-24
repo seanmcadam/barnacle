@@ -16,6 +16,8 @@ import (
 	"os/exec"
 	"strconv"
 	"time"
+
+	"github.com/seanmcadam/barnacle/internal/netutil"
 )
 
 // Spec is one fping -C burst.
@@ -99,11 +101,8 @@ func (e Exec) Ping(ctx context.Context, spec Spec) ([]byte, error) {
 }
 
 func (e Exec) family(ctx context.Context, address string) (string, error) {
-	if ip := net.ParseIP(address); ip != nil {
-		if ip.To4() == nil {
-			return "-6", nil
-		}
-		return "-4", nil
+	if family, ok := netutil.Family(address); ok {
+		return family, nil
 	}
 	lookup := e.LookupIP
 	if lookup == nil {
@@ -113,30 +112,11 @@ func (e Exec) family(ctx context.Context, address string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("ping: resolve %s: %w", address, err)
 	}
-	family, ok := familyFromIPs(ips)
+	family, ok := netutil.FamilyFromIPs(ips)
 	if !ok {
 		return "", fmt.Errorf("ping: resolve %s: no addresses", address)
 	}
 	return family, nil
-}
-
-func familyFromIPs(ips []net.IP) (string, bool) {
-	has6 := false
-	for _, ip := range ips {
-		if ip == nil {
-			continue
-		}
-		if ip.To4() != nil {
-			return "-4", true
-		}
-		if ip.To16() != nil {
-			has6 = true
-		}
-	}
-	if has6 {
-		return "-6", true
-	}
-	return "", false
 }
 
 func defaultLookupIP(ctx context.Context, host string) ([]net.IP, error) {
