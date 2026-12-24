@@ -93,6 +93,55 @@ func TestHomeGraphs(t *testing.T) {
 		if !strings.Contains(body, `data-range="1d"`) {
 			t.Fatal("bad range was kept")
 		}
+		six := mustOK(t, f.handler(t), "/?range=6h")
+		if strings.Count(six, `data-range="6h"`) != 2 {
+			t.Fatalf("6h ranges\n%s", six)
+		}
+		for _, id := range []string{"uplink", "bandwidth"} {
+			section := between(six, `id="`+id+`"`, `</section>`)
+			if !strings.Contains(section, `<p class="range">6h</p>`) {
+				t.Fatalf("%s 6h range\n%s", id, section)
+			}
+			if !strings.Contains(section, `href="/?range=6h"`) {
+				t.Fatalf("%s missing 6h choice\n%s", id, section)
+			}
+		}
+		home := mustOK(t, f.handler(t), "/")
+		if !strings.Contains(home, `data-range="1d"`) {
+			t.Fatal("default range is not 1d")
+		}
+		uplink := between(home, `id="uplink"`, `</section>`)
+		sixAt := strings.Index(uplink, `href="/?range=6h"`)
+		dayAt := strings.Index(uplink, `href="/?range=1d"`)
+		if sixAt < 0 || dayAt < 0 || sixAt > dayAt {
+			t.Fatalf("6h is not first\n%s", uplink)
+		}
+	})
+}
+
+func TestGraphRangeWindow(t *testing.T) {
+	t.Run("graph: 6h is a six-hour window with a one-minute step", func(t *testing.T) {
+		window, step := rangeWindow("6h")
+		if window != 6*time.Hour || step != time.Minute {
+			t.Fatalf("6h window %s step %s", window, step)
+		}
+		if pageRangeValue("6h") != "6h" || pageRangeValue("1d") != "1d" || pageRangeValue("2h") != "1d" {
+			t.Fatalf("pageRangeValue 6h=%s 1d=%s 2h=%s", pageRangeValue("6h"), pageRangeValue("1d"), pageRangeValue("2h"))
+		}
+		if panelID("bandwidth", "6h") != 9 || panelID("uplink", "6h") != 10 {
+			t.Fatalf("6h panels bandwidth=%d uplink=%d", panelID("bandwidth", "6h"), panelID("uplink", "6h"))
+		}
+		if panelID("bandwidth", "1d") != 1 || panelID("uplink", "1d") != 5 {
+			t.Fatalf("1d panels moved bandwidth=%d uplink=%d", panelID("bandwidth", "1d"), panelID("uplink", "1d"))
+		}
+		solo := grafanaSolo(config.Grafana{URL: "http://grafana.example:3000", OrgID: 1, DashboardUID: "barnacle"}, "bandwidth", "6h")
+		if !strings.Contains(solo, "from=now-6h") || !strings.Contains(solo, "panelId=9") {
+			t.Fatalf("grafana 6h %s", solo)
+		}
+		spec := chartSpecOf("uplink", "6h", []seriesView{{Legend: "gw", Query: `ping_rtt_avg_ms{target="192.0.2.1"}`}})
+		if spec.Range != "6h" || spec.Span != int64((6*time.Hour)/time.Second) || spec.Step != int64(time.Minute/time.Second) {
+			t.Fatalf("6h spec %+v", spec)
+		}
 	})
 }
 

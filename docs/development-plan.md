@@ -271,7 +271,7 @@ Grafana is not added to the Barnacle image.
 - `detail: the graph detail page uses the same session renderer as the home page`
 - `home: Grafana unreachable falls back to native and the status bar carries a short note`
 - `home: embedding not configured falls back the same way`
-- `grafana file: ranges are 1d, 7d, 30d, and 1y; inbound is an area; outbound is a line; legend has max, avg, and current`
+- `grafana file: ranges are 6h, 1d, 7d, 30d, and 1y; inbound is an area; outbound is a line; legend has max, avg, and current`
 
 Discard counters are not in this list until the open decision accepts
 them. The rate function is the one they would call.

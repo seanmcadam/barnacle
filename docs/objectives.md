@@ -915,7 +915,7 @@ bandwidth and error series the scheduler already stores.
 
 Settled for this slice:
 
-- Time ranges are the existing 1d / 7d / 30d / 1y choices, default 1d.
+- Time ranges are the existing 6h / 1d / 7d / 30d / 1y choices, default 1d.
 - The page uses the native renderer only. Grafana, provisioning, and
   the renderer toggle stay off this page.
 - The homepage bandwidth graph is unchanged. Homepage graph groups
@@ -960,7 +960,7 @@ Settled for this slice:
   legend names the target display name (the address when unnamed),
   the interface when the series has one, and the metric. One panel
   per target is done by configuring separate graphs.
-- Time ranges are 1d, 7d, 30d, and 1y, default 1d, the same choices
+- Time ranges are 6h, 1d, 7d, 30d, and 1y, default 1d, the same choices
   as the interface page.
 - These graphs use the native renderer only and read
   `/api/v1/query_range`. Grafana is not used for them.
@@ -1254,7 +1254,7 @@ Settled for this slice:
   interface or for a recorded scan-only name, including
   `GigabitEthernet1/0/1`. Unknown targets, invalid names, and
   interfaces that are neither configured nor recorded return 404.
-- The page keeps the O2-5 native charts, 1d / 7d / 30d / 1y range,
+- The page keeps the O2-5 native charts, 6h / 1d / 7d / 30d / 1y range,
   and bandwidth plus error series. Scan samples and scheduled
   samples share those series, so both appear on the same graphs.
   The page links back to the target and to `/device/<id>/scan`.
@@ -1374,7 +1374,7 @@ These are undecided. Later work can settle them from this list.
   panel with its series overlaid. One panel per target is a config
   choice.
 - Homepage graph time-window selector, and the default range.
-  Settled in O2-6: 1d, 7d, 30d, and 1y, default 1d.
+  Settled in O2-6: 6h, 1d, 7d, 30d, and 1y, default 1d.
 - How homepage and subpage sections are chosen from each target's
   configured capabilities. Settled for the target page in O2-4:
   config keys choose ping, SNMP, traps, SSH, SMART, and each named
@@ -1422,7 +1422,7 @@ These are undecided. Later work can settle them from this list.
 - Graphing of on-demand per-interface bandwidth and errors: time
   range, native versus Grafana renderer (8.12), and whether those
   series also feed a homepage graph group. Settled in O3-7: the
-  interface page keeps the O2-5 native renderer and 1d / 7d / 30d /
+  interface page keeps the O2-5 native renderer and 6h / 1d / 7d / 30d /
   1y ranges. Homepage bandwidth graphs stay limited to configured
   interfaces.
 - Where identified vendor, model, device type, and the capability

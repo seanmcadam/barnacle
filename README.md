@@ -36,7 +36,7 @@ groups configured, the selected group replaces them. A visit can
 choose another group with `?group=`. A light opens
 `/device/<canonical-ip>`. Each configured SNMP interface on that
 page opens `/device/<canonical-ip>/interface/<name>`, which graphs
-stored bandwidth and errors for 1d, 7d, 30d, or 1y. `graphRenderer` is
+stored bandwidth and errors for 6h, 1d, 7d, 30d, or 1y. `graphRenderer` is
 `native` unless it is `grafana`. A new device is a Status target
 until `display` is `graph`.
 `barnacle version` prints the version and exits. `barnacle check`

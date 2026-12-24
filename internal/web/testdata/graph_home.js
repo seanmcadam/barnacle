@@ -18,11 +18,19 @@ if (!graphPath) {
 
 let captured = null;
 global.uPlot = function (opts, data, el) {
+  var axis = [];
+  if (opts.axes && opts.axes[0] && typeof opts.axes[0].values === "function") {
+    axis = opts.axes[0].values(null, [0, 3600]);
+  }
   captured = {
     drawn: true,
     labels: (opts.series || []).map(function (s) { return s.label || ""; }),
     dashes: (opts.series || []).map(function (s) { return s.dash || []; }),
     strokes: (opts.series || []).map(function (s) { return s.stroke || ""; }),
+    axis: axis,
+    queries: queries,
+    xMin: opts.scales && opts.scales.x ? opts.scales.x.min : null,
+    xMax: opts.scales && opts.scales.x ? opts.scales.x.max : null,
   };
   if (el) {
     el._drawn = true;
@@ -56,7 +64,9 @@ function emptyBody() {
 }
 
 let calls = 0;
-global.fetch = function () {
+const queries = [];
+global.fetch = function (url) {
+  queries.push(String(url || ""));
   calls += 1;
   if (mode === "allfail" || mode === "partial" && calls === 2 || mode === "firstfail" && calls === 1) {
     return Promise.reject(new Error("missing series"));

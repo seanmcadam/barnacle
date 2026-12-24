@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -329,6 +330,19 @@ func TestHomeGraphGroups(t *testing.T) {
 		if !strings.Contains(week, `id="home-range">7d<`) || !strings.Contains(week, "Gateway eth0") {
 			t.Fatalf("7d group page\n%s", week)
 		}
+		six := mustOK(t, f.handler(t), "/?group=interfaces&range=6h")
+		if !strings.Contains(six, `id="home-range">6h<`) || !strings.Contains(six, "Gateway eth0") {
+			t.Fatalf("6h group page\n%s", six)
+		}
+		if !strings.Contains(six, `href="/?group=interfaces&amp;range=6h"`) && !strings.Contains(six, `href="/?group=interfaces&range=6h"`) {
+			t.Fatalf("6h range link dropped group\n%s", six)
+		}
+		ranges := between(six, `id="home-ranges"`, `</nav>`)
+		sixAt := strings.Index(ranges, ">6h<")
+		dayAt := strings.Index(ranges, ">1d<")
+		if sixAt < 0 || dayAt < 0 || sixAt > dayAt {
+			t.Fatalf("6h is not first\n%s", ranges)
+		}
 		bad := mustOK(t, f.handler(t), "/?group=interfaces&range=2h")
 		if !strings.Contains(bad, `id="home-range">1d<`) {
 			t.Fatalf("bad range kept\n%s", bad)
@@ -461,15 +475,48 @@ func TestHomeGraphJS(t *testing.T) {
 			t.Fatalf("drawn dashes %+v", got.Dashes)
 		}
 	})
+
+	t.Run("graph: 6h queries a six-hour window and labels hour:minute ticks", func(t *testing.T) {
+		six := spec
+		six.Range = "6h"
+		six.Span = 6 * 3600
+		six.Step = 60
+		got := runGraphJS(t, node, six, "ok")
+		if !got.Drawn {
+			t.Fatalf("chart not drawn %+v", got)
+		}
+		if len(got.Queries) != 2 {
+			t.Fatalf("queries %+v", got.Queries)
+		}
+		for _, q := range got.Queries {
+			if !strings.Contains(q, "step=60") {
+				t.Fatalf("6h query step %s", q)
+			}
+			start, end, ok := queryWindow(q)
+			if !ok || end-start < 6*3600-2 || end-start > 6*3600+2 {
+				t.Fatalf("6h window start=%v end=%v query %s", start, end, q)
+			}
+		}
+		if len(got.Axis) != 2 || !strings.Contains(got.Axis[0], ":") || !strings.Contains(got.Axis[1], ":") {
+			t.Fatalf("6h ticks %+v", got.Axis)
+		}
+		if got.XMax-got.XMin < 6*3600-2 || got.XMax-got.XMin > 6*3600+2 {
+			t.Fatalf("6h axis min=%v max=%v", got.XMin, got.XMax)
+		}
+	})
 }
 
 type graphJSResult struct {
-	Drawn  bool        `json:"drawn"`
-	Labels []string    `json:"labels"`
-	Dashes [][]float64 `json:"dashes"`
-	Text   string      `json:"text"`
-	Note   string      `json:"note"`
-	HTML   string      `json:"html"`
+	Drawn   bool        `json:"drawn"`
+	Labels  []string    `json:"labels"`
+	Dashes  [][]float64 `json:"dashes"`
+	Axis    []string    `json:"axis"`
+	Queries []string    `json:"queries"`
+	XMin    float64     `json:"xMin"`
+	XMax    float64     `json:"xMax"`
+	Text    string      `json:"text"`
+	Note    string      `json:"note"`
+	HTML    string      `json:"html"`
 }
 
 func runGraphJS(t *testing.T, node string, spec chartSpec, mode string) graphJSResult {
@@ -489,6 +536,19 @@ func runGraphJS(t *testing.T, node string, spec chartSpec, mode string) graphJSR
 		t.Fatalf("capture %s: %v", out, err)
 	}
 	return got
+}
+
+func queryWindow(raw string) (start, end float64, ok bool) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return 0, 0, false
+	}
+	start, err1 := strconv.ParseFloat(u.Query().Get("start"), 64)
+	end, err2 := strconv.ParseFloat(u.Query().Get("end"), 64)
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return start, end, true
 }
 
 func fmtDash(dash []float64) string {

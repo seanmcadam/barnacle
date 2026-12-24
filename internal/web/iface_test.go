@@ -101,10 +101,15 @@ func TestInterfacePage(t *testing.T) {
 		if !strings.Contains(body, `id="iface-range">1d<`) {
 			t.Fatalf("default range\n%s", body)
 		}
-		for _, span := range []string{"1d", "7d", "30d", "1y"} {
+		for _, span := range []string{"6h", "1d", "7d", "30d", "1y"} {
 			if !strings.Contains(body, `href="/device/192.0.2.20/interface/eth0?range=`+span+`"`) {
 				t.Fatalf("missing range %s\n%s", span, body)
 			}
+		}
+		sixAt := strings.Index(body, `href="/device/192.0.2.20/interface/eth0?range=6h"`)
+		dayAt := strings.Index(body, `href="/device/192.0.2.20/interface/eth0?range=1d"`)
+		if sixAt < 0 || dayAt < 0 || sixAt > dayAt {
+			t.Fatalf("6h is not first\n%s", body)
 		}
 		week := mustOK(t, h, "/device/192.0.2.20/interface/eth0?range=7d")
 		if !strings.Contains(week, `id="iface-range">7d<`) || !strings.Contains(week, `data-range="7d"`) {
@@ -113,6 +118,14 @@ func TestInterfacePage(t *testing.T) {
 		spec := ifaceChart(t, week, "bandwidth")
 		if spec.Range != "7d" || spec.Span != int64((7*24*time.Hour)/time.Second) {
 			t.Fatalf("7d spec %+v", spec)
+		}
+		six := mustOK(t, h, "/device/192.0.2.20/interface/eth0?range=6h")
+		if !strings.Contains(six, `id="iface-range">6h<`) || !strings.Contains(six, `data-range="6h"`) {
+			t.Fatalf("6h range\n%s", six)
+		}
+		sixSpec := ifaceChart(t, six, "bandwidth")
+		if sixSpec.Range != "6h" || sixSpec.Span != int64((6*time.Hour)/time.Second) || sixSpec.Step != int64(time.Minute/time.Second) {
+			t.Fatalf("6h spec %+v", sixSpec)
 		}
 		bad := mustOK(t, h, "/device/192.0.2.20/interface/eth0?range=2h")
 		if !strings.Contains(bad, `id="iface-range">1d<`) {
