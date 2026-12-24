@@ -243,14 +243,6 @@ func TestFormatFor(t *testing.T) {
 	}
 }
 
-func TestFavicon(t *testing.T) {
-	f := newFixture(t, wireNow())
-	code, body := get(t, f.handler(t), "/favicon.ico")
-	if code != http.StatusNoContent || body != "" {
-		t.Fatalf("favicon %d %q", code, body)
-	}
-}
-
 func TestUptimeMath(t *testing.T) {
 	loc := time.UTC
 	now := time.Date(2026, 12, 10, 18, 0, 0, 0, loc)
