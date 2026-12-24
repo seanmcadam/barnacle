@@ -9,6 +9,7 @@ package web
 
 import (
 	"context"
+	"html"
 	"strings"
 	"testing"
 	"time"
@@ -142,7 +143,8 @@ func TestCheckIdentityPages(t *testing.T) {
 		if !strings.Contains(body, "gw admin http_total_ms") {
 			t.Fatalf("legend\n%s", body)
 		}
-		if !strings.Contains(body, `check=\"admin\"`) && !strings.Contains(body, `check="admin"`) {
+		plain := html.UnescapeString(body)
+		if !strings.Contains(plain, `check=\"admin\"`) && !strings.Contains(plain, `check="admin"`) {
 			t.Fatalf("query\n%s", body)
 		}
 	})

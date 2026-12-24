@@ -12,7 +12,9 @@
 {{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
 </nav>
 <div class="tug-banner-frame">
+<a class="tug-banner-link" href="https://github.com/seanmcadam/barnacle" target="_blank" rel="noopener noreferrer">
 <img class="tug-banner" src="/static/tug-banner.jpg" alt="Barnacle" width="1280" height="720">
+</a>
 </div>
 </div>
 </header>
@@ -45,21 +47,21 @@
 <nav class="ranges" id="home-ranges" aria-label="Time range">
 {{range .GroupRanges}}<a href="{{.Href}}"{{if .On}} aria-current="true" class="on"{{end}}>{{.Span}}</a>
 {{end}}</nav>
-<p class="range" id="home-range">{{.GroupRange}}</p>
 {{range $i, $graph := .HomeGraphs}}
 <section class="graph" id="home-graph-{{$i}}" data-renderer="native" data-range="{{$graph.Range}}">
-<div class="region">
+<div class="region graph-card">
+<div class="graph-info">
 <h2>{{$graph.Title}}</h2>
+{{if $graph.UnitNote}}<p class="note-line">{{$graph.UnitNote}}</p>{{end}}
+</div>
+<div class="graph-plot">
 {{if $graph.Empty}}
 <p class="empty">{{$graph.Empty}}</p>
 {{else}}
-{{if $graph.UnitNote}}<p class="note-line">{{$graph.UnitNote}}</p>{{end}}
-<ul class="series">
-{{range $graph.Series}}<li data-target="{{.Target}}" data-metric="{{.Metric}}"{{if .Iface}} data-interface="{{.Iface}}"{{end}}{{if .Check}} data-check="{{.Check}}"{{end}}><span class="stroke stroke-{{.Stroke}}">{{.Stroke}}</span> {{.Text}}</li>
-{{end}}</ul>
 {{range $graph.Drawings}}{{.}}
 {{end}}
 {{end}}
+</div>
 </div>
 </section>
 {{end}}

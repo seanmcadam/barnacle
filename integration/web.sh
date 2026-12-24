@@ -201,7 +201,8 @@ fi
 
 other="$(curl -fsS "http://${addr}/?group=loss&range=7d")"
 need "$other" 'Answer loss' 'visit group title'
-need "$other" 'id="home-range">7d' 'visit group kept the range'
+need "$other" 'data-range="7d"' 'visit group kept the range'
+need "$other" 'class="on"' 'visit group highlighted the range'
 saved="$(curl -fsS -H 'X-Barnacle-Request: 1' "http://${addr}/api/config")"
 need "$saved" '"selectedGroup": "latency"' 'visit did not rewrite selectedGroup'
 if printf '%s\n' "$saved" | grep -q '"selectedGroup": "loss"'; then

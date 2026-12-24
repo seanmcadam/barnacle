@@ -116,8 +116,9 @@ webpage display and the configuration files that lead to it.
 
 Webpage display:
 
-The homepage starts with a header: the status bar, the menu, and
-the tug banner. One traffic light per target follows. Host stats
+The homepage starts with a header: the status bar, the menu on the
+line below it, and the tug banner. The banner links to the GitHub
+repository. One traffic light per target follows. Host stats
 and Starlink dishes stay tiles. When `homeGraphs` has no groups,
 the existing uplink and interface graphs stay below the lights.
 When groups are configured, the selected group replaces those graphs.
