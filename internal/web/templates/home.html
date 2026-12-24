@@ -1,5 +1,21 @@
 {{define "home"}}{{template "head" .}}
 <main>
+<header class="home-head" id="home-head">
+<ol class="status" id="status" aria-label="System status">
+{{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
+{{end}}</ol>
+<div class="home-head-bar">
+<nav class="home-menu" id="menu" aria-label="Menu">
+<a href="/logs">Logs and traps</a>
+<a href="/config">Config</a>
+<a href="/probe">Probe</a>
+{{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
+</nav>
+<div class="tug-banner-frame">
+<img class="tug-banner" src="/static/tug-banner.jpg" alt="Barnacle" width="1280" height="720">
+</div>
+</div>
+</header>
 <section class="lights" id="lights" aria-label="Target status">
 <h2>Targets</h2>
 <ul class="lamps">
@@ -13,9 +29,6 @@
 </form></li>
 {{end}}</ul>
 </section>
-<ol class="status" id="status" aria-label="System status">
-{{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
-{{end}}</ol>
 {{if .Tiles}}
 <section class="board" id="devices">
 <h2>Host and dishes</h2>
@@ -55,8 +68,6 @@
 {{template "band" .Uplink}}
 {{template "band" .Bandwidth}}
 {{end -}}
-<p class="more"><a href="/logs">Logs and traps</a> · <a href="/config">Config</a> · <a href="/probe">Probe</a></p>
-{{if .User}}<form class="signout" method="post" action="/logout"><button type="submit">Sign out</button></form>{{end}}
 {{if .Charts}}{{template "charts" .}}{{end}}
 </main>
 <script src="/static/disable.js"></script>

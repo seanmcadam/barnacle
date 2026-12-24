@@ -10,9 +10,10 @@ The current product keys monitors by name. Ping targets live in
 each Starlink dish have their own entries. Config uniqueness, series
 labels, outages, and `/device/<name>` pages all use that name. A
 target's `address` may already be an IP or a hostname. Series still
-carry `target="<name>"`. The home page starts with one traffic light per target, then the
-status bar, host and Starlink tiles, and the homepage graphs
-(requirement 8.10). With no `homeGraphs` groups those graphs are the
+carry `target="<name>"`. The home page starts with a header that
+holds the status bar, the menu, and the tug banner, then one
+traffic light per target, host and Starlink tiles, and the homepage
+graphs (requirement 8.10). With no `homeGraphs` groups those graphs are the
 uplink and interface graphs. Light colors follow the rules settled in
 O2-3. Detail pages and alerts still use warn and critical (8.11).
 
@@ -115,11 +116,11 @@ webpage display and the configuration files that lead to it.
 
 Webpage display:
 
-The homepage starts with one traffic light per target. The status
-bar sits below those lights. Host stats and Starlink dishes stay
-tiles. When `homeGraphs` has no groups, the existing uplink and
-interface graphs stay below the status bar. When groups are
-configured, the selected group replaces those graphs.
+The homepage starts with a header: the status bar, the menu, and
+the tug banner. One traffic light per target follows. Host stats
+and Starlink dishes stay tiles. When `homeGraphs` has no groups,
+the existing uplink and interface graphs stay below the lights.
+When groups are configured, the selected group replaces those graphs.
 
 Graph configuration lives in the pretty-printed JSON config file:
 which graphs and groups exist, which target series and metrics they
@@ -838,7 +839,7 @@ Settled for this slice:
 
 **Verification.**
 
-- `home: the first content region is the per-target traffic lights`
+- `home: the top header holds status, menu, and the tug banner`
 - `home: a reachable target inside the latency bound is green`
 - `home: latency above the warn threshold is yellow`
 - `home: an unreachable target is red`

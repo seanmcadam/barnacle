@@ -64,15 +64,16 @@ while [ "$i" -lt 40 ]; do
 done
 
 printf '%s\n' "$home" | grep -q 'id="lights"'
-# Lights are the first content region. The status bar follows them.
+# Status and menu sit in the top header. Lights follow that header.
 lights_at="$(printf '%s\n' "$home" | grep -n 'id="lights"' | head -n 1 | cut -d: -f1)"
 status_at="$(printf '%s\n' "$home" | grep -n 'id="status"' | head -n 1 | cut -d: -f1)"
-if [ -z "$lights_at" ] || [ -z "$status_at" ] || [ "$lights_at" -ge "$status_at" ]; then
-  echo "status bar is not below the lights" >&2
+menu_at="$(printf '%s\n' "$home" | grep -n 'id="menu"' | head -n 1 | cut -d: -f1)"
+if [ -z "$lights_at" ] || [ -z "$status_at" ] || [ -z "$menu_at" ] || [ "$status_at" -ge "$lights_at" ] || [ "$menu_at" -ge "$lights_at" ]; then
+  echo "status and menu are not above the lights" >&2
   printf '%s\n' "$home" >&2
   exit 1
 fi
-for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'blackhole' 'id="status"' 'id="uplink"' 'id="bandwidth"'; do
+for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'blackhole' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'id="uplink"' 'id="bandwidth"'; do
   if ! printf '%s\n' "$home" | grep -q -F "$part"; then
     echo "home page missing $part" >&2
     printf '%s\n' "$home" >&2

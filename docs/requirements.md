@@ -332,7 +332,13 @@ new device defaults to Status.
 
 **8.10** The home page is one page, top to bottom:
 
-1. Target traffic lights. One light per target entry, in config order.
+1. Header. The system status bar, the menu (Logs and traps, Config,
+   Probe), and the tug banner on the far right. The status bar is one
+   line. It shows the date and time (8.5, 12-hour or 24-hour) and the
+   overall Barnacle status: alert count, storage mode (ephemeral or
+   persistent), and collector health. The line is an ordered list of
+   status items, and it keeps room for later items on that same line.
+2. Target traffic lights. One light per target entry, in config order.
    The label is the display name, or the address when the entry has no
    name. An unnamed check-only entry with one named check uses that
    check name. Nested DNS and HTTP checks are not separate lights. The light
@@ -340,11 +346,6 @@ new device defaults to Status.
    `/device/<name>` still opens the same page. Each light shows a
    shape, a state word, and the reason in text, so the state does not
    depend on color or hover.
-2. System status bar. One line. It shows the date and time (8.5,
-   12-hour or 24-hour) and the overall Barnacle status: alert count,
-   storage mode (ephemeral or persistent), and collector health. The
-   line is an ordered list of status items, and it keeps room for
-   later items on that same line.
 3. Host stats and Starlink dishes, when configured, as tiles.
 4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
    latency graph and the interface bandwidth graph. The uplink graph
