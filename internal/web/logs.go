@@ -27,6 +27,8 @@ type logsView struct {
 	Traps  []trapRow
 	Links  []namedLink
 	Status []StatusItem
+	User   string
+	Nav    string
 }
 
 type logRow struct {
@@ -57,7 +59,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "logs", err)
 		return
 	}
-	s.render(w, "logs", view)
+	s.render(w, r, "logs", view)
 }
 
 func (s *Server) loadLogs(r *http.Request) (logsView, error) {

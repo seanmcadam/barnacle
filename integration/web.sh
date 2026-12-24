@@ -68,18 +68,42 @@ printf '%s\n' "$home" | grep -q 'id="lights"'
 lights_at="$(printf '%s\n' "$home" | grep -n 'id="lights"' | head -n 1 | cut -d: -f1)"
 status_at="$(printf '%s\n' "$home" | grep -n 'id="status"' | head -n 1 | cut -d: -f1)"
 menu_at="$(printf '%s\n' "$home" | grep -n 'id="menu"' | head -n 1 | cut -d: -f1)"
+header_at="$(printf '%s\n' "$home" | grep -n 'id="home-head"' | head -n 1 | cut -d: -f1)"
+main_at="$(printf '%s\n' "$home" | grep -n '<main>' | head -n 1 | cut -d: -f1)"
 if [ -z "$lights_at" ] || [ -z "$status_at" ] || [ -z "$menu_at" ] || [ "$status_at" -ge "$lights_at" ] || [ "$menu_at" -ge "$lights_at" ]; then
   echo "status and menu are not above the lights" >&2
   printf '%s\n' "$home" >&2
   exit 1
 fi
-for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'blackhole' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'id="uplink"' 'id="bandwidth"'; do
+if [ -z "$header_at" ] || [ -z "$main_at" ] || [ "$header_at" -ge "$main_at" ]; then
+  echo "shared header is not above main" >&2
+  printf '%s\n' "$home" >&2
+  exit 1
+fi
+for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'blackhole' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'href="https://github.com/seanmcadam/barnacle"' 'id="uplink"' 'id="bandwidth"'; do
   if ! printf '%s\n' "$home" | grep -q -F "$part"; then
     echo "home page missing $part" >&2
     printf '%s\n' "$home" >&2
     exit 1
   fi
 done
+need_header() {
+  page=$1
+  label=$2
+  for part in 'id="home-head"' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'href="https://github.com/seanmcadam/barnacle"' 'href="/static/favicon.png"'; do
+    if ! printf '%s\n' "$page" | grep -q -F "$part"; then
+      echo "$label missing shared header $part" >&2
+      printf '%s\n' "$page" >&2
+      exit 1
+    fi
+  done
+}
+need_header "$home" "home"
+need_header "$(curl -fsS "http://${addr}/config")" "config"
+need_header "$(curl -fsS "http://${addr}/logs")" "logs"
+need_header "$(curl -fsS "http://${addr}/probe")" "probe"
+need_header "$(curl -fsS "http://${addr}/graph/uplink")" "graph"
+need_header "$(curl -fsS "http://${addr}/device/192.0.2.1")" "device"
 # Host stats stay a tile under the lights when host collection is on.
 if printf '%s\n' "$home" | grep -q 'id="devices"'; then
   printf '%s\n' "$home" | grep -q 'href="/device/host"'

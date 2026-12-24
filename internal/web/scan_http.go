@@ -35,6 +35,9 @@ type heldScan struct {
 
 type scanView struct {
 	Title       string
+	Status      []StatusItem
+	User        string
+	Nav         string
 	Label       string
 	Error       string
 	Notice      string
@@ -111,7 +114,7 @@ func (s *Server) scanPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, "scan", s.scanView(w, r, target, key, host, "", "", nil, nil))
+	s.render(w, r, "scan", s.scanView(w, r, target, key, host, "", "", nil, nil))
 }
 
 func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +151,7 @@ func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordScanSamples(r.Context(), key, host, &report)
 	s.scans.put(key, report, s.now())
-	s.render(w, "scan", s.scanView(w, r, target, key, host, "", "", nil, &report))
+	s.render(w, r, "scan", s.scanView(w, r, target, key, host, "", "", nil, &report))
 }
 
 // recordScanSamples reads interface counters after a successful SNMP
@@ -330,10 +333,10 @@ func (s *Server) scanApply(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		s.renderStatus(w, http.StatusBadRequest, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, &report))
+		s.renderStatus(w, r, http.StatusBadRequest, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, &report))
 		return
 	}
-	s.render(w, "scan", s.scanView(w, r, target, key, host, "", "Saved.", note.Restart, &report))
+	s.render(w, r, "scan", s.scanView(w, r, target, key, host, "", "Saved.", note.Restart, &report))
 }
 
 func (s *Server) scanView(w http.ResponseWriter, r *http.Request, target config.Target, key, host, errText, notice string, restart []string, report *probe.Report) scanView {
@@ -371,7 +374,7 @@ func (s *Server) failScan(w http.ResponseWriter, r *http.Request, target config.
 	if errors.Is(err, probe.ErrLimited) {
 		status = http.StatusTooManyRequests
 	}
-	s.renderStatus(w, status, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, nil))
+	s.renderStatus(w, r, status, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, nil))
 }
 
 func (s *Server) failScanApply(w http.ResponseWriter, r *http.Request, target config.Target, key, host string, err error) {
@@ -379,5 +382,5 @@ func (s *Server) failScanApply(w http.ResponseWriter, r *http.Request, target co
 	if errors.Is(err, errCSRF) {
 		status = http.StatusForbidden
 	}
-	s.renderStatus(w, status, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, nil))
+	s.renderStatus(w, r, status, "scan", s.scanView(w, r, target, key, host, err.Error(), "", nil, nil))
 }

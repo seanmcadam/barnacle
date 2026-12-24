@@ -26,13 +26,17 @@ func TestHome(t *testing.T) {
 	t.Run("home: the top header holds status, menu, and the tug banner", func(t *testing.T) {
 		_, h := wireframe(t)
 		body := mustOK(t, h, "/")
+		bodyAt := strings.Index(body, "<body>")
 		main := strings.Index(body, "<main>")
-		if main < 0 {
-			t.Fatal("no main")
+		if bodyAt < 0 || main < 0 {
+			t.Fatal("no body or main")
 		}
-		rest := strings.TrimSpace(body[main+len("<main>"):])
+		rest := strings.TrimSpace(body[bodyAt+len("<body>"):])
 		if !strings.HasPrefix(rest, `<header class="home-head" id="home-head"`) {
 			t.Fatalf("first region %q", rest[:min(120, len(rest))])
+		}
+		if strings.Index(body, `id="home-head"`) > main {
+			t.Fatal("header is not above main")
 		}
 		statusAt := strings.Index(body, `<ol class="status" id="status"`)
 		menuAt := strings.Index(body, `id="menu"`)

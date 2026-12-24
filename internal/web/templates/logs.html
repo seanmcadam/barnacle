@@ -1,10 +1,8 @@
 {{define "logs"}}{{template "head" .}}
+{{template "header" .}}
 <main class="page">
 <p class="back"><a href="/">Home</a></p>
 <h1>Logs and traps</h1>
-<ol class="status" id="status">
-{{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
-{{end}}</ol>
 <h2>Interfaces</h2>
 <table id="links">
 <thead><tr><th>device</th><th>interface</th><th>state</th></tr></thead>

@@ -42,6 +42,9 @@ type probeHold struct {
 
 type probeView struct {
 	Title   string
+	Status  []StatusItem
+	User    string
+	Nav     string
 	Error   string
 	Notice  string
 	CSRF    string
@@ -113,7 +116,7 @@ func newProbeToken() (string, error) {
 }
 
 func (s *Server) probePage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "probe", probeView{Title: "Probe", CSRF: s.csrfToken(w, r)})
+	s.render(w, r, "probe", probeView{Title: "Probe", CSRF: s.csrfToken(w, r)})
 }
 
 func (s *Server) probePost(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +155,7 @@ func (s *Server) probePost(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, probeJSON{Report: report, Token: token})
 		return
 	}
-	s.render(w, "probe", probeView{
+	s.render(w, r, "probe", probeView{
 		Title: "Probe", CSRF: s.csrfToken(w, r), Host: host, Token: token, Report: &report,
 	})
 }
@@ -213,12 +216,12 @@ func (s *Server) probeApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.renderStatus(w, http.StatusBadRequest, "probe", probeView{
+		s.renderStatus(w, r, http.StatusBadRequest, "probe", probeView{
 			Title: "Probe", Error: err.Error(), CSRF: s.csrfToken(w, r), Host: host, Token: token, Report: &report,
 		})
 		return
 	}
-	s.render(w, "probe", probeView{
+	s.render(w, r, "probe", probeView{
 		Title: "Probe", Notice: "Saved.", CSRF: s.csrfToken(w, r), Host: host, Token: token, Report: &report, Restart: note.Restart,
 	})
 }
@@ -304,7 +307,7 @@ func (s *Server) failProbe(w http.ResponseWriter, r *http.Request, host string, 
 		writeJSON(w, status, saveBody{Error: err.Error()})
 		return
 	}
-	s.renderStatus(w, status, "probe", probeView{
+	s.renderStatus(w, r, status, "probe", probeView{
 		Title: "Probe", Error: err.Error(), CSRF: s.csrfToken(w, r), Host: host,
 	})
 }

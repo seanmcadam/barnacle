@@ -67,6 +67,7 @@ type homeView struct {
 	Lights        []lightView
 	Tiles         []tileView
 	User          string
+	Nav           string
 	Charts        bool
 	UseGroups     bool
 	GroupNote     string
