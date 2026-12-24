@@ -44,6 +44,16 @@ func TestHome(t *testing.T) {
 		if !strings.Contains(body, `href="/logs"`) || !strings.Contains(body, `href="/config"`) || !strings.Contains(body, `href="/probe"`) {
 			t.Fatal("home menu links missing")
 		}
+		alertsAt := strings.Index(body, `class="status-alerts"`)
+		if alertsAt < 0 || alertsAt >= menuAt {
+			t.Fatal("menu is not below the alerts")
+		}
+		if !strings.Contains(body, `href="https://github.com/seanmcadam/barnacle"`) {
+			t.Fatal("logo does not link to https://github.com/seanmcadam/barnacle")
+		}
+		if !strings.Contains(body, `class="tug-banner-link" href="https://github.com/seanmcadam/barnacle" target="_blank" rel="noopener noreferrer"`) {
+			t.Fatal("logo link markup")
+		}
 		code, banner := get(t, h, "/static/tug-banner.jpg")
 		if code != 200 || len(banner) < 100 || banner[0] != 0xff || banner[1] != 0xd8 {
 			t.Fatalf("tug banner %d len %d", code, len(banner))
@@ -122,9 +132,18 @@ func TestHome(t *testing.T) {
 			if !strings.Contains(section, "No series yet.") || strings.Contains(section, "<svg") || strings.Contains(section, `class="series"`) {
 				t.Fatalf("graph region %s", section)
 			}
+			if !strings.Contains(section, `class="region graph-card"`) || !strings.Contains(section, `class="graph-info"`) || !strings.Contains(section, `class="graph-plot"`) {
+				t.Fatalf("compact graph card missing\n%s", section)
+			}
+			if strings.Contains(section, `<p class="range">`) {
+				t.Fatalf("right-side range stayed\n%s", section)
+			}
 		}
 		if !strings.Contains(uplink, "Uplink latency") || !strings.Contains(bandwidth, "Interface bandwidth") {
 			t.Fatal("graph titles")
+		}
+		if !strings.Contains(uplink, `href="/?range=1d" class="on" aria-current="true"`) {
+			t.Fatalf("default range is not highlighted\n%s", uplink)
 		}
 	})
 

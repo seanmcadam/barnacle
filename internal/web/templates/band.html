@@ -1,24 +1,24 @@
 {{define "band"}}
 <section class="graph" id="{{.Kind}}" data-renderer="{{.Renderer}}" data-range="{{.Range}}">
-<div class="region">
+<div class="region graph-card">
+<div class="graph-info">
 <a class="title" href="{{.Href}}"><h2>{{.Title}}</h2></a>
-<p class="range">{{.Range}}</p>
-<nav class="ranges">
-<a href="{{.Self}}?range=6h">6h</a>
-<a href="{{.Self}}?range=1d">1d</a>
-<a href="{{.Self}}?range=7d">7d</a>
-<a href="{{.Self}}?range=30d">30d</a>
-<a href="{{.Self}}?range=1y">1y</a>
+<nav class="ranges" aria-label="Time range">
+<a href="{{.Self}}?range=6h"{{if eq .Range "6h"}} class="on" aria-current="true"{{end}}>6h</a>
+<a href="{{.Self}}?range=1d"{{if eq .Range "1d"}} class="on" aria-current="true"{{end}}>1d</a>
+<a href="{{.Self}}?range=7d"{{if eq .Range "7d"}} class="on" aria-current="true"{{end}}>7d</a>
+<a href="{{.Self}}?range=30d"{{if eq .Range "30d"}} class="on" aria-current="true"{{end}}>30d</a>
+<a href="{{.Self}}?range=1y"{{if eq .Range "1y"}} class="on" aria-current="true"{{end}}>1y</a>
 </nav>
 {{template "toggle" .}}
+</div>
+<div class="graph-plot">
 {{if .Series}}
-<ul class="series">
-{{range .Series}}<li data-target="{{.Target}}" data-metric="{{.Metric}}"{{if .Interface}} data-interface="{{.Interface}}"{{end}}>{{.Legend}}</li>
-{{end}}</ul>
 {{.Drawing}}
 {{else}}
 <p class="empty">No series yet.</p>
 {{end}}
+</div>
 </div>
 </section>
 {{end}}

@@ -45,6 +45,7 @@ header.home-head {
 header.home-head ol.status {
   min-width: 0;
   max-width: 100%;
+  width: 100%;
   padding: 0;
   background: transparent;
   font-size: 1.2rem;
@@ -58,12 +59,15 @@ header.home-head ol.status {
   justify-content: space-between;
   gap: 1rem 1.25rem;
   min-width: 0;
+  width: 100%;
 }
 nav.home-menu {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem 1.15rem;
+  flex: 1 1 12rem;
+  min-width: 0;
   font-size: 1.22rem;
   line-height: 1.35;
   font-weight: 600;
@@ -88,18 +92,45 @@ header.home-head form.signout button {
   border-radius: 0.45rem;
   line-height: 0;
 }
+a.tug-banner-link {
+  display: block;
+  border: 0;
+  text-decoration: none;
+  line-height: 0;
+  color: inherit;
+}
+a.tug-banner-link:hover,
+a.tug-banner-link:focus,
+a.tug-banner-link:visited {
+  text-decoration: none;
+  border: 0;
+}
 img.tug-banner {
   display: block;
   height: 5.4rem;
   width: auto;
   max-width: min(20rem, 40vw);
   object-fit: contain;
+  border: 0;
 }
 section.graph, section.board, section.lights, section.home-graphs, main.page, main.login { padding: 0.75rem 1rem 0; }
 section.home-graphs { max-width: 100%; }
 nav.groups { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; margin: 0.25rem 0 0.5rem; }
 nav.groups a, nav.ranges a.on, nav.groups a.on { overflow-wrap: anywhere; }
-nav.groups a.on, nav.ranges a.on { font-weight: 700; text-decoration: underline; }
+nav.groups a.on { font-weight: 700; text-decoration: underline; }
+nav.ranges a {
+  display: inline-block;
+  margin: 0.1rem 0.3rem 0.1rem 0;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  text-decoration: none;
+}
+nav.ranges a.on {
+  font-weight: 700;
+  text-decoration: none;
+  background: #1f2933;
+  color: #f8fafc;
+}
 nav.config-sections {
   display: flex;
   flex-wrap: wrap;
@@ -279,14 +310,31 @@ div.region {
 }
 div.region h2 { margin: 0 0 0.25rem; font-size: 1rem; }
 div.region .range { float: right; margin: 0; color: #57534e; }
+div.region.graph-card {
+  display: grid;
+  grid-template-columns: minmax(10.5rem, 13.5rem) minmax(0, 1fr);
+  gap: 0.55rem 1rem;
+  align-items: start;
+  min-height: 0;
+}
+.graph-info, .graph-plot { min-width: 0; }
+.graph-info h2 { margin: 0 0 0.35rem; }
+.graph-info nav.ranges { margin: 0.15rem 0 0.4rem; }
+.graph-info form.renderer { display: inline-block; margin: 0.15rem 0.35rem 0.15rem 0; }
+.graph-plot .drawing, .graph-plot .chart, .graph-plot iframe.grafana {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.graph-plot p.empty { margin: 0.35rem 0 0; }
 nav.ranges { margin: 0.25rem 0; }
-nav.ranges a { margin-right: 0.5rem; }
 p.unit { margin: 0.15rem 0 0.4rem; color: #57534e; font-size: 0.85rem; }
 p.range { margin: 0.15rem 0 0.75rem; color: #57534e; }
 main.page h1 { overflow-wrap: anywhere; }
 form.renderer { display: inline; margin-right: 0.5rem; }
 ul.series { margin: 0.5rem 0 0; padding-left: 1.1rem; }
 .chart { width: 100%; max-width: 100%; min-width: 0; min-height: 180px; overflow: hidden; }
+.drawing { min-width: 0; max-width: 100%; }
 .chart .uplot, .chart canvas, .chart .u-legend, .chart .u-wrap { max-width: 100%; }
 .chart .u-legend { overflow-wrap: anywhere; }
 div.drawing, section.graph, section.home-graphs, ul.series, ul.series li { max-width: 100%; overflow-wrap: anywhere; }
@@ -341,6 +389,7 @@ textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; f
   header.home-head form.signout button { width: auto; }
   a.light { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
   li.lamp-row { min-width: calc(50% - 0.6rem); max-width: none; flex: 1 1 9.5rem; }
+  div.region.graph-card { grid-template-columns: 1fr; }
   nav.ranges a, nav.groups a, nav.config-sections a { display: inline-block; margin: 0.15rem 0.5rem 0.15rem 0; }
   th, td { padding: 0.3rem 0.4rem; }
   main.page table, main.page thead, main.page tbody, main.page tr, main.page th, main.page td { display: block; width: 100%; }

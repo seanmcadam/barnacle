@@ -333,7 +333,9 @@ new device defaults to Status.
 **8.10** The home page is one page, top to bottom:
 
 1. Header. The system status bar, the menu (Logs and traps, Config,
-   Probe), and the tug banner on the far right. The status bar is one
+   Probe) on the line below that status bar, and the tug banner on the
+   far right. The banner links to
+   `https://github.com/seanmcadam/barnacle`. The status bar is one
    line. It shows the date and time (8.5, 12-hour or 24-hour) and the
    overall Barnacle status: alert count, storage mode (ephemeral or
    persistent), and collector health. The line is an ordered list of
@@ -348,7 +350,11 @@ new device defaults to Status.
    depend on color or hover.
 3. Host stats and Starlink dishes, when configured, as tiles.
 4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
-   latency graph and the interface bandwidth graph. The uplink graph
+   latency graph and the interface bandwidth graph. Each card puts
+   the title, the 6h/1d/7d/30d/1y range picker, and the renderer
+   buttons in a narrow left column, with the chart and its legend
+   directly to the right. The selected range is highlighted in that
+   picker. Series names stay in the chart legend. The uplink graph
    is a time-series of latency for the uplinks, with a configurable
    time range. A min/avg/max band and a loss overlay fit this graph.
    Which uplinks appear is 8.6 and 8.7. The interface graph is a

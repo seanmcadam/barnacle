@@ -110,7 +110,7 @@ func TestHomeGraphGroups(t *testing.T) {
 		if !strings.Contains(body, "Interface bandwidth") || !strings.Contains(html.UnescapeString(body), `if_in_octets_per_second{interface="eth0",target="192.0.2.1"}`) {
 			t.Fatalf("visit group\n%s", body)
 		}
-		if !strings.Contains(body, `id="home-range">7d<`) {
+		if !strings.Contains(body, `data-range="7d"`) || !strings.Contains(between(body, `id="home-ranges"`, `</nav>`), `class="on"`) {
 			t.Fatalf("range lost when changing group\n%s", body)
 		}
 		if !strings.Contains(body, `href="/?group=uplinks&amp;range=7d"`) && !strings.Contains(body, `href="/?group=uplinks&range=7d"`) {
@@ -280,8 +280,10 @@ func TestHomeGraphGroups(t *testing.T) {
 		panel := between(body, `id="home-graph-0"`, `</section>`)
 		assertLegendMatchesCharts(t, panel)
 		seen := map[string]int{}
-		for _, stroke := range legendStrokes(panel) {
-			seen[stroke]++
+		for _, spec := range chartSpecs(panel) {
+			for _, series := range spec.Series {
+				seen[series.Style]++
+			}
 		}
 		if len(seen) < 5 {
 			t.Fatalf("strokes were not distinct: %v", seen)
@@ -327,11 +329,16 @@ func TestHomeGraphGroups(t *testing.T) {
 			t.Fatalf("range link dropped group\n%s", body)
 		}
 		week := mustOK(t, f.handler(t), "/?group=interfaces&range=7d")
-		if !strings.Contains(week, `id="home-range">7d<`) || !strings.Contains(week, "Gateway eth0") {
+		weekRanges := between(week, `id="home-ranges"`, `</nav>`)
+		if !strings.Contains(week, `data-range="7d"`) || !strings.Contains(weekRanges, `class="on"`) || !strings.Contains(week, "Gateway eth0") {
 			t.Fatalf("7d group page\n%s", week)
 		}
+		if strings.Contains(week, `id="home-range"`) || strings.Contains(week, `class="series"`) {
+			t.Fatalf("grouped graphs kept the old range label or series list\n%s", week)
+		}
 		six := mustOK(t, f.handler(t), "/?group=interfaces&range=6h")
-		if !strings.Contains(six, `id="home-range">6h<`) || !strings.Contains(six, "Gateway eth0") {
+		sixRanges := between(six, `id="home-ranges"`, `</nav>`)
+		if !strings.Contains(six, `data-range="6h"`) || !strings.Contains(sixRanges, `class="on"`) || !strings.Contains(six, "Gateway eth0") {
 			t.Fatalf("6h group page\n%s", six)
 		}
 		if !strings.Contains(six, `href="/?group=interfaces&amp;range=6h"`) && !strings.Contains(six, `href="/?group=interfaces&range=6h"`) {
@@ -344,7 +351,7 @@ func TestHomeGraphGroups(t *testing.T) {
 			t.Fatalf("6h is not first\n%s", ranges)
 		}
 		bad := mustOK(t, f.handler(t), "/?group=interfaces&range=2h")
-		if !strings.Contains(bad, `id="home-range">1d<`) {
+		if !strings.Contains(bad, `data-range="1d"`) || strings.Contains(bad, `data-range="2h"`) {
 			t.Fatalf("bad range kept\n%s", bad)
 		}
 	})
@@ -366,11 +373,19 @@ func TestHomeGraphGroups(t *testing.T) {
 		f := homeGraphFixture(t, now)
 		body := mustOK(t, f.handler(t), "/")
 		panel := between(body, `id="home-graph-0"`, `</section>`)
-		if !strings.Contains(panel, `stroke-solid`) || !strings.Contains(panel, `stroke-dashed`) {
-			t.Fatalf("stroke names missing\n%s", panel)
+		if strings.Contains(panel, `class="series"`) {
+			t.Fatalf("redundant series list stayed\n%s", panel)
 		}
-		if !strings.Contains(panel, ">solid<") || !strings.Contains(panel, ">dashed<") {
-			t.Fatalf("stroke text missing\n%s", panel)
+		spec := homeChart(t, body, "home-graph-0")
+		styles := map[string]bool{}
+		for _, series := range spec.Series {
+			if series.Style == "" || series.Stroke == "" {
+				t.Fatalf("chart series missing stroke %+v", series)
+			}
+			styles[series.Style] = true
+		}
+		if !styles["solid"] || !styles["dashed"] {
+			t.Fatalf("stroke names missing %+v", spec.Series)
 		}
 	})
 
@@ -564,24 +579,6 @@ func jsonNumber(n float64) string {
 	return string(raw)
 }
 
-func legendStrokes(panel string) []string {
-	var out []string
-	rest := panel
-	for {
-		i := strings.Index(rest, `class="stroke stroke-`)
-		if i < 0 {
-			return out
-		}
-		rest = rest[i+len(`class="stroke stroke-`):]
-		j := strings.Index(rest, `"`)
-		if j < 0 {
-			return out
-		}
-		out = append(out, rest[:j])
-		rest = rest[j:]
-	}
-}
-
 func chartSpecs(panel string) []chartSpec {
 	var out []chartSpec
 	rest := panel
@@ -610,15 +607,13 @@ func assertLegendMatchesCharts(t *testing.T, panel string) {
 		t.Skip("node not installed")
 	}
 	legend := map[string]string{}
-	labels := legendLabels(panel)
-	strokes := legendStrokes(panel)
-	if len(labels) != len(strokes) {
-		t.Fatalf("legend labels %v strokes %v", labels, strokes)
-	}
-	for i, label := range labels {
-		legend[label] = strokes[i]
-	}
 	for _, spec := range chartSpecs(panel) {
+		for _, series := range spec.Series {
+			if series.Label == "" || series.Style == "" {
+				t.Fatalf("chart series missing legend %+v", series)
+			}
+			legend[series.Label] = series.Style
+		}
 		got := runGraphJS(t, node, spec, "ok")
 		if !got.Drawn {
 			t.Fatalf("chart not drawn %+v\n%s", got, panel)
@@ -633,24 +628,6 @@ func assertLegendMatchesCharts(t *testing.T, panel string) {
 				t.Fatalf("legend %q stroke %q drawn %q dashes %v", label, want, drawn, got.Dashes[i])
 			}
 		}
-	}
-}
-
-func legendLabels(panel string) []string {
-	var out []string
-	rest := panel
-	for {
-		i := strings.Index(rest, `</span> `)
-		if i < 0 {
-			return out
-		}
-		rest = rest[i+len(`</span> `):]
-		j := strings.Index(rest, `<`)
-		if j < 0 {
-			return out
-		}
-		out = append(out, html.UnescapeString(rest[:j]))
-		rest = rest[j:]
 	}
 }
 

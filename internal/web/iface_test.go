@@ -339,10 +339,14 @@ func TestInterfacePage(t *testing.T) {
 		}
 		body := mustOK(t, f.handler(t), "/")
 		band := between(body, `id="bandwidth"`, `</section>`)
-		for _, part := range []string{"router eth0 in", "router eth0 out", `data-interface="eth0"`, `data-metric="in"`, `data-metric="out"`} {
-			if !strings.Contains(band, part) {
+		plain := html.UnescapeString(band)
+		for _, part := range []string{"router eth0 in", "router eth0 out", `interface="eth0"`, `"role":"in"`, `"role":"out"`} {
+			if !strings.Contains(plain, part) && !strings.Contains(band, part) {
 				t.Fatalf("bandwidth missing %q\n%s", part, band)
 			}
+		}
+		if strings.Contains(band, `class="series"`) {
+			t.Fatalf("redundant series list stayed\n%s", band)
 		}
 		if strings.Contains(band, "errors") || strings.Contains(html.UnescapeString(band), "if_in_errors_per_second") {
 			t.Fatalf("homepage bandwidth picked up error series\n%s", band)

@@ -186,10 +186,7 @@
           maxs[key] = series.length - 1;
         }
       });
-      var width = el.clientWidth || 640;
-      if (width < 1) {
-        width = 280;
-      }
+      var width = chartWidth(el);
       var yLabel = spec.yLabel || (spec.kind === "bandwidth" ? "octets/s" : "ms");
       var axes = [
         timeAxis(spec.span),
@@ -217,10 +214,35 @@
       if (bands.length) {
         opts.bands = bands;
       }
-      new uPlot(opts, data, el);
+      var plot = new uPlot(opts, data, el);
+      watchChartSize(el, plot);
     }).catch(function () {
       el.textContent = "Chart unavailable.";
     });
+  }
+
+  function chartWidth(el) {
+    var width = el && el.clientWidth ? el.clientWidth : 0;
+    if (width < 1 && el && el.parentNode && el.parentNode.clientWidth) {
+      width = el.parentNode.clientWidth;
+    }
+    if (width < 1) {
+      width = 640;
+    }
+    return width;
+  }
+
+  function watchChartSize(el, plot) {
+    if (!el || !plot || typeof plot.setSize !== "function" || typeof ResizeObserver !== "function") {
+      return;
+    }
+    var ro = new ResizeObserver(function () {
+      var next = chartWidth(el);
+      if (next > 0) {
+        plot.setSize({ width: next, height: 180 });
+      }
+    });
+    ro.observe(el);
   }
 
   document.querySelectorAll("[data-chart]").forEach(draw);

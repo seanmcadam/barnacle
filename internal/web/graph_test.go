@@ -38,10 +38,14 @@ func TestHomeGraphs(t *testing.T) {
 		f.target("pi", "192.0.2.2")
 		body := mustOK(t, f.handler(t), "/")
 		uplink := between(body, `id="uplink"`, `</section>`)
-		for _, part := range []string{"gw min", "gw avg", "gw max", "gw loss", `data-target="gw"`, "192.0.2.1"} {
-			if !strings.Contains(uplink, part) {
+		plain := html.UnescapeString(uplink)
+		for _, part := range []string{"gw min", "gw avg", "gw max", "gw loss", `"target":"gw"`, "192.0.2.1"} {
+			if !strings.Contains(plain, part) && !strings.Contains(uplink, part) {
 				t.Fatalf("uplink missing %q\n%s", part, uplink)
 			}
+		}
+		if strings.Contains(uplink, `class="series"`) {
+			t.Fatalf("redundant series list stayed\n%s", uplink)
 		}
 		if strings.Contains(uplink, `target=&#34;gw&#34;`) {
 			t.Fatalf("uplink query still uses the config name\n%s", uplink)
@@ -62,10 +66,14 @@ func TestHomeGraphs(t *testing.T) {
 		}
 		body := mustOK(t, f.handler(t), "/")
 		band := between(body, `id="bandwidth"`, `</section>`)
-		for _, part := range []string{"router eth0 in", "router eth0 out", `data-interface="eth0"`, `data-metric="in"`, `data-metric="out"`, "192.0.2.10"} {
-			if !strings.Contains(band, part) {
+		plain := html.UnescapeString(band)
+		for _, part := range []string{"router eth0 in", "router eth0 out", `interface="eth0"`, `"role":"in"`, `"role":"out"`, "192.0.2.10"} {
+			if !strings.Contains(plain, part) && !strings.Contains(band, part) {
 				t.Fatalf("bandwidth missing %q\n%s", part, band)
 			}
+		}
+		if strings.Contains(band, `class="series"`) {
+			t.Fatalf("redundant series list stayed\n%s", band)
 		}
 		if strings.Contains(band, `target=&#34;router&#34;`) {
 			t.Fatalf("bandwidth query still uses the config name\n%s", band)
@@ -85,7 +93,10 @@ func TestHomeGraphs(t *testing.T) {
 		}
 		for _, id := range []string{"uplink", "bandwidth"} {
 			section := between(body, `id="`+id+`"`, `</section>`)
-			if !strings.Contains(section, `<p class="range">7d</p>`) {
+			if strings.Contains(section, `<p class="range">`) {
+				t.Fatalf("%s kept the right-side range\n%s", id, section)
+			}
+			if !strings.Contains(section, `href="/?range=7d" class="on" aria-current="true"`) {
 				t.Fatalf("%s range\n%s", id, section)
 			}
 		}
@@ -99,7 +110,10 @@ func TestHomeGraphs(t *testing.T) {
 		}
 		for _, id := range []string{"uplink", "bandwidth"} {
 			section := between(six, `id="`+id+`"`, `</section>`)
-			if !strings.Contains(section, `<p class="range">6h</p>`) {
+			if strings.Contains(section, `<p class="range">`) {
+				t.Fatalf("%s kept the right-side range\n%s", id, section)
+			}
+			if !strings.Contains(section, `href="/?range=6h" class="on" aria-current="true"`) {
 				t.Fatalf("%s 6h range\n%s", id, section)
 			}
 			if !strings.Contains(section, `href="/?range=6h"`) {
