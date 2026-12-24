@@ -135,8 +135,14 @@ SIGTERM; the
 HTTP server shuts down, the scheduler stops, the store closes, the
 process logs `stopping`, and exits.
 
-`compose.yaml` adds `NET_RAW` so fping can send ICMP, and
-`NET_BIND_SERVICE` so the process can bind 514 and 162. It publishes
+The image runs as `barnacle` (UID/GID `10001`). `compose.yaml` adds
+`NET_RAW` so fping can send ICMP, and `NET_BIND_SERVICE` so the process
+can bind 514 and 162. File capabilities on the binary and on `fping`
+use those container capabilities without running as root. Named volumes
+created by Compose inherit that ownership from the image. A host bind
+mount that is still owned by root, or by another user, needs a one-time
+`chown -R 10001:10001` on the host directories for `/config`, `/configs`,
+and `/data`. It publishes
 `514/udp`, `514/tcp`, and `162/udp`. On a Raspberry Pi, stop host
 `rsyslog` if it already owns 514. `scripts/dev.sh` starts
 `compose.dev.yaml` on the host network, with the same capabilities, so
@@ -212,7 +218,9 @@ registry login.
 
 The Dockerfile cross-compiles on the builder (`FROM --platform=$BUILDPLATFORM`)
 with `CGO_ENABLED=0` and `GOARCH=$TARGETARCH`, then copies the static binary
-into `alpine:3.25`.
+into `alpine:3.25`. The runtime image creates user `barnacle` UID/GID
+`10001`, sets `cap_net_bind_service` on the binary and `cap_net_raw` on
+`fping`, and starts as that user.
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 .

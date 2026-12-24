@@ -82,7 +82,9 @@ serve the UI. A failed check does not replace the active file. Field
 names, defaults, and validation are in [config.md](config.md).
 
 The container uses the host network so fping, DNS, HTTP, and SNMP can
-reach LAN addresses. It runs as root because ICMP needs `NET_RAW`. A
+reach LAN addresses. It runs as barnacle (UID/GID 10001). ICMP needs
+`NET_RAW`, and 514/162 need `NET_BIND_SERVICE`. Bind mounts are chowned
+to 10001. A
 new dev directory is seeded with listen `127.0.0.1:8080`, so the UI is
 not published on the LAN until that field changes. `--bind` and
 `--port` write a new listen address into the active config. Stop a
@@ -377,7 +379,7 @@ scripts/soak.sh --dry
 
 `--modes` is a comma-separated list, `ephemeral`, `disk`, or both
 (the default), so one store mode can be repeated on its own. The
-container runs as root and replaces `config.json` by rename. Before
+container runs as UID 10001 and replaces `config.json` by rename. Before
 each phase the script stops the stack and resets ownership of the
 temporary work directory, or the next write fails with permission
 denied. A failed phase still writes the report and the script exits

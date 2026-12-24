@@ -62,7 +62,7 @@ func TestProbeKeepsSavedSSHLogin(t *testing.T) {
 	report, err := probe.Run(context.Background(), probe.Options{
 		Host: "192.0.2.40", Config: cfg, Transport: tr,
 		Runner: &fake.Runner{Key: host.PublicKey(), Out: linuxOut(t)},
-		Signer: signer, KeyID: "pi",
+		Signer: signer, KeyID: "pi", HostKey: gossh.FingerprintSHA256(host.PublicKey()),
 	})
 	if err != nil {
 		t.Fatal(err)

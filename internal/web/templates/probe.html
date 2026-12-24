@@ -8,6 +8,7 @@
 <form method="post" action="/probe">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Host or IP <input name="host" value="{{.Host}}" required></label>
+<label>Confirm host key <input name="hostKey" placeholder="SHA256:…"></label>
 <button type="submit">Probe</button>
 </form>
 {{if .Report}}

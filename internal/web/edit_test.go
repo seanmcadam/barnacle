@@ -11,6 +11,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -259,6 +262,23 @@ func TestCommitDoesNotBlockReaders(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfigSnapshotFailureIs500(t *testing.T) {
+	t.Run("config: a snapshot that cannot round-trip returns 500 and does not panic", func(t *testing.T) {
+		srv := newAliasServer(t, richConfig(t))
+		srv.mu.Lock()
+		srv.cfg.Targets[0].Latency = &config.Threshold{Warn: math.NaN(), Critical: 1}
+		srv.mu.Unlock()
+		res := do(t, srv.Handler(), httptest.NewRequest(http.MethodGet, "/", nil))
+		if res.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		_ = res.Body.Close()
+		if _, err := srv.snapshotConfig(); err == nil {
+			t.Fatal("snapshot succeeded")
+		}
+	})
 }
 
 func richConfig(t *testing.T) config.Config {

@@ -26,11 +26,15 @@ func TestPinHostKey(t *testing.T) {
 		first := testKey(t)
 		second := testKey(t)
 		pin, err := Pin("", first.PublicKey())
-		if err != nil {
-			t.Fatal(err)
+		if !errors.Is(err, ErrUnconfirmed) {
+			t.Fatalf("unconfirmed %v", err)
 		}
 		if pin != gossh.FingerprintSHA256(first.PublicKey()) || pin == "" {
 			t.Fatalf("pin %q", pin)
+		}
+		confirmed, err := Pin(pin, first.PublicKey())
+		if err != nil || confirmed != pin {
+			t.Fatalf("confirmed %q %v", confirmed, err)
 		}
 		next, err := Pin(pin, second.PublicKey())
 		if !errors.Is(err, ErrHostKey) {
@@ -58,6 +62,17 @@ func TestPinHostKey(t *testing.T) {
 			User:    "barnacle",
 			Signer:  userSigner,
 			Timeout: 5 * time.Second,
+		}, []string{"echo hi"})
+		if !errors.Is(err, ErrUnconfirmed) || res.HostKey != pin {
+			t.Fatalf("unconfirmed dial %v %+v", err, res)
+		}
+		res, err = runner.Run(context.Background(), Dial{
+			Address: host,
+			Port:    port,
+			User:    "barnacle",
+			Signer:  userSigner,
+			Timeout: 5 * time.Second,
+			Pinned:  pin,
 		}, []string{"echo hi"})
 		if err != nil {
 			t.Fatal(err)
@@ -104,6 +119,7 @@ func TestRunSeparatesStderr(t *testing.T) {
 			User:    "barnacle",
 			Signer:  userSigner,
 			Timeout: 5 * time.Second,
+			Pinned:  gossh.FingerprintSHA256(host.PublicKey()),
 		}, []string{"df -P"})
 		if err != nil {
 			t.Fatal(err)

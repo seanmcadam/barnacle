@@ -180,6 +180,10 @@ type Options struct {
 	KeyID        string
 	Timeout      time.Duration
 	StarlinkAddr string
+	// Pinned is the stored host-key fingerprint for this address, if any.
+	Pinned string
+	// HostKey is the fingerprint the operator confirmed for a first pin.
+	HostKey string
 }
 
 // Step is one line of the probe log.
@@ -509,6 +513,10 @@ func (r *Report) ssh(ctx context.Context, opt Options, open bool) string {
 		if timeout < time.Second {
 			timeout = time.Second
 		}
+		pinned := opt.Pinned
+		if pinned == "" {
+			pinned = opt.HostKey
+		}
 		pf, pfErr := preflight.Run(ctx, opt.Runner, preflight.Request{
 			Address: opt.Host,
 			Port:    port,
@@ -517,6 +525,7 @@ func (r *Report) ssh(ctx context.Context, opt Options, open bool) string {
 			Signer:  opt.Signer,
 			Public:  opt.Public,
 			Timeout: timeout,
+			Pinned:  pinned,
 		})
 		if pfErr != nil {
 			sug.Blocked = pfErr.Error()
@@ -524,7 +533,10 @@ func (r *Report) ssh(ctx context.Context, opt Options, open bool) string {
 		} else {
 			sug.Preflight = &pf
 			sug.Target.SSH.HostKey = pf.Pin
-			if err := preflight.AllowSave(pf, true); err != nil {
+			if err := ssh.Confirm(opt.Pinned, opt.HostKey, pf.Pin); err != nil {
+				sug.Blocked = "confirm the host key fingerprint " + pf.Pin + " before saving"
+				sug.Target.SSH.HostKey = ""
+			} else if err := preflight.AllowSave(pf, true); err != nil {
 				sug.Blocked = err.Error()
 			}
 			r.step("preflight", pf.Pin, nil)

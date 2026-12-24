@@ -47,7 +47,7 @@ func Open(dir string) (*DB, error) {
 	if dir == "" {
 		return nil, errors.New("storage: path is empty")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
 	return OpenFS(vfs.Default, dir)

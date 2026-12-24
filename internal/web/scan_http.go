@@ -139,6 +139,7 @@ func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
 	defer s.releaseOutbound()
 	extendWriteDeadline(w, scanWriteBudget)
 	opt := s.probeOptions(host)
+	opt.HostKey = strings.TrimSpace(r.FormValue("hostKey"))
 	opt.Config = scanProbeConfig(opt.Config, target, host)
 	report, err := probe.Run(r.Context(), opt)
 	if err != nil {

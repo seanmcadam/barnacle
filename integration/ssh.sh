@@ -11,6 +11,7 @@ cd "$(dirname "$0")/.."
 SSH_CONFIG_DIR="$(mktemp -d)"
 export SSH_CONFIG_DIR
 cp integration/ssh-config.json "$SSH_CONFIG_DIR/config.json"
+own_ci_dir "$SSH_CONFIG_DIR"
 
 compose() {
   docker compose -f integration/compose.ssh.yaml "$@"
@@ -65,21 +66,34 @@ fi
 # the container. The request is made on the container's loopback so the
 # plain-HTTP guard accepts it. A second call must leave the account usable.
 install_key() {
+  pin=$1
   # curl inside the container talks to 127.0.0.1, so the plain-HTTP guard
   # sees a loopback client. The runtime image does not ship curl.
-  compose exec -T barnacle sh <<'EOF'
+  compose exec -T -u 0 -e PIN="$pin" barnacle sh <<'EOF'
 apk add --no-cache curl >/dev/null
+body='{"name":"pc","address":"sshd","port":22,"user":"barnacle","login":"admin","password":"ci-install-secret","keyId":"ci","profile":"linux","smart":true,"save":false}'
+if [ -n "$PIN" ]; then
+  body=$(printf '%s' "$body" | sed "s/\"save\":false/\"save\":false,\"hostKey\":\"$PIN\"/")
+fi
 curl -fsS \
   -H 'Content-Type: application/json' \
   -H 'X-Barnacle-Request: 1' \
-  -d '{"name":"pc","address":"sshd","port":22,"user":"barnacle","login":"admin","password":"ci-install-secret","keyId":"ci","profile":"linux","smart":true,"save":false}' \
+  -d "$body" \
   http://127.0.0.1:8080/api/preflight/install
 EOF
 }
-install_out="$(install_key)"
+unconfirmed="$(install_key "")"
+printf '%s\n' "$unconfirmed"
+printf '%s\n' "$unconfirmed" | grep -q '"pin"'
+pin="$(printf '%s\n' "$unconfirmed" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("pin") or "")')"
+if [ -z "$pin" ]; then
+  echo "install did not return a host key fingerprint" >&2
+  exit 1
+fi
+install_out="$(install_key "$pin")"
 printf '%s\n' "$install_out"
 printf '%s\n' "$install_out" | grep -q '"checks"'
-again="$(install_key)"
+again="$(install_key "$pin")"
 printf '%s\n' "$again" | grep -q '"checks"'
 
 pre="$(mktemp)"
@@ -87,6 +101,22 @@ code="$(curl -sS -o "$pre" -w '%{http_code}' -X POST \
   -H 'Content-Type: application/json' \
   -H 'X-Barnacle-Request: 1' \
   --data '{"name":"pc","address":"sshd","port":22,"user":"barnacle","keyId":"ci","profile":"linux","smart":true,"save":true}' \
+  "http://${addr}/api/preflight")"
+printf 'unconfirmed preflight %s\n' "$code"
+python3 - "$pre" "$pin" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+if doc.get("saved"):
+    sys.stderr.write("preflight saved before host key confirm: %s\n" % json.dumps(doc))
+    sys.exit(1)
+if doc.get("pin") != sys.argv[2]:
+    sys.stderr.write("unconfirmed pin %s != %s\n" % (doc.get("pin"), sys.argv[2]))
+    sys.exit(1)
+PY
+code="$(curl -sS -o "$pre" -w '%{http_code}' -X POST \
+  -H 'Content-Type: application/json' \
+  -H 'X-Barnacle-Request: 1' \
+  --data "{\"name\":\"pc\",\"address\":\"sshd\",\"port\":22,\"user\":\"barnacle\",\"keyId\":\"ci\",\"profile\":\"linux\",\"smart\":true,\"save\":true,\"hostKey\":\"${pin}\"}" \
   "http://${addr}/api/preflight")"
 printf 'preflight %s\n' "$code"
 cat "$pre"

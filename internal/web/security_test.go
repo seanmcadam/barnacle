@@ -243,3 +243,19 @@ func TestMD5SaveWarning(t *testing.T) {
 		t.Fatalf("missing deprecation warning\n%s", body)
 	}
 }
+
+func TestFrameOptionsDeny(t *testing.T) {
+	t.Run("headers: X-Frame-Options DENY is sent with CSP frame-ancestors none", func(t *testing.T) {
+		f := newFixture(t, time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC))
+		h := f.handler(t)
+		res := do(t, h, httptest.NewRequest(http.MethodGet, "/", nil))
+		defer func() { _ = res.Body.Close() }()
+		if got := res.Header.Get("X-Frame-Options"); got != "DENY" {
+			t.Fatalf("X-Frame-Options %q", got)
+		}
+		csp := res.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "frame-ancestors 'none'") {
+			t.Fatalf("csp %q", csp)
+		}
+	})
+}

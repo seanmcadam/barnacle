@@ -326,8 +326,14 @@ func (s *Server) routes() http.Handler {
 	root.Handle("/", s.authn.Wrap(protected))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", s.csp())
+		if _, err := s.snapshotConfig(); err != nil {
+			s.logf("config: %v", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
 		root.ServeHTTP(w, r)
 	})
 }

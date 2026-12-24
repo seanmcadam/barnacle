@@ -25,8 +25,9 @@ func TestInstall(t *testing.T) {
 	const secret = "install-secret-value"
 
 	t.Run("install: a password session writes the key and the smartctl sudoers drop-in", func(t *testing.T) {
-		runner := &fake.Password{Key: hostKey(t)}
-		res, err := ssh.Install(context.Background(), runner, req(secret, line, ""))
+		key := hostKey(t)
+		runner := &fake.Password{Key: key}
+		res, err := ssh.Install(context.Background(), runner, req(secret, line, gossh.FingerprintSHA256(key)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,11 +45,13 @@ func TestInstall(t *testing.T) {
 	})
 
 	t.Run("install: a second run uses the same idempotent script", func(t *testing.T) {
-		runner := &fake.Password{Key: hostKey(t)}
-		if _, err := ssh.Install(context.Background(), runner, req(secret, line, "")); err != nil {
+		key := hostKey(t)
+		pin := gossh.FingerprintSHA256(key)
+		runner := &fake.Password{Key: key}
+		if _, err := ssh.Install(context.Background(), runner, req(secret, line, pin)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ssh.Install(context.Background(), runner, req(secret, line, "")); err != nil {
+		if _, err := ssh.Install(context.Background(), runner, req(secret, line, pin)); err != nil {
 			t.Fatal(err)
 		}
 		if len(runner.Calls) != 4 {
@@ -62,8 +65,9 @@ func TestInstall(t *testing.T) {
 	})
 
 	t.Run("install: a wrong password is refused and is not in the error", func(t *testing.T) {
-		runner := &fake.Password{Key: hostKey(t), AuthErr: ssh.ErrAuth}
-		_, err := ssh.Install(context.Background(), runner, req(secret, line, ""))
+		key := hostKey(t)
+		runner := &fake.Password{Key: key, AuthErr: ssh.ErrAuth}
+		_, err := ssh.Install(context.Background(), runner, req(secret, line, gossh.FingerprintSHA256(key)))
 		if !errors.Is(err, ssh.ErrAuth) {
 			t.Fatalf("err %v", err)
 		}
@@ -76,8 +80,9 @@ func TestInstall(t *testing.T) {
 	})
 
 	t.Run("install: a sudo failure is refused and is not in the error", func(t *testing.T) {
-		runner := &fake.Password{Key: hostKey(t), FailSudo: true}
-		_, err := ssh.Install(context.Background(), runner, req(secret, line, ""))
+		key := hostKey(t)
+		runner := &fake.Password{Key: key, FailSudo: true}
+		_, err := ssh.Install(context.Background(), runner, req(secret, line, gossh.FingerprintSHA256(key)))
 		if !errors.Is(err, ssh.ErrSudo) {
 			t.Fatalf("err %v", err)
 		}

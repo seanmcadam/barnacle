@@ -47,10 +47,10 @@ func TestSlowInstallAndPreflightSurviveWriteTimeout(t *testing.T) {
 
 	t.Run("preflight SMART: opening session plus disk reads past 15s still return HTTP", func(t *testing.T) {
 		t.Parallel()
-		runner, _ := passingRunner(t)
+		runner, pin := passingRunner(t)
 		delayed := &delayRunner{inner: runner, wait: 8 * time.Second, diskWait: 10 * time.Second}
 		base := serveLive(t, liveOptions(t, delayed, nil))
-		body := assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight", preflightBody(true), 40*time.Second)
+		body := assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight", preflightBodyPin(true, pin), 40*time.Second)
 		if !strings.Contains(body, `"status": "pass"`) && !strings.Contains(body, `"status":"pass"`) {
 			t.Fatalf("SMART preflight did not finish: %s", body)
 		}
@@ -73,36 +73,38 @@ func TestSlowInstallAndPreflightSurviveWriteTimeout(t *testing.T) {
 
 	t.Run("install SMART: a password session longer than 15s still returns HTTP", func(t *testing.T) {
 		t.Parallel()
-		runner, _ := passingRunner(t)
-		password := &delayPassword{inner: &fake.Password{Key: installHostKey(t)}, wait: writeTimeout + 2*time.Second}
+		runner, pin := passingRunner(t)
+		password := &delayPassword{inner: &fake.Password{Key: runner.Key}, wait: writeTimeout + 2*time.Second}
 		base := serveLive(t, liveOptions(t, runner, password))
-		assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight/install", installBody(true), 40*time.Second)
+		assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight/install", installBodyPin(true, pin), 40*time.Second)
 	})
 
 	t.Run("install: a password session longer than 15s still returns HTTP", func(t *testing.T) {
 		t.Parallel()
-		runner, _ := passingRunner(t)
-		password := &delayPassword{inner: &fake.Password{Key: installHostKey(t)}, wait: writeTimeout + 2*time.Second}
+		runner, pin := passingRunner(t)
+		password := &delayPassword{inner: &fake.Password{Key: runner.Key}, wait: writeTimeout + 2*time.Second}
 		base := serveLive(t, liveOptions(t, runner, password))
-		assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight/install", installBody(false), 40*time.Second)
+		assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight/install", installBodyPin(false, pin), 40*time.Second)
 	})
 
 	t.Run("install HTML: a password session longer than 15s still returns HTTP", func(t *testing.T) {
 		t.Parallel()
-		runner, _ := passingRunner(t)
-		password := &delayPassword{inner: &fake.Password{Key: installHostKey(t)}, wait: writeTimeout + 2*time.Second}
+		runner, pin := passingRunner(t)
+		password := &delayPassword{inner: &fake.Password{Key: runner.Key}, wait: writeTimeout + 2*time.Second}
 		base := serveLive(t, liveOptions(t, runner, password))
-		assertHTMLSurvivesWriteTimeout(t, base, "/preflight/install", installFormValues(false), 40*time.Second)
+		form := installFormValues(false)
+		form.Set("hostKey", pin)
+		assertHTMLSurvivesWriteTimeout(t, base, "/preflight/install", form, 40*time.Second)
 	})
 
 	t.Run("install: password session plus preflight past 15s still returns HTTP", func(t *testing.T) {
 		t.Parallel()
-		runner, _ := passingRunner(t)
+		runner, pin := passingRunner(t)
 		delayed := &delayRunner{inner: runner, wait: 12 * time.Second}
-		password := &delayPassword{inner: &fake.Password{Key: installHostKey(t)}, wait: 18 * time.Second}
+		password := &delayPassword{inner: &fake.Password{Key: runner.Key}, wait: 18 * time.Second}
 		base := serveLive(t, liveOptions(t, delayed, password))
 		started := time.Now()
-		body := assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight/install", installBody(false), 50*time.Second)
+		body := assertHTTPSurvivesWriteTimeout(t, base, "/api/preflight/install", installBodyPin(false, pin), 50*time.Second)
 		if time.Since(started) < 25*time.Second {
 			t.Fatalf("combined install finished too quickly to cover SSH plus preflight: %s", time.Since(started))
 		}
@@ -327,12 +329,28 @@ func preflightBody(smart bool) string {
 	return `{"name":"pc","address":"192.0.2.20","port":22,"user":"barnacle","keyId":"pi","profile":"linux","smart":` + smartFlag + `}`
 }
 
+func preflightBodyPin(smart bool, pin string) string {
+	smartFlag := "false"
+	if smart {
+		smartFlag = "true"
+	}
+	return `{"name":"pc","address":"192.0.2.20","port":22,"user":"barnacle","keyId":"pi","profile":"linux","smart":` + smartFlag + `,"hostKey":"` + pin + `"}`
+}
+
 func installBody(smart bool) string {
 	smartFlag := "false"
 	if smart {
 		smartFlag = "true"
 	}
 	return `{"name":"pc","address":"192.0.2.20","port":22,"user":"barnacle","login":"admin","password":"secret","keyId":"pi","profile":"linux","smart":` + smartFlag + `}`
+}
+
+func installBodyPin(smart bool, pin string) string {
+	smartFlag := "false"
+	if smart {
+		smartFlag = "true"
+	}
+	return `{"name":"pc","address":"192.0.2.20","port":22,"user":"barnacle","login":"admin","password":"secret","keyId":"pi","profile":"linux","smart":` + smartFlag + `,"hostKey":"` + pin + `"}`
 }
 
 func preflightFormValues(smart bool) url.Values {

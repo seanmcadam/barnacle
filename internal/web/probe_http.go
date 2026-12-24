@@ -117,7 +117,7 @@ func (s *Server) probePage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) probePost(w http.ResponseWriter, r *http.Request) {
-	host, api, err := s.probeHost(r)
+	host, api, hostKey, err := s.probeHost(r)
 	if err != nil {
 		s.failProbe(w, r, host, err)
 		return
@@ -136,6 +136,7 @@ func (s *Server) probePost(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.releaseOutbound()
 	opt := s.probeOptions(host)
+	opt.HostKey = hostKey
 	report, err := probe.Run(r.Context(), opt)
 	if err != nil {
 		s.failProbe(w, r, host, err)
@@ -234,31 +235,32 @@ func displayChoices(v url.Values) map[string]string {
 	return out
 }
 
-func (s *Server) probeHost(r *http.Request) (string, bool, error) {
+func (s *Server) probeHost(r *http.Request) (string, bool, string, error) {
 	if wantsAPI(r) {
 		if err := checkAPI(r); err != nil {
-			return "", true, err
+			return "", true, "", err
 		}
 		var body struct {
-			Host string `json:"host"`
+			Host    string `json:"host"`
+			HostKey string `json:"hostKey"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, maxFormBytes)).Decode(&body); err != nil {
-			return "", true, err
+			return "", true, "", err
 		}
 		host := strings.TrimSpace(body.Host)
 		if err := validProbeHost(host); err != nil {
-			return host, true, err
+			return host, true, "", err
 		}
-		return host, true, nil
+		return host, true, strings.TrimSpace(body.HostKey), nil
 	}
 	if err := s.readForm(r); err != nil {
-		return "", false, err
+		return "", false, "", err
 	}
 	host := strings.TrimSpace(r.FormValue("host"))
 	if err := validProbeHost(host); err != nil {
-		return host, false, err
+		return host, false, "", err
 	}
-	return host, false, nil
+	return host, false, strings.TrimSpace(r.FormValue("hostKey")), nil
 }
 
 func (s *Server) probeOptions(host string) probe.Options {
@@ -268,6 +270,12 @@ func (s *Server) probeOptions(host string) probe.Options {
 	}
 	if opt.Transport == nil {
 		opt.Transport = probe.Live{}
+	}
+	for _, target := range cfg.Targets {
+		if target.SSH != nil && (target.Address == host || target.ScheduleName() == host || target.Name == host) {
+			opt.Pinned = target.SSH.HostKey
+			break
+		}
 	}
 	if len(cfg.KeyStore.Keys) > 0 {
 		id := cfg.KeyStore.Keys[0].ID

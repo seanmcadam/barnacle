@@ -199,6 +199,9 @@ func sshOutput(stderr io.Writer, address string, port int, user, keyPath, pin st
 			return nil, err
 		}
 	}
+	if errors.Is(err, ssh.ErrUnconfirmed) {
+		return nil, fmt.Errorf("confirm the host key and pass --pin %s", res.HostKey)
+	}
 	if err != nil && (len(res.Commands) == 0 || len(res.Commands[0].Output) == 0) {
 		return nil, err
 	}

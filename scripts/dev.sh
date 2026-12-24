@@ -130,8 +130,10 @@ Flags on up win over the environment. When both an on flag and its
 --no- form are passed, the last one wins. A later up without --grafana
 or --host-stats turns those off. down removes stack.env.
 
-The container uses the host network and runs as root so fping can send
-ICMP. Production compose.yaml is not modified.
+The container uses the host network and runs as barnacle (UID/GID 10001).
+File capabilities plus NET_RAW and NET_BIND_SERVICE let fping send ICMP
+and let the process bind 514 and 162. Production compose.yaml is not
+modified.
 EOF
 }
 
@@ -471,6 +473,31 @@ ensure_dirs() {
   chmod 700 "$DEV_DIR" "$DEV_DIR/config" "$DEV_DIR/config/keys" "$DEV_DIR/configs" "$DEV_DIR/data" || true
 }
 
+# The image runs as barnacle (UID/GID 10001). Bind mounts keep the host
+# owner until this hands the runtime directories to that user. Host-side
+# config writes reclaim ownership first, because those directories are 0700.
+own_bind_mounts() {
+  require_docker
+  docker run --rm -v "$DEV_DIR":/d alpine:3.25 \
+    chown -R 10001:10001 /d/config /d/configs /d/data
+}
+
+reclaim_bind_mounts() {
+  uid=$(id -u)
+  gid=$(id -g)
+  if [ -d "$DEV_DIR/config" ]; then
+    owner=$(stat -c %u "$DEV_DIR/config" 2>/dev/null || stat -f %u "$DEV_DIR/config")
+    if [ "$owner" = "$uid" ]; then
+      return 0
+    fi
+  else
+    return 0
+  fi
+  require_docker
+  docker run --rm -v "$DEV_DIR":/d alpine:3.25 \
+    chown -R "${uid}:${gid}" /d/config /d/configs /d/data
+}
+
 require_docker() {
   if ! command -v docker >/dev/null 2>&1; then
     die "docker is not installed"
@@ -606,7 +633,7 @@ canonicalize() {
   dest_dir=$(dirname "$dest")
   mkdir -p "$dest_dir"
   tmp=$(mktemp "$dest_dir/.tmp.XXXXXX")
-  if ! docker run --rm --network none \
+  if ! docker run --rm --user 0 --network none \
     -v "${src}:/in/config.json:ro" \
     "$IMAGE" check --print /in/config.json > "$tmp"; then
     rm -f "$tmp"
@@ -660,6 +687,7 @@ reload_if_running() {
     return 0
   fi
   compose stop barnacle
+  own_bind_mounts
   compose start barnacle
   wait_http
 }
@@ -758,6 +786,9 @@ cmd_up() {
   done
   validate_stack
   assign_listen_override
+  if [ "${BARNACLE_DEV_PLAN:-}" != 1 ]; then
+    reclaim_bind_mounts
+  fi
   ensure_dirs
   write_stack
   if [ "${BARNACLE_DEV_PLAN:-}" = 1 ]; then
@@ -782,6 +813,7 @@ cmd_up() {
   if [ "$GRAFANA" = 1 ] && container_running grafana; then
     graf_was=1
   fi
+  own_bind_mounts
   compose up -d --no-build --remove-orphans
   if [ "$graf_was" = 1 ]; then
     compose restart grafana
@@ -803,6 +835,7 @@ cmd_down() {
     return 0
   fi
   compose down --remove-orphans
+  reclaim_bind_mounts
   clear_stack
   echo "stopped"
   echo "dir ${DEV_DIR}"
@@ -857,6 +890,7 @@ config_list() {
   if [ $# -ne 0 ]; then
     die2 "config list takes no arguments"
   fi
+  reclaim_bind_mounts
   echo "dir ${DEV_DIR}"
   marker=
   if [ -f "$DEV_DIR/active-name" ]; then
@@ -895,6 +929,7 @@ config_save() {
   fi
   name=$1
   valid_config_name "$name" || die2 "invalid config name ${name}"
+  reclaim_bind_mounts
   if [ ! -f "$ACTIVE" ]; then
     die "no active config at ${ACTIVE}"
   fi
@@ -904,6 +939,9 @@ config_save() {
     die "active config did not validate; nothing saved"
   fi
   remember_name "$name"
+  if container_running barnacle; then
+    own_bind_mounts
+  fi
   echo "saved ${name}"
 }
 
@@ -914,6 +952,7 @@ config_restore() {
   name=$1
   valid_config_name "$name" || die2 "invalid config name ${name}"
   src=$DEV_DIR/configs/${name}.json
+  reclaim_bind_mounts
   if [ ! -f "$src" ]; then
     die "no saved config ${name}"
   fi
@@ -945,6 +984,7 @@ config_export() {
     dest=$(abs_path "$dest")
   fi
   src=$DEV_DIR/configs/${name}.json
+  reclaim_bind_mounts
   if [ ! -f "$src" ]; then
     die "no saved config ${name}"
   fi
@@ -1008,6 +1048,7 @@ config_import() {
     die "no file ${file}"
   fi
   dest=$DEV_DIR/configs/${name}.json
+  reclaim_bind_mounts
   if [ -f "$dest" ] && [ "$force" != 1 ]; then
     die2 "config ${name} exists; use --force to replace it"
   fi
@@ -1015,6 +1056,9 @@ config_import() {
   require_image
   if ! canonicalize "$file" "$dest"; then
     die "import did not validate; nothing stored"
+  fi
+  if container_running barnacle; then
+    own_bind_mounts
   fi
   echo "imported ${name}"
 }
@@ -1026,13 +1070,14 @@ config_check() {
   if [ $# -eq 1 ]; then
     file=$(abs_path "$1")
   else
+    reclaim_bind_mounts
     file=$ACTIVE
   fi
   if [ ! -f "$file" ]; then
     die "no config file ${file}"
   fi
   require_image
-  docker run --rm --network none \
+  docker run --rm --user 0 --network none \
     -v "${file}:/in/config.json:ro" \
     "$IMAGE" check /in/config.json
 }
@@ -1498,6 +1543,7 @@ config_new() {
     prompt_specs "$work/spec-snmp" "SNMP targets (addr:community, addr:community=name, or addr:community=name/iface, empty line to finish):"
   fi
   dest=$DEV_DIR/configs/${cfg_name}.json
+  reclaim_bind_mounts
   if [ -f "$dest" ] && [ "$force" != 1 ]; then
     die2 "config ${cfg_name} exists; use --force to replace it"
   fi

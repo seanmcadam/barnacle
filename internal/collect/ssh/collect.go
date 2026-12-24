@@ -10,8 +10,9 @@
 //
 // The session is behind Runner. Tests pass canned command output. Linux
 // reuses the /proc and df parsers. macOS uses sysctl, vm_stat, and
-// netstat -ib. Windows uses PowerShell Get-CimInstance. The host key is
-// pinned on first preflight; a later mismatch fails and the pin is kept.
+// netstat -ib. Windows uses PowerShell Get-CimInstance. The host key
+// fingerprint is shown on first preflight and stored only after the
+// operator confirms it; a later mismatch fails and the pin is kept.
 package ssh
 
 import (
