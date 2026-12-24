@@ -400,6 +400,9 @@ func TestHomeGraphGroups(t *testing.T) {
 		if lightsAt < 0 || tilesAt <= lightsAt || graphsAt <= tilesAt {
 			t.Fatalf("order lights=%d tiles=%d graphs=%d\n%s", lightsAt, tilesAt, graphsAt, body)
 		}
+		if !strings.Contains(body, `<h2>Barnacle Host and Starlink(s)</h2>`) {
+			t.Fatalf("host heading\n%s", body)
+		}
 	})
 }
 
