@@ -33,6 +33,9 @@ const (
 
 type targetView struct {
 	Title          string
+	Status         []StatusItem
+	User           string
+	Nav            string
 	Label          string
 	Addr           string
 	Tone           string

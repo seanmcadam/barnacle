@@ -23,6 +23,9 @@ const maxUpload = 1 << 20
 
 type configView struct {
 	Title          string
+	Status         []StatusItem
+	User           string
+	Nav            string
 	Error          string
 	Notice         string
 	Restart        []string
@@ -173,7 +176,7 @@ type saveBody struct {
 }
 
 func (s *Server) configPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "config", s.configView(w, r, "", nil))
+	s.render(w, r, "config", s.configView(w, r, "", nil))
 }
 
 func (s *Server) configView(w http.ResponseWriter, r *http.Request, errText string, note *ApplyResult) configView {
@@ -568,7 +571,7 @@ func (s *Server) finishConfig(w http.ResponseWriter, r *http.Request, note Apply
 		return
 	}
 	if err != nil {
-		s.renderStatus(w, http.StatusBadRequest, "config", s.configView(w, r, err.Error(), nil))
+		s.renderStatus(w, r, http.StatusBadRequest, "config", s.configView(w, r, err.Error(), nil))
 		return
 	}
 	notice := "Saved."
@@ -592,7 +595,7 @@ func (s *Server) failConfig(w http.ResponseWriter, r *http.Request, err error) {
 		writeSave(w, ApplyResult{}, err)
 		return
 	}
-	s.renderStatus(w, status, "config", s.configView(w, r, err.Error(), nil))
+	s.renderStatus(w, r, status, "config", s.configView(w, r, err.Error(), nil))
 }
 
 func writeSave(w http.ResponseWriter, note ApplyResult, err error) {

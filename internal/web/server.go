@@ -355,15 +355,20 @@ func grafanaOrigin(raw string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-func (s *Server) render(w http.ResponseWriter, name string, data any) {
-	s.renderStatus(w, http.StatusOK, name, data)
+func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, data any) {
+	s.renderStatus(w, r, http.StatusOK, name, data)
 }
 
-func (s *Server) renderStatus(w http.ResponseWriter, status int, name string, data any) {
+func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
+	filled, err := s.withChrome(r, name, data)
+	if err != nil {
+		s.fail(w, name, err)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
+	if err := s.tmpl.ExecuteTemplate(w, name, filled); err != nil {
 		s.logf("render %s: %v", name, err)
 	}
 }

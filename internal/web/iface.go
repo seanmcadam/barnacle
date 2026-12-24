@@ -25,6 +25,9 @@ const noRangeSamples = "No samples in this range."
 
 type ifaceView struct {
 	Title      string
+	Status     []StatusItem
+	User       string
+	Nav        string
 	Label      string
 	Addr       string
 	Iface      string
@@ -70,7 +73,7 @@ func (s *Server) ifacePage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "interface", err)
 		return
 	}
-	s.render(w, "iface", view)
+	s.render(w, r, "iface", view)
 }
 
 // recordedIfaceNames returns interface names that have a stored

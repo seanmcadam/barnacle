@@ -74,6 +74,7 @@ nav.home-menu {
 }
 nav.home-menu a { text-decoration: none; }
 nav.home-menu a:hover { text-decoration: underline; }
+nav.home-menu a.on { text-decoration: underline; }
 header.home-head form.signout { padding: 0; margin: 0; }
 header.home-head form.signout button {
   font: inherit;

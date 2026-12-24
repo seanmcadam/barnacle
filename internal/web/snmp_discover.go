@@ -95,7 +95,7 @@ func (s *Server) failSNMPDiscover(w http.ResponseWriter, r *http.Request, err er
 		writeSave(w, ApplyResult{}, err)
 		return
 	}
-	s.renderStatus(w, status, "config", s.configView(w, r, err.Error(), nil))
+	s.renderStatus(w, r, status, "config", s.configView(w, r, err.Error(), nil))
 }
 
 func snmpDiscoverEditName(r *http.Request) string {

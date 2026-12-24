@@ -41,6 +41,9 @@ type preflightForm struct {
 
 type preflightPage struct {
 	Title   string
+	Status  []StatusItem
+	User    string
+	Nav     string
 	Error   string
 	Form    preflightForm
 	Report  *preflight.Report
@@ -62,7 +65,7 @@ type preflightJSON struct {
 func (s *Server) preflightPage(w http.ResponseWriter, r *http.Request) {
 	page := s.blankPreflight()
 	page.CSRF = s.csrfToken(w, r)
-	s.render(w, "preflight", page)
+	s.render(w, r, "preflight", page)
 }
 
 func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +200,7 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 	page.Refused = refused
 	page.Polling = polling
 	page.CSRF = s.csrfToken(w, r)
-	s.render(w, "preflight", page)
+	s.render(w, r, "preflight", page)
 }
 
 func extendWriteDeadline(w http.ResponseWriter, d time.Duration) {
@@ -227,7 +230,7 @@ func (s *Server) preflightError(w http.ResponseWriter, r *http.Request, status i
 	page.Form = form
 	page.Error = msg
 	page.CSRF = s.csrfToken(w, r)
-	s.renderStatus(w, status, "preflight", page)
+	s.renderStatus(w, r, status, "preflight", page)
 }
 
 func (s *Server) blankPreflight() preflightPage {

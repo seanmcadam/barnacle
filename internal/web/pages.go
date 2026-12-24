@@ -25,6 +25,9 @@ var errBadRange = errors.New("web: bad range")
 
 type detailView struct {
 	Title    string
+	Status   []StatusItem
+	User     string
+	Nav      string
 	Name     string
 	Mode     string
 	Since    string
@@ -74,6 +77,9 @@ type outageRow struct {
 
 type reportView struct {
 	Title   string
+	Status  []StatusItem
+	User    string
+	Nav     string
 	From    string
 	To      string
 	Rows    []reportRow
@@ -99,6 +105,8 @@ type namedOutage struct {
 type statusView struct {
 	Title  string
 	Status []StatusItem
+	User   string
+	Nav    string
 	Alerts []alertRow
 }
 
@@ -112,6 +120,9 @@ type alertRow struct {
 
 type graphPage struct {
 	Title   string
+	Status  []StatusItem
+	User    string
+	Nav     string
 	Band    graphView
 	Choices []choiceView
 	Charts  bool
@@ -121,6 +132,9 @@ type graphPage struct {
 
 type loginView struct {
 	Title    string
+	Status   []StatusItem
+	User     string
+	Nav      string
 	Error    string
 	Username string
 }
@@ -136,7 +150,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	view.Bandwidth.CSRF = token
 	view.CSRF = token
 	view.Next = safeNext(r.URL.RequestURI())
-	s.render(w, "home", view)
+	s.render(w, r, "home", view)
 }
 
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +163,7 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		}
 		view.CSRF = s.csrfToken(w, r)
 		view.Next = safeNext(r.URL.RequestURI())
-		s.render(w, "target", view)
+		s.render(w, r, "target", view)
 		return
 	}
 	if !s.known(name) {
@@ -161,7 +175,7 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "device", err)
 		return
 	}
-	s.render(w, "detail", view)
+	s.render(w, r, "detail", view)
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +188,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "report", err)
 		return
 	}
-	s.render(w, "report", view)
+	s.render(w, r, "report", view)
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +221,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 			Message: al.Message,
 		})
 	}
-	s.render(w, "status", statusView{Title: "Status", Status: home.Status, Alerts: rows})
+	s.render(w, r, "status", statusView{Title: "Status", Status: home.Status, Alerts: rows})
 }
 
 func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
@@ -233,7 +247,7 @@ func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
 	band := s.bandForRequest(r, cfg, kind, title, series)
 	token := s.csrfToken(w, r)
 	band.CSRF = token
-	s.render(w, "graph", graphPage{
+	s.render(w, r, "graph", graphPage{
 		Title:   title,
 		Band:    band,
 		Choices: s.choices(kind, cfg),
@@ -248,7 +262,7 @@ func (s *Server) loginGet(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	s.render(w, "login", loginView{Title: "Sign in"})
+	s.render(w, r, "login", loginView{Title: "Sign in"})
 }
 
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
@@ -263,7 +277,7 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 			if len(name) > 128 {
 				name = name[:128]
 			}
-			s.render(w, "login", loginView{
+			s.render(w, r, "login", loginView{
 				Title:    "Sign in",
 				Error:    "Invalid username or password.",
 				Username: name,

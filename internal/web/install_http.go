@@ -212,7 +212,7 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	page.Saved = saved
 	page.Refused = refused
 	page.Polling = polling
-	s.render(w, "preflight", page)
+	s.render(w, r, "preflight", page)
 }
 
 func (s *Server) installUnconfirmed(w http.ResponseWriter, r *http.Request, form installForm, pin string) {
@@ -240,7 +240,7 @@ func (s *Server) installUnconfirmed(w http.ResponseWriter, r *http.Request, form
 	}
 	page.Report = &report
 	page.Refused = confirmHint(ssh.ErrUnconfirmed, pin)
-	s.render(w, "preflight", page)
+	s.render(w, r, "preflight", page)
 }
 
 func (s *Server) installError(w http.ResponseWriter, r *http.Request, status int, form installForm, msg string) {
@@ -255,7 +255,7 @@ func (s *Server) installError(w http.ResponseWriter, r *http.Request, status int
 		KeyID: form.KeyID, Profile: form.Profile, From: form.From, SMART: form.SMART,
 	}
 	page.Error = msg
-	s.renderStatus(w, status, "preflight", page)
+	s.renderStatus(w, r, status, "preflight", page)
 }
 
 func (s *Server) guardInstall(r *http.Request) error {

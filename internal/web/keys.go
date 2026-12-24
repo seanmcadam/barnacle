@@ -20,6 +20,9 @@ import (
 
 type keysPage struct {
 	Title   string
+	Status  []StatusItem
+	User    string
+	Nav     string
 	Error   string
 	Inline  bool
 	Warning string
@@ -127,7 +130,7 @@ func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
 	page := s.keyList("")
 	page.Fresh = &keyFresh{ID: id, Public: mat.Public, Line: line, Profile: profile}
 	page.CSRF = s.csrfToken(w, r)
-	s.render(w, "keys", page)
+	s.render(w, r, "keys", page)
 }
 
 func (s *Server) keysDelete(w http.ResponseWriter, r *http.Request) {
@@ -187,13 +190,13 @@ func (s *Server) keysError(w http.ResponseWriter, r *http.Request, status int, m
 	}
 	page := s.keyList(msg)
 	page.CSRF = s.csrfToken(w, r)
-	s.renderStatus(w, status, "keys", page)
+	s.renderStatus(w, r, status, "keys", page)
 }
 
 func (s *Server) renderKeys(w http.ResponseWriter, r *http.Request, status int, msg string) {
 	page := s.keyList(msg)
 	page.CSRF = s.csrfToken(w, r)
-	s.renderStatus(w, status, "keys", page)
+	s.renderStatus(w, r, status, "keys", page)
 }
 
 func (s *Server) keyList(msg string) keysPage {
