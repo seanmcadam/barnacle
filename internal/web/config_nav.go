@@ -173,7 +173,7 @@ func configSectionFromPath(path string) string {
 		return configSectionAuth
 	case "/config/host":
 		return configSectionHost
-	case "/config/target", "/config/target/delete", "/config/target/interface":
+	case "/config/target", "/config/target/delete", "/config/target/interface", "/config/target/snmp-discover":
 		return configSectionTargets
 	case "/config/starlink", "/config/starlink/delete":
 		return configSectionStarlink
