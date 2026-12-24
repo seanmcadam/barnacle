@@ -191,6 +191,8 @@
 <label>Timeout <input name="snmpTimeout" value="{{.Form.SNMPTimeout}}"></label>
 <label>Retries <input name="snmpRetries" value="{{.Form.SNMPRetries}}" inputmode="numeric"></label>
 <p>New SNMPv3 agents should use SHA256 and AES. MD5 and DES are deprecated.</p>
+<p>SNMP Discover walks this target with the credentials in this form, or with the saved community or passwords when those fields are left blank. Discovered names replace the interface list. Names the agent does not report are removed. Metrics and thresholds stay on names that still exist.</p>
+<p><button type="submit" formaction="/config/target/snmp-discover">SNMP Discover</button></p>
 {{range .Form.Interfaces}}
 <p>
 <label>Interface <input name="iface" value="{{.Name}}"></label>

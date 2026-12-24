@@ -268,7 +268,7 @@ func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 		Uplink:     uplinkBoxes(nil),
 		Ping:       true,
 		Parents:    parentOptions(cfg, "", ""),
-		Interfaces: []ifaceForm{{Name: "eth0"}},
+		Interfaces: ifaceForms(nil),
 		Profile:    config.ProfileLinux,
 		CheckForm:  checkForm{Kind: config.KindDNS},
 	}

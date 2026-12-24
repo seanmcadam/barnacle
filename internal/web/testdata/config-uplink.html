@@ -98,12 +98,14 @@
 <label>Timeout <input name="snmpTimeout" value=""></label>
 <label>Retries <input name="snmpRetries" value="" inputmode="numeric"></label>
 <p>New SNMPv3 agents should use SHA256 and AES. MD5 and DES are deprecated.</p>
+<p>SNMP Discover walks this target with the credentials in this form, or with the saved community or passwords when those fields are left blank. Discovered names replace the interface list. Names the agent does not report are removed. Metrics and thresholds stay on names that still exist.</p>
+<p><button type="submit" formaction="/config/target/snmp-discover">SNMP Discover</button></p>
 
 <p>
-<label>Interface <input name="iface" value="eth0"></label>
+<label>Interface <input name="iface" value=""></label>
 <input type="hidden" name="ifaceIndex" value="">
-<label><input type="checkbox" name="ifaceIn" value="eth0"> in</label>
-<label><input type="checkbox" name="ifaceOut" value="eth0"> out</label>
+<label><input type="checkbox" name="ifaceIn" value=""> in</label>
+<label><input type="checkbox" name="ifaceOut" value=""> out</label>
 <label>Bandwidth warn <input name="bandwidthWarn" value=""></label>
 <label>Bandwidth critical <input name="bandwidthCritical" value=""></label>
 <label>Errors warn <input name="errorsWarn" value=""></label>
