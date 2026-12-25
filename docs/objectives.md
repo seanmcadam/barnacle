@@ -5,21 +5,31 @@ Sean's three objectives for the next two Barnacle releases after
 until a later note accepts them. Items under [Open items](#open-items)
 are undecided.
 
-The current product keys monitors by name. Ping targets live in
-`targets`. DNS and HTTP checks live in `checks`. The local host and
-each Starlink dish have their own entries. Config uniqueness, series
-labels, outages, and `/device/<name>` pages all use that name. A
-target's `address` may already be an IP or a hostname. Series still
-carry `target="<name>"`. The home page starts with a header that
-holds the status bar, the menu, and the tug banner, then one
-traffic light per target, host and Starlink tiles, and the homepage
-graphs (requirement 8.10). With no `homeGraphs` groups those graphs are the
-uplink and interface graphs. Light colors follow the rules settled in
-O2-3. Detail pages and alerts still use warn and critical (8.11).
+On `main`, a target is one monitored unit keyed by address. Ping,
+SNMP, SSH, and nested DNS and HTTP checks live on that `targets`
+entry. The local host and each Starlink dish stay top-level. Series
+carry `target="<canonical-ip>"`. DNS and HTTP series also carry
+`check`. `/device/<canonical-ip>` is the canonical page;
+`/device/<name>` still opens it. Every web page starts with the
+shared header: the status bar, the menu, and the linked tug banner.
+The home page then draws one traffic light per target, host and
+Starlink tiles under Barnacle Host and Starlink(s), and the homepage
+graphs (requirement 8.10). Lights follow `targets` order and can be
+rearranged by drag and drop. With no `homeGraphs` groups those graphs
+are the uplink and interface graphs. Light colors follow the rules
+settled in O2-3. Detail pages and alerts still use warn and critical
+(8.11).
+
+The `v0.2.0` baseline this document started from keyed monitors by
+name, kept DNS and HTTP checks in a top-level `checks` array, and
+labeled series `target="<name>"`. That layout still loads. The next
+save writes the per-target shape.
 
 Which of the three objectives lands in which of the two releases is
 an [open item](#open-items). A proposed PR split is under
 [Development plan (PR breakdown)](#development-plan-pr-breakdown).
+Much of that split is already on `main`; the remaining text is the
+design record.
 
 ## Objective 1 — Reorganize targets as a single monitored unit
 
@@ -817,7 +827,7 @@ address.
 
 Settled for this slice:
 
-- The status bar sits below the lights.
+- The status bar sits in the top header, above the lights.
 - Red is the ping downAfter/upAfter state. A single missed poll is
   yellow, not red.
 - Yellow is latency at or above that target's warn bound, a failing
@@ -969,8 +979,8 @@ Settled for this slice:
 - With no groups configured, the homepage keeps the existing uplink
   and interface graphs. With groups configured, the selected group
   replaces them.
-- Graphs sit below the traffic lights. Lights, the status bar, and
-  host and Starlink tiles stay as they are. Groups follow `order`,
+- Graphs sit below the traffic lights. The status bar stays in the
+  top header. Host and Starlink tiles stay as they are. Groups follow `order`,
   then file order. Graphs follow file order. Titles come from config.
 - An unknown `group` query falls back to the default group and says
   so. An unset `selectedGroup` uses the first ordered group. A graph
@@ -1362,7 +1372,8 @@ These are undecided. Later work can settle them from this list.
   Settled in O2-1: those stay top-level. Per-target trap association
   still has no config field.
 - Whether the current status bar stays above the homepage traffic
-  lights. Settled in O2-3: the status bar sits below the lights.
+  lights. Settled: the status bar sits in the top header, above the
+  lights.
 - Homepage graph-group field names, including group id, title,
   order, and series selectors. Settled in O2-1: `homeGraphs`,
   `selectedGroup`, `groups`, `id`, `title`, `order`, `graphs`,
