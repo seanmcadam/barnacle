@@ -118,6 +118,7 @@ type parentOption struct {
 
 type ifaceForm struct {
 	Name        string
+	Label       string
 	Index       string
 	In          bool
 	Out         bool
@@ -343,7 +344,7 @@ func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 func ifaceForms(ifaces []config.Interface) []ifaceForm {
 	out := make([]ifaceForm, 0, len(ifaces)+1)
 	for _, iface := range ifaces {
-		row := ifaceForm{Name: iface.Name}
+		row := ifaceForm{Name: iface.Name, Label: iface.Label}
 		if iface.Index != 0 {
 			row.Index = strconv.Itoa(iface.Index)
 		}

@@ -10,114 +10,10 @@ package probe
 import (
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 
 	"github.com/seanmcadam/barnacle/internal/config"
 )
-
-// ifaceIdent turns an SNMP ifName or ifDescr into a config interface
-// name, unique within used. The original name is kept when it already
-// passes config.ValidIface. Otherwise only disallowed characters are
-// rewritten. Index is used only when the sanitized name would otherwise
-// be empty.
-func ifaceIdent(raw string, index int, used map[string]struct{}) string {
-	name := strings.TrimSpace(raw)
-	if config.ValidIface(name) != nil {
-		name = sanitizeIface(name)
-	}
-	if name == "" {
-		if index > 0 {
-			name = "if" + strconv.Itoa(index)
-		} else {
-			name = "iface"
-		}
-	}
-	if len(name) > config.MaxIfaceName {
-		name = clipIface(name, config.MaxIfaceName)
-	}
-	if config.ValidIface(name) != nil {
-		name = sanitizeIface(name)
-		if name == "" {
-			name = "iface"
-		}
-	}
-	base := name
-	for n := 2; ; n++ {
-		if _, ok := used[name]; !ok {
-			used[name] = struct{}{}
-			return name
-		}
-		suffix := "-" + strconv.Itoa(n)
-		stem := base
-		if keep := config.MaxIfaceName - len(suffix); len(stem) > keep {
-			stem = clipIface(stem, keep)
-		}
-		if stem == "" {
-			stem = "if"
-		}
-		name = stem + suffix
-	}
-}
-
-func sanitizeIface(raw string) string {
-	var b strings.Builder
-	for _, r := range raw {
-		if ifaceKeep(r) {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('-')
-		}
-	}
-	name := b.String()
-	for strings.Contains(name, "//") {
-		name = strings.ReplaceAll(name, "//", "/")
-	}
-	name = strings.Trim(name, "/")
-	if name == "" {
-		return ""
-	}
-	parts := strings.Split(name, "/")
-	for i, part := range parts {
-		if part == "." || part == ".." || part == "" {
-			parts[i] = "-"
-		}
-	}
-	name = strings.Join(parts, "/")
-	name = strings.Trim(name, "-.")
-	if len(name) > config.MaxIfaceName {
-		name = clipIface(name, config.MaxIfaceName)
-	}
-	return name
-}
-
-func ifaceKeep(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	case r == '-' || r == '_' || r == '.' || r == '/' || r == ':' || r == '@' || r == '+':
-		return true
-	default:
-		return false
-	}
-}
-
-func clipIface(name string, max int) string {
-	if max < 1 {
-		return "if"
-	}
-	if len(name) > max {
-		name = name[:max]
-	}
-	name = strings.Trim(name, "/-.")
-	for strings.Contains(name, "//") {
-		name = strings.ReplaceAll(name, "//", "/")
-	}
-	if name == "" {
-		return "if"
-	}
-	return name
-}
 
 func pingSuggestion(device, host string) Suggestion {
 	return Suggestion{
@@ -163,8 +59,9 @@ func snmpSuggestion(device, host string, facts SNMPFacts) Suggestion {
 		if i < len(indexes) {
 			index = indexes[i]
 		}
+		ident := config.IfaceIdent(name, index, used)
 		snmp.Interfaces = append(snmp.Interfaces, config.Interface{
-			Name: ifaceIdent(name, index, used), Index: index,
+			Name: ident, Label: config.IfaceLabel(name, ident), Index: index,
 		})
 	}
 	if snmp.Version == "" {

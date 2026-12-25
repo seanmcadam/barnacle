@@ -143,7 +143,7 @@ func (s *Server) linkRows(ctx context.Context, device string) ([]linkRow, error)
 			if err != nil {
 				return nil, err
 			}
-			rows = append(rows, linkRow{Name: iface.Name, State: state})
+			rows = append(rows, linkRow{Name: iface.DisplayName(), State: state})
 		}
 	}
 	return rows, nil
@@ -164,7 +164,7 @@ func (s *Server) allLinks(ctx context.Context) ([]namedLink, error) {
 			if err != nil {
 				return nil, err
 			}
-			rows = append(rows, namedLink{Device: target.Name, Name: iface.Name, State: state})
+			rows = append(rows, namedLink{Device: target.Name, Name: iface.DisplayName(), State: state})
 		}
 	}
 	return rows, nil

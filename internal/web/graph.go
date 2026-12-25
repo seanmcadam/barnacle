@@ -216,7 +216,7 @@ func bandwidthSeries(cfg config.Config, key func(string) string) []seriesView {
 					continue
 				}
 				out = append(out, seriesView{
-					Legend:    target.ScheduleName() + " " + iface.Name + " " + metric,
+					Legend:    target.ScheduleName() + " " + iface.DisplayName() + " " + metric,
 					Target:    target.ScheduleName(),
 					Metric:    metric,
 					Interface: iface.Name,
@@ -498,7 +498,7 @@ func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 					ch.Boxes = append(ch.Boxes, boxView{
 						Owner: target.ScheduleName(),
 						Value: value,
-						Label: iface.Name + " " + metric,
+						Label: iface.DisplayName() + " " + metric,
 						On:    on[value],
 					})
 				}

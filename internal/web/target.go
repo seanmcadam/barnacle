@@ -537,7 +537,7 @@ func (s *Server) targetLinks(ctx context.Context, target config.Target, key stri
 	}
 	rows := make([]linkRow, 0, len(names))
 	for _, name := range names {
-		row := linkRow{Name: name, Href: interfaceHref(ref, name)}
+		row := linkRow{Name: configuredIfaceDisplay(target, name), Href: interfaceHref(ref, name)}
 		if withState && key != "" {
 			state, err := s.linkState(ctx, model.LinkTarget(key, name))
 			if err != nil {

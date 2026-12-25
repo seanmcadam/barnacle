@@ -200,7 +200,9 @@ func (s *Server) recordScanSamples(ctx context.Context, key, host string, report
 	if len(samples) == 0 {
 		if err := s.waitSample(ctx, snmp.SampleInterval); err != nil {
 			s.counters.Put(ip, now, first)
-			report.Interfaces = ratesOrHeld(first)
+			held := ratesOrHeld(first)
+			attachIfaceLabels(held, ifaces)
+			report.Interfaces = held
 			report.AddStep("snmp-rates", "", err)
 			return
 		}
@@ -208,7 +210,9 @@ func (s *Server) recordScanSamples(ctx context.Context, key, host string, report
 		later := s.now()
 		if secondErr != nil || len(second) == 0 {
 			s.counters.Put(ip, now, first)
-			report.Interfaces = ratesOrHeld(first)
+			held := ratesOrHeld(first)
+			attachIfaceLabels(held, ifaces)
+			report.Interfaces = held
 			if secondErr != nil {
 				report.AddStep("snmp-rates", "", secondErr)
 				return
@@ -222,6 +226,7 @@ func (s *Server) recordScanSamples(ctx context.Context, key, host string, report
 	} else {
 		s.counters.Put(ip, now, first)
 	}
+	attachIfaceLabels(rates, ifaces)
 	report.Interfaces = rates
 	if len(samples) > 0 {
 		if err := s.store.AppendSamples(ctx, samples); err != nil {
@@ -273,16 +278,10 @@ func scanIfaces(facts probe.SNMPFacts) []snmp.Iface {
 		n = 64
 	}
 	out := make([]snmp.Iface, 0, n)
-	seen := map[string]struct{}{}
+	used := map[string]struct{}{}
+	seenIndex := map[int]struct{}{}
 	for i := 0; i < n; i++ {
-		name := strings.TrimSpace(facts.Interfaces[i])
-		if err := config.ValidIface(name); err != nil {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
+		raw := strings.TrimSpace(facts.Interfaces[i])
 		index := 0
 		if i < len(facts.Indexes) {
 			index = facts.Indexes[i]
@@ -290,9 +289,36 @@ func scanIfaces(facts probe.SNMPFacts) []snmp.Iface {
 		if index <= 0 {
 			index = i + 1
 		}
-		out = append(out, snmp.Iface{Name: name, Index: index})
+		if _, ok := seenIndex[index]; ok {
+			continue
+		}
+		name := config.IfaceIdent(raw, index, used)
+		if err := config.ValidIface(name); err != nil {
+			continue
+		}
+		seenIndex[index] = struct{}{}
+		out = append(out, snmp.Iface{
+			Name: name, Index: index, Label: config.IfaceLabel(raw, name),
+		})
 	}
 	return out
+}
+
+func attachIfaceLabels(rates []snmp.IfaceRate, ifaces []snmp.Iface) {
+	if len(rates) == 0 || len(ifaces) == 0 {
+		return
+	}
+	labels := make(map[string]string, len(ifaces))
+	for _, iface := range ifaces {
+		if iface.Label != "" {
+			labels[iface.Name] = iface.Label
+		}
+	}
+	for i := range rates {
+		if label := labels[rates[i].Name]; label != "" {
+			rates[i].Label = label
+		}
+	}
 }
 
 func ratesOrHeld(curr []snmp.IfaceCounters) []snmp.IfaceRate {

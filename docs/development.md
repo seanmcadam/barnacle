@@ -196,8 +196,10 @@ edit screen. The last monitored interface cannot be disabled, because
 SNMP requires at least one. SNMP Discover on the same edit screen
 walks the agent with the form credentials, or with the saved community
 or passwords when those fields are left blank, and replaces the
-interface list with the names the agent reports. Metrics and
-thresholds stay on names that still exist. A failed discovery leaves
+interface list with the names the agent reports. Names with spaces or
+parentheses are stored as a single-token identifier, and the original
+device name is kept as `label`. Metrics, thresholds, and labels stay
+on interfaces that still exist. A failed discovery leaves
 the saved config unchanged. Manual interface fields on the target form
 still work, and saving other target fields keeps the current interface
 list. An unnamed entry is edited and deleted

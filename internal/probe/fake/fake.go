@@ -198,15 +198,28 @@ func (t *Transport) SNMPCounters(ctx context.Context, host string, port int, _ p
 	if len(ifaces) == 0 {
 		return got, nil
 	}
-	want := map[string]bool{}
+	byName := map[string]snmp.Iface{}
+	byIndex := map[int]snmp.Iface{}
 	for _, iface := range ifaces {
-		want[iface.Name] = true
+		byName[iface.Name] = iface
+		if iface.Index > 0 {
+			byIndex[iface.Index] = iface
+		}
 	}
 	out := make([]snmp.IfaceCounters, 0, len(got))
 	for _, item := range got {
-		if want[item.Name] {
-			out = append(out, item)
+		req, ok := byName[item.Name]
+		if !ok && item.Index > 0 {
+			req, ok = byIndex[item.Index]
 		}
+		if !ok {
+			continue
+		}
+		item.Name = req.Name
+		if req.Index > 0 {
+			item.Index = req.Index
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

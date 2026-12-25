@@ -261,7 +261,7 @@ func (s *Server) homeSeriesView(cfg config.Config, item config.HomeSeries) serie
 	check, checkNote := resolveHomeCheck(target, ok, item)
 	legend := display + " " + item.Metric
 	if item.Interface != "" {
-		legend = display + " " + item.Interface + " " + item.Metric
+		legend = display + " " + homeIfaceDisplay(target, ok, item.Interface) + " " + item.Metric
 	}
 	if check != "" {
 		legend = display + " " + check + " " + item.Metric
@@ -286,6 +286,13 @@ func (s *Server) homeSeriesView(cfg config.Config, item config.HomeSeries) serie
 		Role:      homeSeriesRole(item.Metric),
 		Query:     query,
 	}
+}
+
+func homeIfaceDisplay(target config.Target, found bool, name string) string {
+	if !found {
+		return name
+	}
+	return configuredIfaceDisplay(target, name)
 }
 
 // resolveHomeCheck picks the check label for a homepage DNS or HTTP
