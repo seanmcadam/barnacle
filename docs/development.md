@@ -61,16 +61,19 @@ Hostnames are not looked up while the file is loaded.
 
 Every web UI page starts with the same header: the status bar, the menu
 on the line below it, and the tug banner on the right. The banner links
-to the Barnacle GitHub repository. One traffic light per target entry
+to the Barnacle GitHub repository. The shell favicon is `/favicon.ico`
+and `/static/favicon.png`. One traffic light per target entry
 follows, in `targets` array order. Drag a light to rearrange those
-boxes; the new order is saved to the config file. Each light has a
+boxes; the browser posts `POST /targets/order` with a CSRF token, and
+the new order is saved to pretty-printed `config.json`. Each light has a
 Disable checkbox. Checking it writes
 `"disabled": true` and greys that light. The same checkbox is on
 `/device/<ip>`. A pinged target is red only when
 it is down. Latency at or above that target's warn threshold, a
 failing nested check, or another warn condition on a reachable
 target is yellow. A current SNMP failure yellows a reachable target
-and names the interface or says SNMP is not answering. Host stats and Starlink dishes stay tiles. A
+and names the interface or says SNMP is not answering. Host stats and Starlink dishes stay tiles under the heading
+Barnacle Host and Starlink(s). A
 light opens the target page. Each configured SNMP interface on that
 page links to its bandwidth and error graphs. With no `homeGraphs`
 groups, the homepage still shows the uplink and interface graphs.
@@ -183,15 +186,23 @@ opens General. The Targets section lists one entry per address,
 including units that are not pinged and entries with no name. Editing
 an entry shows the optional name, address, parent (`dependsOn`), ping
 on or off, display, thresholds, SNMP and interfaces, SSH, and the DNS
-and HTTP checks on that address. After a target scan identifies SNMP
+and HTTP checks on that address. Saving an edited target, check, or
+Starlink dish posts `orig_name` so a rename stays on that entry
+instead of appending a second one. After a target scan identifies SNMP
 interfaces, `/config?section=targets&edit=<name>` lists those
 interfaces in a table. Enable or Disable on a row writes that
 interface onto the target, or removes it, then returns to the same
 edit screen. The last monitored interface cannot be disabled, because
-SNMP requires at least one. Manual interface fields on the target form
+SNMP requires at least one. SNMP Discover on the same edit screen
+walks the agent with the form credentials, or with the saved community
+or passwords when those fields are left blank, and replaces the
+interface list with the names the agent reports. Metrics and
+thresholds stay on names that still exist. A failed discovery leaves
+the saved config unchanged. Manual interface fields on the target form
 still work, and saving other target fields keeps the current interface
 list. An unnamed entry is edited and deleted
-by its address. Homepage graphs can be turned on or off for a chosen
+by its address. Forms send a CSRF token. JSON and `/api/` writes send
+`X-Barnacle-Request: 1`. Homepage graphs can be turned on or off for a chosen
 target, or edited as JSON. A save still writes pretty-printed JSON. Deleting or re-addressing an entry that
 another target depends on, or that a `homeGraphs` series names, is
 refused and the error names those references. Save uses the same
@@ -287,9 +298,10 @@ in the config, with `allowEmbedding` true. With `auth.mode` set to
 user. The Prometheus API answers 401, not a redirect to `/login`, when
 those credentials are missing.
 
-`--host-stats` bind-mounts the host's `/proc` and `/sys` read-only.
+`--host-stats` adds `compose.dev.host.yaml`, which bind-mounts the
+host's `/proc` and `/sys` read-only at `/host/proc` and `/host/sys`.
 Stats stay on the container until the config sets `host.enabled` and
-the `/host/proc` and `/host/sys` paths. `--host` writes those fields.
+those paths. `--host` writes those fields.
 
 ## Useful overrides
 
@@ -305,6 +317,7 @@ the `/host/proc` and `/host/sys` paths. `--host` writes those fields.
 | `BARNACLE_DEV_PROJECT` | `barnacle-dev` |
 | `BARNACLE_DEV_SKIP_BUILD` | unset; `1` reuses the image |
 | `BARNACLE_LISTEN` | unset; set, it pins the process listen address |
+| `BARNACLE_DEBUG` | unset; `1` or `true` logs each dropped alert from the null notifier |
 
 `up` records the port, bind address, any listen pin, Grafana port, and
 the Grafana and host-stat switches in `stack.env`. `restart`, `logs`,

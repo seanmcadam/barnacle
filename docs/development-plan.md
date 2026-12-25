@@ -3,7 +3,9 @@
 Build order for the [requirements](requirements.md) and
 [ADR 0002](adr/0002-architecture.md). Each milestone is a shippable
 increment on the previous one. Milestone sizes are the package list,
-not a calendar. Work after `v0.2.0` is listed in
+not a calendar. The M0–M10 text below is the `v0.1.0` build record.
+The home page on `main` is defined in requirements 8.10 and supersedes
+the M4/M5 bingo-board wording. Work after `v0.2.0` is listed in
 [post-v0.2.0 objectives](objectives.md), including the
 [PR breakdown](objectives.md#development-plan-pr-breakdown).
 

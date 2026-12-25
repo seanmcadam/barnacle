@@ -16,25 +16,28 @@ GitHub Container Registry as [`ghcr.io/seanmcadam/barnacle`](https://ghcr.io/sea
 
 The implementation language is Go
 ([ADR 0001](docs/adr/0001-choose-implementation-language.md)).
-Milestone M9 is in the tree: model types, a clock, date and time
-formatting, JSON config, SSH key storage, a Pebble metric store, an
-fping collector, SNMP interface rates, DNS and HTTP/HTTPS checks, local
-host stats, the up/down state machine, warn and critical alerts, the
-null notifier, the web home page, both graph renderers, a Prometheus
-query API for Grafana, agentless SSH and SMART, inbound syslog and
-SNMP traps, the config editor, and the host probe. With no arguments
-the process loads the config, opens the store, runs the scheduler and
-the HTTP server, and stays running, so Compose leaves the container up.
-The first boot writes a blank `/config/config.json`. The next boot
-reuses that file. Metric storage is ephemeral until the config sets
-`storagePath`. A set path is created on boot and kept across restarts.
-The home page starts with a header that holds the status line, the
-menu, and the tug banner, then one traffic light per target, then
-the homepage graphs. Host stats and Starlink dishes stay tiles
-under the lights. With no `homeGraphs`
-groups, those graphs are the uplink and bandwidth graphs. With
-groups configured, the selected group replaces them. A visit can
-choose another group with `?group=`. A light opens
+With no arguments the process loads the config, opens the store, runs
+the scheduler and the HTTP server, and stays running, so Compose
+leaves the container up. The first boot writes a blank
+`/config/config.json`. The next boot reuses that file. Metric storage
+is ephemeral until the config sets `storagePath`. A set path is a
+Pebble directory created on boot and kept across restarts. Samples
+are Gorilla-compressed chunks with 5-minute and 1-hour rollups.
+Retention defaults to `90d` of metrics and `30d` of logs, traps, and
+alerts. A store directory whose schema marker is missing or is not
+`v0.3.0-checks` is refused.
+
+Every web UI page starts with the same header: the status line, the
+menu, and the linked `tug-banner` logo. The shell favicon is served
+at `/favicon.ico` and `/static/favicon.png`. The home page then
+draws one traffic light per target, in `targets` array order.
+Dragging a light posts the new order to `POST /targets/order` and
+rewrites that array in pretty-printed `config.json`. Each light has
+a Disable checkbox. Host stats and Starlink dishes stay tiles under
+the heading Barnacle Host and Starlink(s). With no `homeGraphs`
+groups, the homepage graphs are the uplink and bandwidth graphs.
+With groups configured, the selected group replaces them. A visit
+can choose another group with `?group=`. A light opens
 `/device/<canonical-ip>`. Each configured SNMP interface on that
 page opens `/device/<canonical-ip>/interface/<name>`, which graphs
 stored bandwidth and errors for 6h, 1d, 7d, 30d, or 1y. `graphRenderer` is
@@ -44,7 +47,9 @@ until `display` is `graph`.
 loads the config and exits. The file format is [docs/config.md](docs/config.md).
 `barnacle dump` prints devices, outages,
 alerts, syslog, traps, and the latest samples. Dump does not create a
-missing config, key directory, or metric store. DNS and HTTP samples
+missing config, key directory, or metric store, and it does not take
+a path argument: it uses `BARNACLE_CONFIG` or `/config/config.json`.
+DNS and HTTP samples
 carry a `check` label beside the canonical IP. Ping, SNMP, SSH, and
 host samples keep the labels they already had. SNMP also writes
 `snmp_ok` per configured interface. A reachable target with a current
@@ -55,9 +60,12 @@ interface as no data. Syslog listens on 514/udp
 and 514/tcp. SNMP traps listen on 162/udp. `linkDown` and `linkUp` update
 the matching interface. Log and trap rules live in the config; none are
 built in. The Logs page lists what was received. `/config` edits
-every section, keeps a short history of the file, and round-trips
-pretty JSON. `/probe` suggests monitors for a host. A `starlink` config entry
-collects dish gRPC stats; see [docs/starlink.md](docs/starlink.md).
+every section behind CSRF tokens, keeps a short history of the file,
+renames a target in place, runs SNMP Discover on a target's
+interfaces, and round-trips pretty JSON. `/probe` suggests monitors
+for a host. A target scan at `/device/<ip>/scan` uses the same
+confirmation. A `starlink` config entry collects dish gRPC stats;
+see [docs/starlink.md](docs/starlink.md).
 Install key on `/preflight` uses a one-time password and, over plain
 HTTP, accepts it only from localhost.
 
@@ -80,6 +88,7 @@ an ordinary uplink check.
 - [Post-v0.2.0 objectives](docs/objectives.md)
 - [Local development](docs/development.md)
 - [Starlink dish collector](docs/starlink.md)
+- [Art](art/README.md)
 - [v0.1.0 release checklist](docs/release-checklist.md)
 - [ADR 0001: implementation language](docs/adr/0001-choose-implementation-language.md)
 - [ADR 0002: architecture](docs/adr/0002-architecture.md)
@@ -115,11 +124,13 @@ are octets per second from `ifHCInOctets` and `ifHCOutOctets`, plus
 `notifier` defaults to `null`, which keeps the alerts in the store and
 does not send them anywhere. `auth` defaults to `none`. `listen`
 defaults to `:8080`. `BARNACLE_LISTEN` overrides that address. Open
-`http://127.0.0.1:8080/` for the status bar, the graphs, and the device
-board. Grafana can use `http://127.0.0.1:8080` as a Prometheus data
-source (`/api/v1/query`, `/api/v1/query_range`, and `/api/v1/labels`).
+`http://127.0.0.1:8080/` for the status bar, the traffic lights, and
+the graphs. Grafana can use `http://127.0.0.1:8080` as a Prometheus data
+source (`/api/v1/query`, `/api/v1/query_range`, `/api/v1/labels`,
+`/api/v1/label/{name}/values`, `/api/v1/series`, and
+`/api/v1/status/buildinfo`).
 The native charts read that same API. `deploy/grafana` provisions a
-traffic dashboard for 1 day, 7 days, 30 days, and 1 year. Its data
+traffic dashboard for 6 hours, 1 day, 7 days, 30 days, and 1 year. Its data
 source sets `timeInterval` to `30s`, the default poll interval, for
 ranges shorter than a day. The one-day panel is answered from
 5-minute rollups regardless of that step. Set `auth.mode` to
@@ -279,6 +290,7 @@ Go module and build caches are the Docker volumes `barnacle-go-mod` and
 [`integration/ping.sh`](integration/ping.sh),
 [`integration/snmp.sh`](integration/snmp.sh),
 [`integration/service.sh`](integration/service.sh),
+[`integration/web.sh`](integration/web.sh),
 [`integration/ssh.sh`](integration/ssh.sh),
 [`integration/syslog.sh`](integration/syslog.sh),
 [`integration/editor.sh`](integration/editor.sh), and

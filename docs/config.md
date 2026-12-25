@@ -13,7 +13,8 @@ placeholders.
 
 The default path is `/config/config.json`. `BARNACLE_CONFIG` replaces
 that path for the process, for `barnacle dump`, and for `barnacle check`
-when no path argument is given.
+when no path argument is given. `barnacle dump` does not take a path
+argument.
 
 On process start, a missing file is written as the blank default and
 then loaded. An existing file is loaded and left unchanged. `barnacle
@@ -173,7 +174,6 @@ and control characters are rejected so the name stays one token in
   "notifier": "null",
   "auth": { "mode": "none", "users": [] },
   "listen": ":8080",
-  "secureCookies": false,
   "interval": "30s",
   "retention": { "metrics": "90d", "events": "30d" },
   "ping": { "count": 5, "period": "200ms", "timeout": "500ms" },
@@ -189,8 +189,9 @@ and control characters are rejected so the name stays one token in
 }
 ```
 
-`homeGraphs` may be omitted. Every other top-level field is written
-on save.
+`homeGraphs` may be omitted. `secureCookies` is omitted when false.
+`probe` is omitted when `allowCidrs` is empty. Other top-level fields
+are written on save.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
@@ -298,13 +299,13 @@ other target field unchanged.
 | `name` | string | omitted | valid target name when set | Display name. When omitted, the address is the name used by `/device` URLs, the scheduler, and logs. |
 | `address` | string | required | literal IP, or RFC 1123 hostname such as `switch250` or `router.local`; at most 253 bytes | Host or IP of the unit. Not rewritten to canonical form. Invalid IP-shaped strings such as `999.1.1.1` are rejected. |
 | `dependsOn` | string | omitted | empty, or a literal IP of another pinged target | Upstream parent. Canonicalized on load. While that parent is down, this target is not checked. A disabled parent is skipped and the next enabled ancestor is used. |
-| `display` | string | default `"status"` | `"status"` or `"graph"` | `status` is a bingo tile. `graph` also draws saved metrics on the matching home graph when no `homeGraphs` groups exist. |
+| `display` | string | default `"status"` | `"status"` or `"graph"` | `status` is a traffic light only. `graph` also draws saved metrics on the matching home graph when no `homeGraphs` groups exist. |
 | `downAfter` | integer | default `3` (`0` is treated as omitted) | 1–100 | Consecutive failures before the target is down. |
 | `upAfter` | integer | default `2` (`0` is treated as omitted) | 1–100 | Consecutive successes before the target is up. |
 | `latency` | object | omitted means no latency alert | see [threshold](#threshold) | Higher-is-worse threshold on average ping RTT, in milliseconds. |
 | `loss` | object | omitted means no loss alert | see [threshold](#threshold) | Higher-is-worse threshold on ping loss percent. |
 | `unreachable` | object | omitted means no unreachable alert | see [threshold](#threshold) | Higher-is-worse threshold on the unreachable sample (`0` answered, `1` did not). |
-| `uplinkMetrics` | array of strings | default `[]`; a graph target with no SNMP and omitted metrics gets `["min","avg","max","loss"]` | unique values from `min`, `avg`, `max`, `loss` | Series drawn on the uplink graph when `display` is `graph`. |
+| `uplinkMetrics` | array of strings | default `[]`; load fills `["min","avg","max","loss"]` when `display` is `graph`, SNMP is omitted, and this field is omitted or `null` | unique values from `min`, `avg`, `max`, `loss` | Series drawn on the uplink graph when `display` is `graph`. A `/config` save or probe apply with Display graph and no metric checked writes `["avg","loss"]`. |
 | `snmp` | object | omitted means no SNMP | see [snmp](#snmp) | SNMP agent on this address. |
 | `ssh` | object | omitted means no SSH | see [ssh](#ssh) | Agentless SSH collection for this PC. |
 | `ping` | boolean | omitted or `null` means ping | `true` or `false` | Whether fping runs. `false` stores a unit that is not pinged, including a DNS or HTTP check with no ping target. |
@@ -602,8 +603,8 @@ Sensitive fields stored in the JSON:
 In keystore mode the private key is a file under `keys/<id>` with
 mode `0600`. The directory mode is `0700`. The config stores the id.
 
-The config file itself is written with mode `0644`. The loader does
-not refuse a world-readable file.
+The config file itself is written with mode `0600`. The loader does
+not refuse a world-readable file that already exists.
 
 A normal download is the config object. An include-keys download is
 that object plus a `keys` envelope (`version`, `kdf`, `time`,

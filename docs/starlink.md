@@ -32,7 +32,8 @@ outbound dialer binds that local address so policy routing can steer
 the check. Poll intervals below 1s are rejected.
 
 The `/config` editor lists dishes, keeps CSRF tokens on the forms, and
-renames a dish in place with `orig_name`.
+renames a dish in place with `orig_name`. Target and check edits use
+the same `orig_name` field.
 
 ## Refreshing the protobufs
 
@@ -73,7 +74,7 @@ treated as a dish reboot and the buffer is stored again.
 
 The device detail page shows Starlink metrics, firmware and location,
 dish-reported outages, and the obstruction map from
-`/device/<name>/obstruction.png`.
+`/device/<name>/obstruction.png`. The dish name is the path key.
 
 Dish outage `start_timestamp_ns` is nanoseconds since the GPS epoch
 (`1980-01-06T00:00:00Z`). Barnacle converts that value to UTC, including

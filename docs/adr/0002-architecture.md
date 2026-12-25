@@ -128,6 +128,11 @@ the store when it is missing (3.3). No path means ephemeral (3.2).
 Pebble is BSD-3-Clause. Barnacle stays GPL-2.0-only. The dependency is
 linked in; it does not change the project license.
 
+A new store writes schema marker `v0.3.0-checks`. Open refuses a
+directory whose marker is missing or different, so a pre-v0.3.0 data
+directory is not read as the IP-keyed layout. The key map lives in
+`internal/storage/pebble`.
+
 Keys, as strings:
 
 - series index: canonical labels (name and value, sorted) to a series id
@@ -139,31 +144,34 @@ Keys, as strings:
 - traps: source, numeric OID, varbinds, and the small name map from
   requirement 12.2 (`TrapEvent` on `internal/model`)
 - outages and alerts: the `Outage` and `Alert` values from `internal/model`
+- target metadata and a trap-source index, keyed by canonical IP
 
 Chunk duration is an internal constant. The conformance tests fix what
 a chunk contains. They do not hard-code a product setting. A window
 splits into another chunk before the 65536-point Gorilla count would
 overflow.
 
-The Prometheus subset (`query_range`, `labels`) is an HTTP handler in
-`internal/web`. It only reads `Store`. Grafana uses its built-in
-Prometheus data source against that handler. Grafana is not part of the
-Barnacle image. Dashboard JSON is provisioned beside it (requirement
-8.4).
+The Prometheus subset (`query`, `query_range`, `labels`,
+`label/<name>/values`, `series`, and `status/buildinfo`) is an HTTP
+handler in `internal/web`. It only reads `Store`. Grafana uses its
+built-in Prometheus data source against that handler. Grafana is not
+part of the Barnacle image. Dashboard JSON is provisioned beside it
+(requirement 8.4).
 
 Long-range min and max are the rollup min and max: the min and max of
 the samples that fell in the bucket (6.1).
 
 ### Web
 
-`internal/web` reads `Store` and renders one home page (8.10). Top to
-bottom: a one-line status bar (clock from `internal/timefmt`, alert
-count, ephemeral or persistent storage, collector health, and spare
-room on that line), the uplink latency graph, the interface bandwidth
-graph, and the device bingo board. Green, yellow, and red come from
-up/down state plus the warn and critical levels `internal/alert`
-returns (8.11). The status bar, each graph, and each tile link to a
-detail page.
+`internal/web` reads `Store` and renders the pages (8.10). Every HTML
+page starts with the same header: the status bar (clock from
+`internal/timefmt`, alert count, ephemeral or persistent storage,
+collector health, and spare room on that line), the menu, and the
+linked tug banner. The home page then draws one traffic light per
+target, host and Starlink tiles, and the homepage graphs. Light
+colors follow requirement 8.10. Warn and critical stay on the detail
+page and in alerts (8.11). A light, a tile, the status bar, and each
+graph link to a detail page.
 
 Which series the two graphs show is config written by the same handlers
 (8.6, 8.7). Drawing goes through a `Renderer` (8.12). `native` builds

@@ -79,7 +79,10 @@ the on-disk VFS. The schema is:
   traps, and alerts default to 30 days, both configurable in the JSON
   config
 - logs keyed `ts|seq`, with an index by host and severity
-- a Prometheus HTTP API subset, `query_range` and `labels`, so Grafana's
+- a schema marker `v0.3.0-checks` written when the store is created; a
+  directory whose marker is missing or different is refused
+- a Prometheus HTTP API subset (`query`, `query_range`, `labels`,
+  `label/<name>/values`, `series`, and `status/buildinfo`) so Grafana's
   built-in Prometheus data source can read Barnacle
 
 With ephemeral storage, samples, logs, and outage history are gone after
@@ -292,8 +295,8 @@ loss, high latency, high bandwidth, unreachable links, and the other
 alert conditions in these requirements. Thresholds are per target, in
 the config. Each metric has a warn level and a critical level (8.11).
 
-**8.4** Grafana dashboards, including MRTG-style traffic graphs for 1 day,
-7 days, 30 days, and 1 year. Inbound traffic is a filled area, outbound
+**8.4** Grafana dashboards, including MRTG-style traffic graphs for 6 hours,
+1 day, 7 days, 30 days, and 1 year. Inbound traffic is a filled area, outbound
 is a line, and the legend shows max, avg, and current. The graphs are
 drawn in Grafana. MRTG is dropped.
 
@@ -335,12 +338,17 @@ new device defaults to Status.
 1. Header. The system status bar, the menu (Logs and traps, Config,
    Probe) on the line below that status bar, and the tug banner on the
    far right. The banner links to
-   `https://github.com/seanmcadam/barnacle`. The status bar is one
+   `https://github.com/seanmcadam/barnacle`. Every HTML page uses this
+   same header. The shell favicon is `/favicon.ico` and
+   `/static/favicon.png`. The status bar is one
    line. It shows the date and time (8.5, 12-hour or 24-hour) and the
    overall Barnacle status: alert count, storage mode (ephemeral or
    persistent), and collector health. The line is an ordered list of
    status items, and it keeps room for later items on that same line.
 2. Target traffic lights. One light per target entry, in config order.
+   Dragging a light posts the new order to `POST /targets/order` and
+   rewrites `targets` in the pretty-printed config. Each light has a
+   Disable checkbox that writes `"disabled": true`.
    The label is the display name, or the address when the entry has no
    name. An unnamed check-only entry with one named check uses that
    check name. Nested DNS and HTTP checks are not separate lights. The light
@@ -348,7 +356,8 @@ new device defaults to Status.
    `/device/<name>` still opens the same page. Each light shows a
    shape, a state word, and the reason in text, so the state does not
    depend on color or hover.
-3. Host stats and Starlink dishes, when configured, as tiles.
+3. Host stats and Starlink dishes, when configured, as tiles under the
+   heading Barnacle Host and Starlink(s).
 4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
    latency graph and the interface bandwidth graph. Each card puts
    the title, the 6h/1d/7d/30d/1y range picker, and the renderer
@@ -420,11 +429,14 @@ groups use the native renderer only.
 
 ```text
 +--------------------------------------------------------------------------------+
+| 2026 12 10 (Thu) 17:16:05 | alerts 2 | storage persistent | collectors ok | .. |
+| Logs and traps   Config   Probe                                    [tug banner] |
++--------------------------------------------------------------------------------+
 | Targets                                                                        |
 | (green) router     (yellow) pi              (red) nas                          |
 | up                 latency 80 ms, warn 50 ms down                              |
 +--------------------------------------------------------------------------------+
-| 2026 12 10 (Thu) 17:16:05 | alerts 2 | storage persistent | collectors ok | .. |
+| Barnacle Host and Starlink(s)                                                  |
 +--------------------------------------------------------------------------------+
 | Uplink latency                                                          [1d v] |
 | min/avg/max band, loss overlay                                                 |
@@ -556,13 +568,14 @@ a short note on the same line (8.10).
 ## 9. Probe tool
 
 **9.1** The operator starts a probe from the web UI against a host or IP.
+A target page can start the same scan at `/device/<ip>/scan`.
 Probes are rate-limited, time out, and run only when requested.
 
 **9.2** Steps, in order:
 
 - `fping` reachability and reverse DNS
-- common ports: TCP 22, 53, 80, 443, 8080, 8443, 9100, and 9200; UDP 161
-  and 53
+- common ports: TCP 22, 53, 80, 443, 3000, 5000, 8000, 8006, 8080, 8081,
+  8443, 8888, 9000, 9090, 9100, 9200, and 9443; UDP 161 and 53
 - SNMP v2c with the configured communities, then v3: `sysDescr`,
   `sysObjectID`, `sysName`, a walk of `ifTable` and `ifXTable`, and a
   HOST-RESOURCES-MIB check
