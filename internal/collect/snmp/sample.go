@@ -50,6 +50,7 @@ type IfaceCounters struct {
 // Secrets are not part of this value.
 type IfaceRate struct {
 	Name   string  `json:"name"`
+	Label  string  `json:"label,omitempty"`
 	InBps  float64 `json:"inBps,omitempty"`
 	OutBps float64 `json:"outBps,omitempty"`
 	InErr  float64 `json:"inErr,omitempty"`
@@ -317,7 +318,11 @@ func SampleDetail(rates []IfaceRate) string {
 		if item.Name == "" {
 			continue
 		}
-		names = append(names, item.Name)
+		display := item.Name
+		if item.Label != "" {
+			display = item.Label
+		}
+		names = append(names, display)
 		if item.OK {
 			n++
 		}

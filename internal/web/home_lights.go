@@ -302,7 +302,7 @@ func (s *Server) snmpCheck(ctx context.Context, target config.Target, key string
 		if ok {
 			fresh++
 			if sample.Value < 1 {
-				failed = append(failed, iface.Name)
+				failed = append(failed, iface.DisplayName())
 			}
 			continue
 		}

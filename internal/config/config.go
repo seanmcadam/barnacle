@@ -474,12 +474,25 @@ type SMART struct {
 // Metrics is in and out. A nil Metrics on a graph target means both.
 // An empty Metrics list draws neither direction. Index 0 is resolved
 // from ifName, then ifDescr. Bandwidth and Errors alert when set.
+// Label is an optional display name. Empty, or the same as Name, is
+// omitted from the saved file. Name stays the config key, URL path,
+// storage series label, and barnacle dump token.
 type Interface struct {
 	Name      string     `json:"name"`
+	Label     string     `json:"label,omitempty"`
 	Index     int        `json:"index,omitempty"`
 	Metrics   []string   `json:"metrics"`
 	Bandwidth *Threshold `json:"bandwidth,omitempty"`
 	Errors    *Threshold `json:"errors,omitempty"`
+}
+
+// DisplayName is the operator-facing interface name.
+// Label wins when it is set; otherwise Name is shown.
+func (i Interface) DisplayName() string {
+	if label := strings.TrimSpace(i.Label); label != "" {
+		return label
+	}
+	return i.Name
 }
 
 // Host is local CPU, load, memory, disk, network, and temperature.
@@ -1247,6 +1260,10 @@ func (s *SNMP) prepare(display string) {
 	}
 	for i := range s.Interfaces {
 		iface := &s.Interfaces[i]
+		iface.Label = strings.TrimSpace(iface.Label)
+		if iface.Label == iface.Name {
+			iface.Label = ""
+		}
 		if display == DisplayGraph && iface.Metrics == nil {
 			iface.Metrics = []string{IfaceIn, IfaceOut}
 		}

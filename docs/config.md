@@ -163,6 +163,16 @@ and control characters are rejected so the name stays one token in
 `GigabitEthernet1/0/1`, `ge-0/0/0.0`, `vlan:10`, `eth0.100`,
 `Port-channel1`.
 
+SNMP Discover and a target scan keep those identifier rules. When the
+agent reports an `ifName` or `ifDescr` that fails them, such as
+`WAN - VLAN11 - Primary Starlink` or `Cellular (T-Mobile)`, Barnacle
+stores a deterministic single-token `name` (`WAN-VLAN11-Primary-Starlink`,
+`Cellular-T-Mobile`) and keeps the original device string in the
+optional `label`. The real `ifIndex` is stored so polling still uses
+the index, including interfaces that are down. A later Discover
+matches an existing row by `name`, then by `index`, and keeps metrics,
+thresholds, and a saved `label`.
+
 ## Top-level object
 
 ```json
@@ -357,7 +367,7 @@ SNMP requires at least one interface. Version `"1"` is rejected.
 | `privPass` | string | required when `privProtocol` is set | 8–128 bytes | SNMPv3 privacy passphrase. Requires `privProtocol`. |
 | `timeout` | string | default `"2s"` | Go duration from 100ms through 30s | One request timeout. |
 | `retries` | integer | default `1` (`0` is treated as omitted) | 1–5 | Retry count. |
-| `interfaces` | array | required, at least one | unique names; unique non-zero indexes | Interfaces to poll. The `/config` edit screen can run SNMP Discover to replace this list with the names the agent reports, keeping metrics and thresholds on names that still exist. After a target scan, the same screen can enable or disable discovered names. |
+| `interfaces` | array | required, at least one | unique names; unique non-zero indexes | Interfaces to poll. The `/config` edit screen can run SNMP Discover to replace this list with the names the agent reports, keeping metrics, thresholds, and labels on interfaces that still exist. Names with spaces or parentheses are stored as a single-token identifier with the original device name in `label`. After a target scan, the same screen can enable or disable discovered names. |
 
 v2c rejects `user`, `authProtocol`, `authPass`, `privProtocol`, and
 `privPass`. v3 does not use `community` for authentication.
@@ -366,7 +376,8 @@ v2c rejects `user`, `authProtocol`, `authPass`, `privProtocol`, and
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |
-| `name` | string | required | interface name, at most 64 characters; unique on the agent | Interface name. See [Names](#names). Index 0 is resolved from `ifName`, then `ifDescr`. |
+| `name` | string | required | interface name, at most 64 characters; unique on the agent | Interface identifier. See [Names](#names). Index 0 is resolved from `ifName`, then `ifDescr`. Used in config keys, URL paths, metric series, and `barnacle dump`. |
+| `label` | string | omitted when empty or the same as `name` | at most 255 characters; spaces, parentheses, and other printable characters allowed; control characters and newlines rejected | Display name shown in the web UI. Discover sets this to the original `ifName` or `ifDescr` when that string differs from `name`. |
 | `index` | integer | default `0` (omitted on save) | 0–2147483647; non-zero values unique on the agent | `ifIndex`. `0` means resolve from the name. |
 | `metrics` | array of strings | default `[]`; on a graph target, omitted or `null` becomes `["in","out"]` | unique values from `in`, `out` | Directions drawn for this interface. An empty list draws neither. |
 | `bandwidth` | object | omitted means no bandwidth alert | see [threshold](#threshold) | Higher-is-worse threshold on inbound and outbound octets per second. A 100 Mbit/s interface is 12500000 octets/s. |

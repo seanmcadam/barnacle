@@ -23,6 +23,7 @@ import (
 // on the target edit screen. Enable posts the opposite of Enabled.
 type scanIfaceRow struct {
 	Name    string
+	Display string
 	Index   string
 	Enabled bool
 }
@@ -58,23 +59,34 @@ func (s *Server) scanIfaceRows(target config.Target) []scanIfaceRow {
 		return nil
 	}
 	enabled := map[string]config.Interface{}
+	enabledIndex := map[int]config.Interface{}
 	if target.SNMP != nil {
 		for _, iface := range target.SNMP.Interfaces {
 			enabled[iface.Name] = iface
+			if iface.Index > 0 {
+				enabledIndex[iface.Index] = iface
+			}
 		}
 	}
 	seen := map[string]struct{}{}
 	out := make([]scanIfaceRow, 0, len(discovered)+len(enabled))
 	for _, iface := range discovered {
-		row := scanIfaceRow{Name: iface.Name}
+		row := scanIfaceRow{Name: iface.Name, Display: ifaceDisplay(iface.Label, iface.Name)}
 		if iface.Index > 0 {
 			row.Index = strconv.Itoa(iface.Index)
 		}
-		if saved, on := enabled[iface.Name]; on {
+		saved, on := enabled[iface.Name]
+		if !on && iface.Index > 0 {
+			saved, on = enabledIndex[iface.Index]
+		}
+		if on {
+			row.Name = saved.Name
 			row.Enabled = true
+			row.Display = saved.DisplayName()
 			if row.Index == "" && saved.Index > 0 {
 				row.Index = strconv.Itoa(saved.Index)
 			}
+			seen[saved.Name] = struct{}{}
 		}
 		seen[iface.Name] = struct{}{}
 		out = append(out, row)
@@ -86,7 +98,7 @@ func (s *Server) scanIfaceRows(target config.Target) []scanIfaceRow {
 		if _, ok := seen[iface.Name]; ok {
 			continue
 		}
-		row := scanIfaceRow{Name: iface.Name, Enabled: true}
+		row := scanIfaceRow{Name: iface.Name, Display: iface.DisplayName(), Enabled: true}
 		if iface.Index > 0 {
 			row.Index = strconv.Itoa(iface.Index)
 		}
@@ -212,10 +224,30 @@ func enableTargetIface(target *config.Target, facts *probe.SNMPFacts, name strin
 		}
 	}
 	index := ifaceIndex(target.SNMP, facts, name)
+	label := ifaceScanLabel(facts, name)
 	target.SNMP.Interfaces = append(target.SNMP.Interfaces, config.Interface{
-		Name: name, Index: index,
+		Name: name, Label: label, Index: index,
 	})
 	return nil
+}
+
+func ifaceScanLabel(facts *probe.SNMPFacts, name string) string {
+	if facts == nil {
+		return ""
+	}
+	for _, iface := range scanIfaces(*facts) {
+		if iface.Name == name {
+			return iface.Label
+		}
+	}
+	return ""
+}
+
+func ifaceDisplay(label, name string) string {
+	if strings.TrimSpace(label) != "" {
+		return label
+	}
+	return name
 }
 
 func disableTargetIface(target *config.Target, name string) error {

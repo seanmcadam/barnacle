@@ -45,9 +45,12 @@ const (
 )
 
 // Iface is one interface to poll. Index 0 is resolved by name.
+// Label is the optional display name from Discover; polling uses Name
+// and Index.
 type Iface struct {
 	Name  string
 	Index int
+	Label string
 }
 
 // Options configures a Collector. A nil Clock uses the host clock.

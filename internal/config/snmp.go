@@ -70,6 +70,9 @@ func (s SNMP) validate(target string) error {
 			}
 			indexes[iface.Index] = struct{}{}
 		}
+		if err := validIfaceLabel(iface.Label, iface.Name); err != nil {
+			return err
+		}
 		if err := validIfaceMetrics(iface.Metrics); err != nil {
 			return err
 		}
@@ -172,6 +175,26 @@ func ifaceRune(r rune) bool {
 	default:
 		return false
 	}
+}
+
+// MaxIfaceLabel is the longest optional interface display label.
+// IF-MIB ifName and ifDescr are DisplayString (SIZE (0..255)).
+const MaxIfaceLabel = 255
+
+func validIfaceLabel(label, name string) error {
+	label = strings.TrimSpace(label)
+	if label == "" || label == name {
+		return nil
+	}
+	if len(label) > MaxIfaceLabel {
+		return fmt.Errorf("config: interface %s label", name)
+	}
+	for _, r := range label {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return fmt.Errorf("config: interface %s label", name)
+		}
+	}
+	return nil
 }
 
 func validIfaceMetrics(metrics []string) error {

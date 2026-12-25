@@ -122,6 +122,9 @@ func TestProbeSNMPKeepsIfIndex(t *testing.T) {
 	if second.Name == "Intel(R) I210" {
 		t.Fatalf("unsanitized names %+v", sug.Target.SNMP.Interfaces)
 	}
+	if second.Label != "Intel(R) I210" {
+		t.Fatalf("missing display label %+v", sug.Target.SNMP.Interfaces)
+	}
 	next, err := probe.Merge(config.Default(), report.Suggestions, []string{"snmp"}, nil, false)
 	if err != nil {
 		t.Fatal(err)

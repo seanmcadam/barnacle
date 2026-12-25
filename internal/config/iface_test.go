@@ -118,6 +118,117 @@ func TestHomeGraphsInterfaceNames(t *testing.T) {
 	}
 }
 
+func TestIfaceIdentPeplinkNames(t *testing.T) {
+	used := map[string]struct{}{}
+	cases := []struct {
+		raw, want string
+	}{
+		{"WAN - VLAN11 - Primary Starlink", "WAN-VLAN11-Primary-Starlink"},
+		{"Cellular (T-Mobile)", "Cellular-T-Mobile"},
+		{"Wi-Fi WAN on 2.4 GHz", "Wi-Fi-WAN-on-2.4-GHz"},
+		{"Wi-Fi WAN on 5 GHz", "Wi-Fi-WAN-on-5-GHz"},
+		{"VA-TUN (1 - VA-DEFAULT) - VA-TUN", "VA-TUN-1-VA-DEFAULT-VA-TUN"},
+		{"OH-TUN (1 - OH-DEFAULT) - OHIO-SF", "OH-TUN-1-OH-DEFAULT-OHIO-SF"},
+		{"GigabitEthernet1/0/1", "GigabitEthernet1/0/1"},
+	}
+	for i, tc := range cases {
+		got := IfaceIdent(tc.raw, i+1, used)
+		if got != tc.want {
+			t.Errorf("IfaceIdent(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+		if err := ValidIface(got); err != nil {
+			t.Errorf("sanitized %q: %v", got, err)
+		}
+		if label := IfaceLabel(tc.raw, got); tc.raw != got && label != tc.raw {
+			t.Errorf("IfaceLabel(%q, %q) = %q", tc.raw, got, label)
+		}
+		if tc.raw == got && IfaceLabel(tc.raw, got) != "" {
+			t.Errorf("valid name %q stored a label", tc.raw)
+		}
+	}
+}
+
+func TestIfaceIdentCollision(t *testing.T) {
+	used := map[string]struct{}{}
+	first := IfaceIdent("WAN (A)", 1, used)
+	second := IfaceIdent("WAN A", 2, used)
+	if first != "WAN-A" {
+		t.Fatalf("first %q", first)
+	}
+	if second != "WAN-A-2" {
+		t.Fatalf("second %q", second)
+	}
+	if err := ValidIface(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidIface(second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInterfaceLabel(t *testing.T) {
+	cfg := snmpIfaceConfig("WAN-VLAN11-Primary-Starlink")
+	cfg.Targets[0].SNMP.Interfaces[0].Label = "WAN - VLAN11 - Primary Starlink"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Targets[0].SNMP.Interfaces[0].DisplayName(); got != "WAN - VLAN11 - Primary Starlink" {
+		t.Fatalf("DisplayName %q", got)
+	}
+	data, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"label": "WAN - VLAN11 - Primary Starlink"`) {
+		t.Fatalf("label missing from pretty JSON\n%s", data)
+	}
+	loaded, err := Unmarshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Targets[0].SNMP.Interfaces[0].Label != "WAN - VLAN11 - Primary Starlink" {
+		t.Fatalf("loaded %+v", loaded.Targets[0].SNMP.Interfaces[0])
+	}
+
+	same := snmpIfaceConfig("eth0")
+	same.Targets[0].SNMP.Interfaces[0].Label = "eth0"
+	data, err = Marshal(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"label"`) {
+		t.Fatalf("identical label was saved\n%s", data)
+	}
+
+	empty := snmpIfaceConfig("eth0")
+	data, err = Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"label"`) {
+		t.Fatalf("empty label was saved\n%s", data)
+	}
+
+	bad := snmpIfaceConfig("eth0")
+	bad.Targets[0].SNMP.Interfaces[0].Label = "wan\n0"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("newline label accepted")
+	}
+	long := snmpIfaceConfig("eth0")
+	long.Targets[0].SNMP.Interfaces[0].Label = strings.Repeat("a", MaxIfaceLabel+1)
+	if err := long.Validate(); err == nil {
+		t.Fatal("long label accepted")
+	}
+	ok := snmpIfaceConfig("eth0")
+	ok.Targets[0].SNMP.Interfaces[0].Label = "Cellular (T-Mobile)"
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if (Interface{Name: "eth0"}).DisplayName() != "eth0" {
+		t.Fatal("empty label should fall back to name")
+	}
+}
+
 func snmpIfaceConfig(name string) Config {
 	cfg := Default()
 	cfg.Targets = []Target{{

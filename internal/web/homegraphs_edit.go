@@ -132,11 +132,12 @@ func homeGraphChoices(cfg config.Config, target config.Target) []homeGraphChoice
 			if name == "" {
 				continue
 			}
+			shown := iface.DisplayName()
 			out = append(out,
-				homeGraphChoice{Metric: model.MetricIfInOctets, Interface: name, Label: name + " bandwidth in"},
-				homeGraphChoice{Metric: model.MetricIfOutOctets, Interface: name, Label: name + " bandwidth out"},
-				homeGraphChoice{Metric: model.MetricIfInErrors, Interface: name, Label: name + " errors in"},
-				homeGraphChoice{Metric: model.MetricIfOutErrors, Interface: name, Label: name + " errors out"},
+				homeGraphChoice{Metric: model.MetricIfInOctets, Interface: name, Label: shown + " bandwidth in"},
+				homeGraphChoice{Metric: model.MetricIfOutOctets, Interface: name, Label: shown + " bandwidth out"},
+				homeGraphChoice{Metric: model.MetricIfInErrors, Interface: name, Label: shown + " errors in"},
+				homeGraphChoice{Metric: model.MetricIfOutErrors, Interface: name, Label: shown + " errors out"},
 			)
 		}
 	}

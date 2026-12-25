@@ -290,35 +290,71 @@ func applySNMPDiscover(cfg *config.Config, plan snmpDiscoverWork, discovered []s
 	return target.ScheduleName(), removed, nil
 }
 
-// mergeDiscoveredIfaces keeps metrics and thresholds for names the walk
-// still reported, adds names that are new, and drops names the agent
-// did not return.
+// mergeDiscoveredIfaces keeps metrics, thresholds, and labels for
+// interfaces the walk still reported, adds names that are new, and
+// drops names the agent did not return. An existing row matches by
+// Name first, then by ifIndex, so a repeat Discover does not drop
+// stored series keys when the sanitized identifier is unchanged.
 func mergeDiscoveredIfaces(prev []config.Interface, discovered []snmp.Iface) ([]config.Interface, int) {
 	byName := make(map[string]config.Interface, len(prev))
+	byIndex := make(map[int]config.Interface, len(prev))
 	for _, iface := range prev {
 		byName[iface.Name] = iface
+		if iface.Index > 0 {
+			byIndex[iface.Index] = iface
+		}
 	}
 	next := make([]config.Interface, 0, len(discovered))
-	seen := make(map[string]struct{}, len(discovered))
+	kept := make(map[string]struct{}, len(discovered))
+	usedPrev := make(map[string]struct{}, len(prev))
 	for _, item := range discovered {
-		iface := config.Interface{Name: item.Name, Index: item.Index}
-		if old, ok := byName[item.Name]; ok {
-			iface = old
+		iface := config.Interface{Name: item.Name, Index: item.Index, Label: item.Label}
+		old, ok := matchDiscoveredIface(item, byName, byIndex, usedPrev)
+		if ok {
+			usedPrev[old.Name] = struct{}{}
+			iface.Name = old.Name
+			iface.Metrics = append([]string(nil), old.Metrics...)
+			iface.Bandwidth = old.Bandwidth
+			iface.Errors = old.Errors
+			if strings.TrimSpace(old.Label) != "" {
+				iface.Label = old.Label
+			} else if item.Label != "" {
+				iface.Label = item.Label
+			} else {
+				iface.Label = old.Label
+			}
 			if item.Index > 0 {
 				iface.Index = item.Index
+			} else {
+				iface.Index = old.Index
 			}
-			iface.Metrics = append([]string(nil), old.Metrics...)
 		}
 		next = append(next, iface)
-		seen[item.Name] = struct{}{}
+		kept[iface.Name] = struct{}{}
 	}
 	removed := 0
 	for _, iface := range prev {
-		if _, ok := seen[iface.Name]; !ok {
+		if _, ok := kept[iface.Name]; !ok {
 			removed++
 		}
 	}
 	return next, removed
+}
+
+func matchDiscoveredIface(item snmp.Iface, byName map[string]config.Interface, byIndex map[int]config.Interface, used map[string]struct{}) (config.Interface, bool) {
+	if old, ok := byName[item.Name]; ok {
+		if _, taken := used[old.Name]; !taken {
+			return old, true
+		}
+	}
+	if item.Index > 0 {
+		if old, ok := byIndex[item.Index]; ok {
+			if _, taken := used[old.Name]; !taken {
+				return old, true
+			}
+		}
+	}
+	return config.Interface{}, false
 }
 
 func snmpDiscoverNotice(found, removed int) string {

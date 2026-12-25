@@ -180,6 +180,17 @@ func (s *Server) ifaceTargetKey(target config.Target) string {
 	return s.targetKey(target.Address)
 }
 
+func configuredIfaceDisplay(target config.Target, name string) string {
+	if target.SNMP != nil {
+		for _, iface := range target.SNMP.Interfaces {
+			if iface.Name == name {
+				return iface.DisplayName()
+			}
+		}
+	}
+	return name
+}
+
 func configuredInterface(target config.Target, name string) bool {
 	if target.SNMP == nil || name == "" {
 		return false
@@ -205,11 +216,12 @@ func (s *Server) loadIface(r *http.Request, target config.Target, iface string) 
 	span := pageRange(r)
 	self := interfaceHref(ref, iface)
 	scanKey, _ := s.scanIdentity(target)
+	shown := configuredIfaceDisplay(target, iface)
 	view := ifaceView{
-		Title:      page.Label + " " + iface,
+		Title:      page.Label + " " + shown,
 		Label:      page.Label,
 		Addr:       page.Addr,
-		Iface:      iface,
+		Iface:      shown,
 		Tone:       page.Tone,
 		State:      page.State,
 		Detail:     page.Detail,

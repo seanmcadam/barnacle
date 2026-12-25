@@ -175,6 +175,9 @@ func snmpFromForm(v url.Values) (*config.SNMP, error) {
 			}
 		}
 		iface := config.Interface{Name: name, Metrics: metrics}
+		if i < len(v["ifaceLabel"]) {
+			iface.Label = strings.TrimSpace(v["ifaceLabel"][i])
+		}
 		if i < len(v["ifaceIndex"]) {
 			n, err := optInt(v["ifaceIndex"][i])
 			if err != nil {
@@ -334,6 +337,9 @@ func keepSNMPSecrets(dst, prev *config.SNMP, v url.Values) {
 		}
 		if dst.Interfaces[i].Errors == nil && !formHas(v, "errorsWarn") {
 			dst.Interfaces[i].Errors = old.Errors
+		}
+		if dst.Interfaces[i].Label == "" && !formHas(v, "ifaceLabel") {
+			dst.Interfaces[i].Label = old.Label
 		}
 	}
 }

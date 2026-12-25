@@ -1214,8 +1214,10 @@ metric names.
 Settled for this slice:
 
 - A successful SNMP walk on `/device/<id>/scan` reads counters for
-  every discovered interface whose real name passes
-  `config.ValidIface`, including names such as `GigabitEthernet1/0/1`.
+  every discovered interface, including names such as
+  `GigabitEthernet1/0/1`. A name that fails `config.ValidIface` is
+  stored as a sanitized single-token identifier, with the original
+  device string kept as `label`, and is polled by `ifIndex`.
   Bandwidth prefers 64-bit `ifHCInOctets` / `ifHCOutOctets` and falls
   back to 32-bit `ifInOctets` / `ifOutOctets`. Errors use 32-bit
   `ifInErrors` / `ifOutErrors`. Rates use the existing `CounterRate`
