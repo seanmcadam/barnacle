@@ -289,7 +289,9 @@ true. Grafana is not part of the Barnacle image.
 
 Each entry is one monitored unit, identified by `address`. Ping, SNMP,
 SSH, and the DNS and HTTP checks collected on that address live on the
-entry.
+entry. The home page draws one traffic light per entry, in this array's
+order. Dragging a light on `/` rewrites that order and leaves every
+other target field unchanged.
 
 | Field | Type | Required or default | Allowed values and limits | Meaning |
 | --- | --- | --- | --- | --- |

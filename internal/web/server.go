@@ -250,6 +250,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /{$}", s.home)
 	protected.HandleFunc("GET /device/{name}", s.device)
 	protected.HandleFunc("POST /device/{name}/disabled", s.targetDisabled)
+	protected.HandleFunc("POST /targets/order", s.targetOrder)
 	protected.HandleFunc("GET /device/{name}/scan", s.scanPage)
 	protected.HandleFunc("POST /device/{name}/scan", s.scanPost)
 	protected.HandleFunc("POST /device/{name}/scan/apply", s.scanApply)

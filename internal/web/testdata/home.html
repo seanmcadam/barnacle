@@ -36,7 +36,7 @@
 <section class="lights" id="lights" aria-label="Target status">
 <h2>Targets</h2>
 <ul class="lamps">
-<li class="lamp-row"><a class="light light-green" href="/device/192.0.2.10" data-reason="up" title="router 192.0.2.10" aria-label="router, green, up"><span class="lamp" aria-hidden="true"></span><span class="name">router</span><span class="addr">192.0.2.10</span><span class="state">green</span><span class="detail">up</span></a>
+<li class="lamp-row" data-schedule="router"><a class="light light-green" href="/device/192.0.2.10" data-reason="up" title="router 192.0.2.10" aria-label="router, green, up" draggable="false"><span class="lamp" aria-hidden="true"></span><span class="name">router</span><span class="addr">192.0.2.10</span><span class="state">green</span><span class="detail">up</span></a>
 <form class="disable-check" method="post" action="/device/192.0.2.10/disabled">
 <input type="hidden" name="csrf" value="csrf">
 <input type="hidden" name="next" value="/">
@@ -44,7 +44,7 @@
 <label><input type="checkbox" name="disabled" value="1"> Disable</label>
 <button type="submit">Save</button>
 </form></li>
-<li class="lamp-row"><a class="light light-yellow" href="/device/192.0.2.11" data-reason="warn" title="pi 192.0.2.11" aria-label="pi, yellow, latency 80 ms, warn 50 ms"><span class="lamp" aria-hidden="true"></span><span class="name">pi</span><span class="addr">192.0.2.11</span><span class="state">yellow</span><span class="detail">latency 80 ms, warn 50 ms</span></a>
+<li class="lamp-row" data-schedule="pi"><a class="light light-yellow" href="/device/192.0.2.11" data-reason="warn" title="pi 192.0.2.11" aria-label="pi, yellow, latency 80 ms, warn 50 ms" draggable="false"><span class="lamp" aria-hidden="true"></span><span class="name">pi</span><span class="addr">192.0.2.11</span><span class="state">yellow</span><span class="detail">latency 80 ms, warn 50 ms</span></a>
 <form class="disable-check" method="post" action="/device/192.0.2.11/disabled">
 <input type="hidden" name="csrf" value="csrf">
 <input type="hidden" name="next" value="/">
@@ -52,7 +52,7 @@
 <label><input type="checkbox" name="disabled" value="1"> Disable</label>
 <button type="submit">Save</button>
 </form></li>
-<li class="lamp-row"><a class="light light-red" href="/device/192.0.2.12" data-reason="down" title="nas 192.0.2.12" aria-label="nas, red, down"><span class="lamp" aria-hidden="true"></span><span class="name">nas</span><span class="addr">192.0.2.12</span><span class="state">red</span><span class="detail">down</span></a>
+<li class="lamp-row" data-schedule="nas"><a class="light light-red" href="/device/192.0.2.12" data-reason="down" title="nas 192.0.2.12" aria-label="nas, red, down" draggable="false"><span class="lamp" aria-hidden="true"></span><span class="name">nas</span><span class="addr">192.0.2.12</span><span class="state">red</span><span class="detail">down</span></a>
 <form class="disable-check" method="post" action="/device/192.0.2.12/disabled">
 <input type="hidden" name="csrf" value="csrf">
 <input type="hidden" name="next" value="/">
@@ -136,5 +136,6 @@
 
 </main>
 <script src="/static/disable.js"></script>
+<script src="/static/reorder.js"></script>
 </body>
 </html>

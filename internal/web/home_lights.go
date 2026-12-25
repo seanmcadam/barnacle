@@ -115,6 +115,7 @@ func (s *Server) lightView(target config.Target, key string, result lightResult)
 	}
 	toggle := href + "/disabled"
 	return lightView{
+		Name:       target.ScheduleName(),
 		Label:      label,
 		Addr:       addr,
 		Title:      title,
