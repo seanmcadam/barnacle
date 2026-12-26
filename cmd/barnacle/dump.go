@@ -124,7 +124,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	now, latest, err := dumpNewest(ctx, store, series)
+	now, found, err := dumpNewest(ctx, store, series)
 	if err != nil {
 		return err
 	}
@@ -187,10 +187,10 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 		}
 	}
 	for i, item := range series {
-		if !latest[i].ok {
+		if !found[i].ok {
 			continue
 		}
-		sample := latest[i].sample
+		sample := found[i].sample
 		if _, err := fmt.Fprintf(w, "sample series=%s%s time=%s value=%s\n",
 			item.Name, labelText(item), stamp(sample.Time), strconv.FormatFloat(sample.Value, 'f', -1, 64)); err != nil {
 			return err
@@ -208,19 +208,19 @@ type dumpLatest struct {
 // is judged against the newest sample in the store rather than wall time.
 // A normally stopped store then still shows the last poll as current.
 func dumpNewest(ctx context.Context, store storage.Store, series []model.Series) (time.Time, []dumpLatest, error) {
-	latest := make([]dumpLatest, len(series))
+	found := make([]dumpLatest, len(series))
 	var newest time.Time
 	for i, item := range series {
 		sample, ok, err := store.LatestSample(ctx, item, time.Time{})
 		if err != nil {
 			return time.Time{}, nil, err
 		}
-		latest[i] = dumpLatest{sample: sample, ok: ok}
+		found[i] = dumpLatest{sample: sample, ok: ok}
 		if ok && sample.Time.After(newest) {
 			newest = sample.Time
 		}
 	}
-	return newest, latest, nil
+	return newest, found, nil
 }
 
 func dumpSNMPOK(ctx context.Context, store storage.Store, key, iface string, now time.Time, window time.Duration) (bool, float64, error) {
