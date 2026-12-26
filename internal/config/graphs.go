@@ -14,6 +14,45 @@ import (
 	"github.com/seanmcadam/barnacle/internal/model"
 )
 
+const maxHomeGraphOrderID = 280
+
+func (c *Config) prepareHomeGraphOrder() {
+	if len(c.HomeGraphOrder) == 0 {
+		c.HomeGraphOrder = nil
+		return
+	}
+	for i, id := range c.HomeGraphOrder {
+		c.HomeGraphOrder[i] = strings.TrimSpace(id)
+	}
+}
+
+func validHomeGraphOrder(order []string) error {
+	seen := make(map[string]struct{}, len(order))
+	for _, id := range order {
+		if err := validHomeGraphOrderID(id); err != nil {
+			return err
+		}
+		if _, ok := seen[id]; ok {
+			return fmt.Errorf("config: duplicate homeGraphOrder %q", id)
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+func validHomeGraphOrderID(id string) error {
+	if id == "" || len(id) > maxHomeGraphOrderID || strings.ContainsAny(id, "\r\n\x00") {
+		return fmt.Errorf("config: homeGraphOrder %q", id)
+	}
+	if strings.HasPrefix(id, "uplink-") && len(id) > len("uplink-") {
+		return nil
+	}
+	if strings.HasPrefix(id, "bandwidth-") && len(id) > len("bandwidth-") {
+		return nil
+	}
+	return fmt.Errorf("config: homeGraphOrder %q", id)
+}
+
 func (c *Config) prepareHomeGraphs() {
 	if c.HomeGraphs == nil {
 		return

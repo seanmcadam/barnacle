@@ -214,6 +214,15 @@ li.lamp-row a.light { cursor: grab; }
 ul.lamps.lamps-reordering, ul.lamps.lamps-reordering a.light { cursor: grabbing; }
 li.lamp-row.lamp-dragging { opacity: 0.72; }
 li.lamp-row.lamp-dragging a.light { outline: 2px dashed #44403c; outline-offset: 2px; }
+div.home-target-graphs section.graph[data-graph] { cursor: grab; user-select: none; }
+div.home-target-graphs.graphs-reordering, div.home-target-graphs.graphs-reordering section.graph[data-graph] { cursor: grabbing; }
+div.home-target-graphs section.graph.graph-dragging { opacity: 0.72; }
+div.home-target-graphs section.graph.graph-dragging div.graph-card { outline: 2px dashed #44403c; outline-offset: 2px; }
+div.home-target-graphs section.graph[data-graph] a,
+div.home-target-graphs section.graph[data-graph] button,
+div.home-target-graphs section.graph[data-graph] input,
+div.home-target-graphs section.graph[data-graph] label,
+div.home-target-graphs section.graph[data-graph] nav.ranges { cursor: pointer; }
 form.disable-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; margin: 0; font-size: 0.75rem; color: #44403c; }
 form.disable-check label { display: inline; margin: 0; }
 form.disable-check button { font-size: 0.75rem; padding: 0.1rem 0.4rem; }

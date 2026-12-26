@@ -22,8 +22,9 @@
 // Unmarshal folds those checks onto the matching entry and does not
 // rewrite the file. The next Save writes the per-IP shape. Host stats,
 // Starlink, syslog, and the trap listener stay top-level. homeGraphs,
-// when present, is the homepage graph groups. This package does not open
-// a store or run a collector.
+// when present, is the homepage graph groups. homeGraphOrder, when
+// present, is the homepage latency and bandwidth graph order. This
+// package does not open a store or run a collector.
 
 package config
 
@@ -227,6 +228,10 @@ type Config struct {
 	// HomeGraphs is the homepage graph groups. Nil means the block is
 	// absent, which is valid. The page that draws the groups is separate.
 	HomeGraphs *HomeGraphs `json:"homeGraphs,omitempty"`
+	// HomeGraphOrder is the homepage latency and bandwidth graph order.
+	// Each entry is uplink-<schedule> or bandwidth-<schedule>. Empty
+	// keeps targets order, uplink then bandwidth for each target.
+	HomeGraphOrder []string `json:"homeGraphOrder,omitempty"`
 	// Probe restricts probe, scan, preflight, and install targets.
 	// An empty allowCidrs list leaves LAN discovery unrestricted.
 	// omitzero drops the object when the list is empty. omitempty does
@@ -977,6 +982,7 @@ func (c Config) clone() Config {
 	c.Syslog.Enabled = clonePtr(c.Syslog.Enabled)
 	c.Traps.Enabled = clonePtr(c.Traps.Enabled)
 	c.HomeGraphs = cloneHomeGraphs(c.HomeGraphs)
+	c.HomeGraphOrder = slices.Clone(c.HomeGraphOrder)
 	c.Probe.AllowCIDRs = slices.Clone(c.Probe.AllowCIDRs)
 	return c
 }
@@ -1211,6 +1217,7 @@ func (c *Config) prepare() {
 		c.Rules = []Rule{}
 	}
 	c.prepareHomeGraphs()
+	c.prepareHomeGraphOrder()
 	for i := range c.Targets {
 		t := &c.Targets[i]
 		if t.DownAfter == 0 {

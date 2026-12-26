@@ -179,6 +179,7 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 			}
 		}
 	}
+	graphs = applyHomeGraphOrder(graphs, cfg.HomeGraphOrder)
 	ids := make([]string, len(graphs))
 	for i, graph := range graphs {
 		ids[i] = graph.ID

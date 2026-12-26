@@ -36,7 +36,10 @@ rewrites that array in pretty-printed `config.json`. Each light has
 a Disable checkbox. Host stats and Starlink dishes stay tiles under
 the heading Barnacle Host and Starlink(s). With no `homeGraphs`
 groups, each target with uplink or interface series gets its own
-latency and bandwidth graphs. A Disable checkbox on each of those
+latency and bandwidth graphs. Drag a graph box to rearrange those
+graphs; the browser posts `POST /home-graphs/order` with a CSRF
+token, and the new order is saved as `homeGraphOrder` in
+pretty-printed `config.json`. A Disable checkbox on each of those
 graphs writes `homeUplink` or `homeBandwidth` to `config.json`.
 With groups configured, the selected group replaces them. A visit
 can choose another group with `?group=`. A light opens

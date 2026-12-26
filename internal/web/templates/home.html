@@ -58,8 +58,12 @@
 {{range .HomeRanges}}<a href="{{.Href}}"{{if .On}} aria-current="true" class="on"{{end}}>{{.Span}}</a>
 {{end}}</nav>
 {{end}}
+{{if .TargetGraphs}}
+<div class="home-target-graphs" id="home-target-graphs">
 {{range .TargetGraphs}}
 {{template "band" .}}
+{{end}}
+</div>
 {{end}}
 {{end -}}
 {{if .Charts}}{{template "charts" .}}{{end}}

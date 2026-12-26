@@ -243,6 +243,9 @@ func (c Config) validate() error {
 	if err := c.HomeGraphs.validate(c.Targets, true); err != nil {
 		return err
 	}
+	if err := validHomeGraphOrder(c.HomeGraphOrder); err != nil {
+		return err
+	}
 	return nil
 }
 

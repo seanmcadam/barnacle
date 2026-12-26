@@ -360,7 +360,9 @@ new device defaults to Status.
 3. Host stats and Starlink dishes, when configured, as tiles under the
    heading Barnacle Host and Starlink(s).
 4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
-   latency graph and the interface bandwidth graph. One page-level
+   latency graph and the interface bandwidth graph. Dragging a graph
+   box posts the new order to `POST /home-graphs/order` and writes
+   `homeGraphOrder` in the pretty-printed config. One page-level
    range picker sets 6h, 1d, 7d, 30d, or 1y for every graph box.
    Each card puts the title, the target IP address on the line below
    that title, its own 6h/1d/7d/30d/1y range picker, and the renderer
