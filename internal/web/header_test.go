@@ -150,6 +150,16 @@ func assertSharedHeader(t *testing.T, path, body string) {
 	if strings.Count(body, `id="home-head"`) != 1 {
 		t.Fatalf("%s headers %d", path, strings.Count(body, `id="home-head"`))
 	}
+	clock := between(body, `<li class="status-clock">`, `</li>`)
+	if clock == "" {
+		t.Fatalf("%s missing status clock\n%s", path, body)
+	}
+	if strings.Contains(clock, "<a ") || strings.Contains(clock, `href="/alerts"`) || strings.Contains(clock, `href="/status"`) {
+		t.Fatalf("%s date and version are still linked\n%s", path, clock)
+	}
+	if !strings.Contains(body, `<li class="status-alerts"><a href="/status">`) {
+		t.Fatalf("%s alerts item is not linked\n%s", path, body)
+	}
 }
 
 func loginHandler(t *testing.T) http.Handler {

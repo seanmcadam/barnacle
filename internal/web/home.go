@@ -53,6 +53,7 @@ const (
 
 // StatusItem is one entry on the home status line.
 // Extra items are rendered in this list, on the same line.
+// An empty Href renders the text without a link.
 type StatusItem struct {
 	Class string
 	Text  string
@@ -323,7 +324,7 @@ func (s *Server) statusItems(now time.Time, collectorsOK bool, alerts int, note 
 		collectors = "collectors stale"
 	}
 	items := []StatusItem{
-		{Class: "status-clock", Text: clockText + "  " + version.Label(), Href: "/status"},
+		{Class: "status-clock", Text: clockText + "  " + version.Label()},
 		{Class: "status-alerts", Text: fmt.Sprintf("alerts %d", alerts), Href: "/status"},
 		{Class: "status-storage", Text: storageMode, Href: "/status"},
 		{Class: "status-collectors", Text: collectors, Href: "/status"},
@@ -336,6 +337,10 @@ func (s *Server) statusItems(now time.Time, collectorsOK bool, alerts int, note 
 		items = append(items, StatusItem{Class: "status-grafana", Text: note, Href: "/status"})
 	}
 	for i := range items {
+		if items[i].Class == "status-clock" {
+			items[i].Href = ""
+			continue
+		}
 		if items[i].Href == "" {
 			items[i].Href = "/status"
 		}

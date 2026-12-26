@@ -75,6 +75,13 @@ func TestHome(t *testing.T) {
 				t.Fatalf("status %q missing %q", ol, part)
 			}
 		}
+		clockItem := between(ol, `<li class="status-clock">`, `</li>`)
+		if clockItem == "" || strings.Contains(clockItem, "<a ") || strings.Contains(clockItem, `href="/alerts"`) {
+			t.Fatalf("date and version still linked\n%s", ol)
+		}
+		if !strings.Contains(clockItem, clock) {
+			t.Fatalf("clock text missing from unlinked status item\n%s", ol)
+		}
 
 		now := wireNow()
 		twelve := newFixture(t, now)
@@ -421,6 +428,10 @@ func TestVersionInHeader(t *testing.T) {
 		ol := statusList(body)
 		if !strings.Contains(ol, "2026 12 10 (Thu) 17:16:05  v0.1.0") {
 			t.Fatalf("%s header\n%s", path, ol)
+		}
+		clockItem := between(ol, `<li class="status-clock">`, `</li>`)
+		if strings.Contains(clockItem, "<a ") || strings.Contains(clockItem, `href="/alerts"`) {
+			t.Fatalf("%s date and version still linked\n%s", path, ol)
 		}
 	}
 	version.Version = "dev"

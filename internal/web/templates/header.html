@@ -1,6 +1,6 @@
 {{define "header"}}<header class="home-head" id="home-head">
 <ol class="status" id="status" aria-label="System status">
-{{range .Status}}<li class="{{.Class}}"><a href="{{.Href}}">{{.Text}}</a></li>
+{{range .Status}}<li class="{{.Class}}">{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</li>
 {{end}}</ol>
 <div class="home-head-bar">
 <nav class="home-menu" id="menu" aria-label="Menu">
