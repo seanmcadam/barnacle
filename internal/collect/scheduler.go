@@ -106,6 +106,7 @@ type Scheduler struct {
 	mu          sync.Mutex
 	loaded      bool
 	stateLoaded map[string]struct{}
+	loadedKeys  map[string]string
 	running     map[string]struct{}
 	states      map[string]updown.State
 	levels      map[levelKey]alert.Level
@@ -147,6 +148,7 @@ func New(opt Options) (*Scheduler, error) {
 		log:         opt.Log,
 		running:     make(map[string]struct{}),
 		stateLoaded: make(map[string]struct{}, len(cols)),
+		loadedKeys:  make(map[string]string, len(cols)),
 		states:      make(map[string]updown.State, len(cols)),
 		levels:      make(map[levelKey]alert.Level),
 	}, nil
@@ -201,6 +203,7 @@ func (s *Scheduler) Replace(cols []Collector, policies map[string]Policy, interv
 	s.notifier = n
 	s.loaded = false
 	s.stateLoaded = make(map[string]struct{}, len(prepared))
+	s.loadedKeys = make(map[string]string, len(prepared))
 	return nil
 }
 
@@ -330,12 +333,14 @@ func (s *Scheduler) ensureStates(ctx context.Context) error {
 		if _, ok := s.stateLoaded[c.Name()]; ok {
 			continue
 		}
-		state, err := s.readState(ctx, StoreKey(c))
+		key := StoreKey(c)
+		state, err := s.readState(ctx, key)
 		if err != nil {
 			return err
 		}
 		s.states[c.Name()] = state
 		s.stateLoaded[c.Name()] = struct{}{}
+		s.loadedKeys[c.Name()] = key
 	}
 	return nil
 }
@@ -511,6 +516,9 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 		now = res.Samples[0].Time
 	}
 	identity := StoreKey(c)
+	if err := s.adoptIdentity(ctx, c.Name(), identity, now); err != nil {
+		return err
+	}
 	if ip, err := model.CanonicalIP(identity); err == nil {
 		if err := s.store.PutTargetMeta(ctx, model.TargetMeta{IP: ip, Name: c.Name()}); err != nil {
 			return err
@@ -731,6 +739,49 @@ func (s *Scheduler) load(ctx context.Context) error {
 		}
 	}
 	s.loaded = true
+	return nil
+}
+
+// adoptIdentity moves up/down onto identity when a collector's store key
+// changes, such as a hostname whose first successful lookup replaces the
+// collector name. An open outage on the previous key is closed so dump
+// and later polls do not leave that row behind. The caller does not hold s.mu.
+func (s *Scheduler) adoptIdentity(ctx context.Context, name, identity string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.loadedKeys[name]
+	if prev == identity {
+		return nil
+	}
+	if prev != "" {
+		if err := s.closeOpenOutages(ctx, prev, now); err != nil {
+			return err
+		}
+	}
+	state, err := s.readState(ctx, identity)
+	if err != nil {
+		return err
+	}
+	s.states[name] = state
+	s.stateLoaded[name] = struct{}{}
+	s.loadedKeys[name] = identity
+	return nil
+}
+
+func (s *Scheduler) closeOpenOutages(ctx context.Context, target string, now time.Time) error {
+	outages, err := s.store.ListOutages(ctx, target)
+	if err != nil {
+		return err
+	}
+	for _, outage := range outages {
+		if !outage.End.IsZero() {
+			continue
+		}
+		outage.End = now
+		if err := s.store.PutOutage(ctx, outage); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

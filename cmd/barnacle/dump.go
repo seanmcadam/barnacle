@@ -74,8 +74,11 @@ func openDumpStore(cfg config.Config) (storage.Store, error) {
 func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	ctx := context.Background()
 	for _, monitor := range cfg.Monitors() {
-		key := dumpMonitorKey(monitor)
-		outages, err := store.ListOutages(ctx, key)
+		key, err := dumpMonitorKey(ctx, store, monitor)
+		if err != nil {
+			return err
+		}
+		outages, err := dumpOutages(ctx, store, monitor, key)
 		if err != nil {
 			return err
 		}
@@ -151,7 +154,10 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 		if target.SNMP == nil {
 			continue
 		}
-		key := readKey(config.Monitor{Name: target.Name, Kind: config.KindPing, Address: target.Address})
+		key, err := readKey(ctx, store, config.Monitor{Name: target.ScheduleName(), Kind: config.KindPing, Address: target.Address})
+		if err != nil {
+			return err
+		}
 		for _, iface := range target.SNMP.Interfaces {
 			name := model.LinkTarget(key, iface.Name)
 			outages, err := store.ListOutages(ctx, name)
@@ -245,31 +251,131 @@ func dumpSNMPOK(ctx context.Context, store storage.Store, key, iface string, now
 
 // readKey is the canonical IP dump uses for one monitor.
 // The local host has no configured address. A hostname is resolved
-// the same way the collectors resolve it. Samples print the label
-// stored on the series, which collectors write as this same key.
-func readKey(m config.Monitor) string {
+// the same way the collectors resolve it. When lookup fails, dump
+// recovers the IP from store metadata or series labels so a hostname
+// target still reads the IP-keyed rows collectors already wrote.
+func readKey(ctx context.Context, store storage.Store, m config.Monitor) (string, error) {
 	if m.Kind == config.KindHost {
-		return collect.HostIdentity
+		return collect.HostIdentity, nil
 	}
 	if key := monitorIdentity(m.Address); key != "" {
-		return key
+		return key, nil
 	}
-	return m.Name
+	if store != nil {
+		if key, err := storeIdentity(ctx, store, m); err != nil {
+			return "", err
+		} else if key != "" {
+			return key, nil
+		}
+	}
+	return m.Name, nil
 }
 
-func dumpMonitorKey(m config.Monitor) string {
-	key := readKey(m)
-	if m.Check == "" || key == "" {
-		return key
+func dumpMonitorKey(ctx context.Context, store storage.Store, m config.Monitor) (string, error) {
+	key, err := readKey(ctx, store, m)
+	if err != nil {
+		return "", err
 	}
-	return model.CheckTarget(key, m.Check)
+	if m.Check == "" || key == "" {
+		return key, nil
+	}
+	return model.CheckTarget(key, m.Check), nil
 }
 
 func dumpDeviceLine(m config.Monitor, key string) string {
-	if m.Check == "" {
-		return "device target=" + readKey(m)
+	device := key
+	if parsed, _, ok := model.SplitCheckTarget(key); ok {
+		device = parsed
 	}
-	return "device target=" + readKey(m) + " check=" + m.Check
+	if m.Check == "" {
+		return "device target=" + device
+	}
+	return "device target=" + device + " check=" + m.Check
+}
+
+// storeIdentity finds the canonical IP collectors stored for m when DNS
+// is unavailable. Device metadata is keyed by IP. Check series carry the
+// check name beside that IP.
+func storeIdentity(ctx context.Context, store storage.Store, m config.Monitor) (string, error) {
+	series, err := store.ListSeries(ctx)
+	if err != nil {
+		return "", err
+	}
+	seen := make(map[string]struct{})
+	for _, item := range series {
+		var ip, check string
+		for _, label := range item.Labels {
+			switch label.Name {
+			case model.LabelTarget:
+				ip = label.Value
+			case model.LabelCheck:
+				check = label.Value
+			}
+		}
+		canon, err := model.CanonicalIP(ip)
+		if err != nil {
+			continue
+		}
+		if m.Check != "" {
+			if check == m.Check {
+				return canon, nil
+			}
+			continue
+		}
+		if _, ok := seen[canon]; ok {
+			continue
+		}
+		seen[canon] = struct{}{}
+		meta, ok, err := store.GetTargetMeta(ctx, canon)
+		if err != nil {
+			return "", err
+		}
+		if ok && meta.Name == m.Name {
+			return canon, nil
+		}
+	}
+	return "", nil
+}
+
+func dumpOutages(ctx context.Context, store storage.Store, m config.Monitor, key string) ([]model.Outage, error) {
+	keys := []string{key}
+	add := func(candidate string) {
+		if candidate == "" {
+			return
+		}
+		for _, existing := range keys {
+			if existing == candidate {
+				return
+			}
+		}
+		keys = append(keys, candidate)
+	}
+	if m.Check != "" {
+		add(m.Name)
+		if m.Address != "" {
+			add(model.CheckTarget(m.Address, m.Check))
+		}
+	} else {
+		add(m.Name)
+		add(m.Address)
+	}
+	var out []model.Outage
+	seen := make(map[string]struct{})
+	for _, candidate := range keys {
+		rows, err := store.ListOutages(ctx, candidate)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			id := row.Target + "\x00" + row.Start.UTC().Format(time.RFC3339Nano)
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, row)
+		}
+	}
+	return out, nil
 }
 
 func dumpOutageTarget(target string) string {

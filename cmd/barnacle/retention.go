@@ -42,11 +42,15 @@ func (p *retentionPolicy) set(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	p.setDurations(metrics, events)
+	return nil
+}
+
+func (p *retentionPolicy) setDurations(metrics, events time.Duration) {
 	p.mu.Lock()
 	p.metrics = metrics
 	p.events = events
 	p.mu.Unlock()
-	return nil
 }
 
 func (p *retentionPolicy) get() (time.Duration, time.Duration) {

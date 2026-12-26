@@ -396,6 +396,14 @@ stage_integration() {
     echo "test.sh: integration scripts need awk" >&2
     exit 1
   fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "test.sh: integration scripts need python3" >&2
+    exit 1
+  fi
+  if ! command -v bash >/dev/null 2>&1; then
+    echo "test.sh: integration scripts need bash" >&2
+    exit 1
+  fi
   if ! docker image inspect "$IMAGE_TAG" >/dev/null 2>&1; then
     echo "test.sh: integration needs image ${IMAGE_TAG}; run scripts/test.sh docker first" >&2
     exit 1

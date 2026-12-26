@@ -382,9 +382,10 @@ func policyFor(target config.Target) collect.Policy {
 	}
 	if target.SNMP != nil {
 		for _, iface := range target.SNMP.Interfaces {
-			id := monitorIdentity(target.Address)
+			// Match the interface on this poll's samples. The collector
+			// writes the canonical IP after lookup; baking a plan-time
+			// hostname or a failed lookup into the label misses those rows.
 			labels := []model.Label{
-				{Name: model.LabelTarget, Value: id},
 				{Name: model.LabelInterface, Value: iface.Name},
 			}
 			if iface.Bandwidth != nil {
@@ -475,13 +476,9 @@ func checkCollector(check config.Check, clk clock.Clock) (collect.Collector, err
 
 func policyForCheck(check config.Check) collect.Policy {
 	policy := collect.Policy{DownAfter: check.DownAfter, UpAfter: check.UpAfter}
-	host := check.Server
-	if check.Kind == config.KindHTTP {
-		host = collect.URLIdentity(check.URL)
-	}
-	id := monitorIdentity(host)
+	// Match the check on this poll's samples. The collector writes the
+	// canonical IP after lookup; a plan-time hostname misses those rows.
 	labels := []model.Label{
-		{Name: model.LabelTarget, Value: id},
 		{Name: model.LabelCheck, Value: check.Name},
 	}
 	if !check.Liveness {
@@ -676,15 +673,19 @@ func disabledChecks(cfg config.Config) map[string]bool {
 	return out
 }
 
+// identityLookup resolves a hostname for monitorIdentity. Tests replace
+// it with a fake. Nil uses the host resolver.
+var identityLookup collect.LookupIP
+
 func monitorIdentity(address string) string {
 	if id := collect.LiteralIdentity(address); id != "" {
 		return id
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	id, err := collect.ResolveIdentity(ctx, address, nil)
+	id, err := collect.ResolveIdentity(ctx, address, identityLookup)
 	if err != nil {
-		return address
+		return ""
 	}
 	return id
 }
