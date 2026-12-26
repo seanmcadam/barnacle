@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -110,6 +111,36 @@ func TestInstallHTTP(t *testing.T) {
 		}
 	})
 
+	t.Run("install: a SMART sudo denial warning does not include the base64 wrapper", func(t *testing.T) {
+		var logs bytes.Buffer
+		key := installHostKey(t)
+		pin := gossh.FingerprintSHA256(key)
+		payload := strings.Repeat("QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo", 8)
+		denial := "Sorry, user barnacle is not allowed to execute '/usr/bin/sh -c printf '%s' '" + payload + "' | (base64 -d) | sh' as root on desktop1."
+		h, _ := installHandler(t, &logs, &fake.Password{
+			Key: key, FailSudo: true,
+			SudoOutput: []byte(denial + "\n" + secret + "\n"),
+		})
+		res := installFormPost(t, h, url.Values{
+			"name": {"pc"}, "address": {"192.0.2.20"}, "port": {"22"},
+			"user": {"barnacle"}, "login": {"barnacle"}, "password": {secret},
+			"keyId": {"pi"}, "profile": {"linux"}, "smart": {"1"}, "hostKey": {pin},
+		})
+		body := string(readBody(t, res))
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d %s", res.StatusCode, body)
+		}
+		if !strings.Contains(body, "user is not allowed to run sudo for this command") {
+			t.Fatalf("summarized sudo denial missing: %s", body)
+		}
+		if strings.Contains(body, payload) || strings.Contains(body, "sh -c") {
+			t.Fatalf("warning echoed the sudo wrapper: %s", body)
+		}
+		if strings.Contains(body, secret) || strings.Contains(logs.String(), secret) {
+			t.Fatal("password leaked from a summarized SMART sudo denial")
+		}
+	})
+
 	t.Run("install: a sudo failure on the key step reports that the key was not installed", func(t *testing.T) {
 		var logs bytes.Buffer
 		key := installHostKey(t)
@@ -155,7 +186,7 @@ func TestInstallHTTP(t *testing.T) {
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("status %d %s", res.StatusCode, body)
 		}
-		if !strings.Contains(body, pin) {
+		if !strings.Contains(html.UnescapeString(body), pin) {
 			t.Fatalf("fingerprint missing: %s", body)
 		}
 		if strings.Contains(body, "before saving") {

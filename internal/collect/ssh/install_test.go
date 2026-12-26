@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -92,7 +93,7 @@ func TestInstall(t *testing.T) {
 		if !strings.Contains(err.Error(), "the key was not installed") {
 			t.Fatalf("key failure not reported: %v", err)
 		}
-		if !strings.Contains(err.Error(), "***") {
+		if !strings.Contains(err.Error(), "Sorry, try again") {
 			t.Fatalf("scrubbed sudo output missing: %v", err)
 		}
 		if res.Key != "" || res.SMARTSudo != "" {
@@ -152,6 +153,197 @@ func TestInstall(t *testing.T) {
 		if len(runner.Calls) != 0 {
 			t.Fatal("windows install dialed")
 		}
+	})
+}
+
+func TestInstallSudoMessages(t *testing.T) {
+	line := mustLine(t)
+	const secret = "install-secret-value"
+	payload := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("barnacle-sudo-wrapper-", 12)))
+	denial := "Sorry, user barnacle is not allowed to execute '/usr/bin/sh -c printf '%s' '" + payload + "' | (base64 -d 2>/dev/null || base64 -D) | sh' as root on desktop1."
+
+	assertNoLeak := func(t *testing.T, text string) {
+		t.Helper()
+		if strings.Contains(text, secret) {
+			t.Fatal("password leaked")
+		}
+		if strings.Contains(text, payload) || strings.Contains(text, "sh -c") || strings.Contains(text, "base64") {
+			t.Fatalf("sudo wrapper leaked: %q", text)
+		}
+	}
+
+	t.Run("install: a sudo denial that quotes the base64 wrapper is summarized", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte(secret + "\n" + denial + "\n")}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Key == "" {
+			t.Fatal("key install was not recorded")
+		}
+		if res.SMARTSudo != "user is not allowed to run sudo for this command" {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+		assertNoLeak(t, res.SMARTSudo)
+	})
+
+	t.Run("install: a key-step sudo denial that quotes the base64 wrapper is summarized", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte(denial + "\n" + secret + "\n")}
+		_, err := ssh.Install(context.Background(), runner, req(secret, line, gossh.FingerprintSHA256(key)))
+		if !errors.Is(err, ssh.ErrSudo) {
+			t.Fatalf("err %v", err)
+		}
+		if !strings.Contains(err.Error(), "the key was not installed") {
+			t.Fatalf("key failure not reported: %v", err)
+		}
+		if !strings.Contains(err.Error(), "user is not allowed to run sudo for this command") {
+			t.Fatalf("sudo denial not summarized: %v", err)
+		}
+		assertNoLeak(t, err.Error())
+	})
+
+	t.Run("install: a sudoers-file denial is summarized without the incident lecture", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{
+			Key: key, FailSudo: true,
+			SudoOutput: []byte("barnacle is not in the sudoers file. This incident will be reported.\n" + secret + "\n"),
+		}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SMARTSudo != "user is not in the sudoers file" {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+		if strings.Contains(res.SMARTSudo, secret) {
+			t.Fatal("smart sudo error contains the password")
+		}
+	})
+
+	t.Run("install: a missing sudo password is reported clearly", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{
+			Key: key, FailSudo: true,
+			SudoOutput: []byte("sudo: a password is required\n" + secret + "\n"),
+		}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SMARTSudo != "sudo: a password is required" {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+		if strings.Contains(res.SMARTSudo, secret) {
+			t.Fatal("smart sudo error contains the password")
+		}
+	})
+
+	t.Run("install: an incorrect sudo password is reported without the password", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{
+			Key: key, FailSudo: true,
+			SudoOutput: []byte("Sorry, try again.\n" + secret + "\nsudo: 3 incorrect password attempts\n"),
+		}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SMARTSudo != "sudo: 3 incorrect password attempts" {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+		if strings.Contains(res.SMARTSudo, secret) {
+			t.Fatal("smart sudo error contains the password")
+		}
+	})
+
+	t.Run("install: a retry prompt is kept when that is the only sudo error", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte("Sorry, try again.\n" + secret + "\n")}
+		_, err := ssh.Install(context.Background(), runner, req(secret, line, gossh.FingerprintSHA256(key)))
+		if !errors.Is(err, ssh.ErrSudo) {
+			t.Fatalf("err %v", err)
+		}
+		if !strings.Contains(err.Error(), "Sorry, try again.") {
+			t.Fatalf("retry prompt missing: %v", err)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Fatal("error contains the password")
+		}
+	})
+
+	t.Run("install: sudo command not found is reported clearly", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte("sudo: command not found\n")}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SMARTSudo != "sudo: command not found" {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+	})
+
+	t.Run("install: an inner visudo failure stays readable", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte("visudo: command not found\n" + secret + "\n")}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SMARTSudo != "visudo: command not found" {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+		if strings.Contains(res.SMARTSudo, secret) {
+			t.Fatal("smart sudo error contains the password")
+		}
+	})
+
+	t.Run("install: a read-only sudoers directory stays readable", func(t *testing.T) {
+		key := hostKey(t)
+		reason := "cp: cannot create regular file '/etc/sudoers.d/barnacle-smartctl-barnacle': Read-only file system"
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte(reason + "\n")}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SMARTSudo != reason {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+	})
+
+	t.Run("install: an unfamiliar sudo denial still drops the base64 wrapper", func(t *testing.T) {
+		key := hostKey(t)
+		odd := "sudo: barnacle is not permitted to run '/bin/sh -c printf '%s' '" + payload + "' | (base64 -d) | sh' on desktop1"
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte(odd + "\n" + secret + "\n")}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SMARTSudo == "" {
+			t.Fatal("smart sudo reason missing")
+		}
+		if !strings.Contains(res.SMARTSudo, "not permitted") {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+		assertNoLeak(t, res.SMARTSudo)
 	})
 }
 
