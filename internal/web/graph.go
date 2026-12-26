@@ -106,15 +106,6 @@ type grafanaCache struct {
 	url   string
 }
 
-func (s *Server) bands(r *http.Request, cfg config.Config) (uplink, bandwidth graphView, note string, charts bool) {
-	span := pageRange(r)
-	renderer, note := s.effective(r, cfg)
-	uplink = s.oneBand(r, "uplink", "Uplink latency", "/graph/uplink", "/", span, renderer, cfg, uplinkSeries(cfg, s.targetKey))
-	bandwidth = s.oneBand(r, "bandwidth", "Interface bandwidth", "/graph/bandwidth", "/", span, renderer, cfg, bandwidthSeries(cfg, s.targetKey))
-	charts = renderer == config.RendererNative && (len(uplink.Series) > 0 || len(bandwidth.Series) > 0)
-	return uplink, bandwidth, note, charts
-}
-
 func (s *Server) oneBand(r *http.Request, kind, title, href, self, span, renderer string, cfg config.Config, series []seriesView) graphView {
 	choice := sessionOrDefault(r, cfg.GraphRenderer)
 	return graphView{
@@ -243,14 +234,6 @@ func draw(kind, title, span, renderer string, grafana config.Grafana, series []s
 		inner = chartInner(raw)
 	}
 	return drawingWrap(series, inner)
-}
-
-func chartJSON(kind, span string, series []seriesView) []byte {
-	raw, err := marshalChart(chartSpecOf(kind, span, series))
-	if err != nil {
-		return []byte("{}")
-	}
-	return raw
 }
 
 func seriesKey(series []seriesView) string {

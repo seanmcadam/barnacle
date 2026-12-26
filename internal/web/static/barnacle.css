@@ -143,15 +143,6 @@ nav.config-sections a { overflow-wrap: anywhere; }
 nav.config-sections a.on { font-weight: 700; text-decoration: underline; }
 form.home-pick { margin: 0.75rem 0 1rem; }
 form.home-pick fieldset { margin: 0.75rem 0; }
-ul.series .stroke { font-size: 0.75rem; letter-spacing: 0.03em; text-transform: uppercase; color: #44403c; }
-ul.series .stroke-dashed { border-bottom: 2px dashed #44403c; }
-ul.series .stroke-dotted { border-bottom: 2px dotted #44403c; }
-ul.series .stroke-dash-dot { border-bottom: 2px dashed #44403c; }
-ul.series .stroke-solid { border-bottom: 2px solid #44403c; }
-ul.series .stroke-long-dash { border-bottom: 2px dashed #44403c; }
-ul.series .stroke-dash-dot-dot { border-bottom: 2px dotted #44403c; }
-ul.series .stroke-sparse-dot { border-bottom: 2px dotted #44403c; }
-ul.series .stroke-dense-dash { border-bottom: 2px dashed #44403c; }
 p.chart-note { margin: 0.35rem 0 0; color: #9f1239; }
 section.lights h2, section.board h2 { margin: 0 0 0.5rem; font-size: 1rem; }
 ul.lamps {
@@ -311,7 +302,6 @@ p.iface-state { display: inline-block; margin: 0.35rem 0 0.75rem; padding: 0.15r
 html, body { max-width: 100%; }
 main.page, main.page section, main.page table, main.page header, main.page .drawing, main.page .chart { max-width: 100%; }
 form.signout { padding: 1rem; }
-p.more { padding: 0.25rem 1rem 1rem; }
 table { margin: 0.5rem 0 1.25rem; }
 form label { display: block; margin: 0.5rem 0; }
 p.error { color: #9f1239; }
@@ -349,7 +339,6 @@ p.unit { margin: 0.15rem 0 0.4rem; color: #57534e; font-size: 0.85rem; }
 p.range { margin: 0.15rem 0 0.75rem; color: #57534e; }
 main.page h1 { overflow-wrap: anywhere; }
 form.renderer { display: inline; margin-right: 0.5rem; }
-ul.series { margin: 0.5rem 0 0; padding-left: 1.1rem; }
 .chart { width: 100%; max-width: 100%; min-width: 0; min-height: 180px; overflow: hidden; }
 .drawing { min-width: 0; max-width: 100%; }
 .chart .uplot, .chart canvas, .chart .u-legend, .chart .u-wrap { max-width: 100%; }
@@ -396,7 +385,7 @@ form.selection input.series-check:focus-visible {
   outline: 2px solid #1d4ed8;
   outline-offset: 2px;
 }
-div.drawing, section.graph, section.home-graphs, ul.series, ul.series li { max-width: 100%; overflow-wrap: anywhere; }
+div.drawing, section.graph, section.home-graphs { max-width: 100%; overflow-wrap: anywhere; }
 iframe.grafana { width: 100%; height: 220px; border: 0; background: #fff; }
 textarea.key { width: 100%; min-height: 9rem; font-family: ui-monospace, monospace; font-size: 0.8rem; }
 table.keys { width: 100%; }
@@ -409,7 +398,7 @@ table.scan-ifaces form { margin: 0; }
 table.scan-ifaces button { min-width: 6.5rem; }
 p.warnbox { background: var(--yellow); padding: 0.6rem 0.8rem; }
 p.notice { background: var(--green); padding: 0.6rem 0.8rem; }
-section.page section, main.page section { margin: 1.25rem 0; padding: 0.75rem 1rem; background: #fff; border: 1px solid var(--line); }
+main.page section { margin: 1.25rem 0; padding: 0.75rem 1rem; background: #fff; border: 1px solid var(--line); }
 fieldset { margin: 0.75rem 0; border: 1px solid var(--line); }
 input, select, textarea { max-width: 100%; }
 tr.check-pass { background: var(--green); }
@@ -420,7 +409,7 @@ section.keybox { margin: 1rem 0; padding: 0.75rem 1rem; background: #fff; border
 form.selection { padding: 0.75rem 1rem 1.5rem; }
 form.selection fieldset { margin: 0.5rem 0; border: 1px solid var(--line); }
 p.note { margin: 0.5rem 1rem 0; }
-form.target-row, p.nested-check { overflow-wrap: anywhere; }
+p.nested-check { overflow-wrap: anywhere; }
 p.nested-check { margin: 0.15rem 0 0.15rem 1rem; }
 textarea { width: 100%; max-width: 100%; font-family: ui-monospace, monospace; font-size: 0.85rem; }
 @media (max-width: 40rem) {

@@ -313,7 +313,7 @@
   }
 
   function ignoreDrag(target) {
-    return !!(target.closest("form, nav.ranges, .chart, .drawing, ul.series, input, button, label"));
+    return !!(target.closest("form, nav.ranges, .chart, .drawing, input, button, label"));
   }
 
   list.addEventListener("pointerdown", function (event) {

@@ -10,7 +10,6 @@ package web
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"os"
 
 	"github.com/seanmcadam/barnacle/internal/config"
@@ -39,16 +38,6 @@ func (s *Server) config() config.Config {
 		return config.Config{}
 	}
 	return cfg
-}
-
-func (s *Server) configOrError(w http.ResponseWriter) (config.Config, bool) {
-	cfg, err := s.snapshotConfig()
-	if err != nil {
-		s.logf("config: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return config.Config{}, false
-	}
-	return cfg, true
 }
 
 func (s *Server) updateConfig(fn func(*config.Config) error) error {

@@ -63,8 +63,6 @@ type StatusItem struct {
 type homeView struct {
 	Title         string
 	Status        []StatusItem
-	Uplink        graphView
-	Bandwidth     graphView
 	TargetGraphs  []graphView
 	Lights        []lightView
 	Tiles         []tileView
@@ -174,7 +172,7 @@ func checkDisplayName(check config.Check) string {
 	return strings.TrimSpace(check.Name)
 }
 
-// loadStatus is the status line without the bingo board. It still
+// loadStatus is the status line without the traffic lights. It still
 // checks that each monitor's canonical IP has a fresh sample.
 func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
 	now := s.now()
@@ -187,7 +185,7 @@ func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, _, note, _ := s.bands(r, s.config())
+	_, note := s.effective(r, s.config())
 	return s.statusItems(now, fresh, openAlertCount(latestAlerts(alerts)), note)
 }
 
@@ -197,14 +195,6 @@ func (s *Server) collectorsFresh(ctx context.Context, now time.Time) (bool, erro
 	end := now.Add(time.Second)
 	_, _, ok, err := s.homeLights(ctx, s.config(), now, start, end, nil)
 	return ok, err
-}
-
-type loadedMonitor struct {
-	monitor config.Monitor
-	key     string
-	outages []model.Outage
-	sample  model.Sample
-	fresh   bool
 }
 
 type gateInfo struct {
@@ -447,7 +437,7 @@ func classify(name, key string, now time.Time, outages []model.Outage, latest ma
 	}
 }
 
-// tileText is the bingo label. A named target keeps its name and puts the
+// tileText is the traffic-light label. A named target keeps its name and puts the
 // address on a second line. A target with no name shows that address once.
 // configured is the canonical IP when the read path knows one. resolved
 // replaces that address when a caller already has a more specific one.
