@@ -96,13 +96,14 @@ func runSession(ctx context.Context, client *gossh.Client, cmd string, stdin []b
 		session.Stdout = &buf
 		session.Stderr = &buf
 		runErr := session.Run(cmd)
-		if errors.Is(buf.err, errOutput) {
-			return buf.buf.Bytes(), errOutput
+		out := buf.bytes()
+		if errors.Is(buf.limitErr(), errOutput) {
+			return out, errOutput
 		}
 		if ctx.Err() != nil {
-			return buf.buf.Bytes(), ctx.Err()
+			return out, ctx.Err()
 		}
-		return buf.buf.Bytes(), runErr
+		return out, runErr
 	}
 	var stdout, stderr limited
 	stdout.max = maxOutput
@@ -110,12 +111,12 @@ func runSession(ctx context.Context, client *gossh.Client, cmd string, stdin []b
 	session.Stdout = &stdout
 	session.Stderr = &stderr
 	runErr := session.Run(cmd)
-	out := stdout.buf.Bytes()
-	if errors.Is(stdout.err, errOutput) || errors.Is(stderr.err, errOutput) {
+	out := stdout.bytes()
+	if errors.Is(stdout.limitErr(), errOutput) || errors.Is(stderr.limitErr(), errOutput) {
 		return out, errOutput
 	}
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
-	return out, attachStderr(runErr, stderr.buf.Bytes())
+	return out, attachStderr(runErr, stderr.bytes())
 }

@@ -187,15 +187,15 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
 	}
+	now := c.clock.Now()
 	if id, err := collect.ResolveIdentity(ctx, collect.URLIdentity(c.url), nil); err != nil {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
-		return collect.Result{Success: !c.live, Problem: err}, nil
+		return c.failed(now, spanTimes{}, 0, nil, err), nil
 	} else {
 		c.identity = id
 	}
-	now := c.clock.Now()
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 

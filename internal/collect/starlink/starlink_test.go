@@ -20,6 +20,8 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/starlink/fake"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestDefaultAddress(t *testing.T) {
@@ -183,6 +185,86 @@ func TestLocationPermissionDenied(t *testing.T) {
 	}
 	if info.Location != "disabled" {
 		t.Fatalf("location = %q", info.Location)
+	}
+}
+
+func TestLocationTransportErrorIsUnknown(t *testing.T) {
+	srv := &fake.Server{
+		Status:      &devicepb.DishGetStatusResponse{DeviceInfo: &devicepb.DeviceInfo{Id: "ut"}},
+		History:     &devicepb.DishGetHistoryResponse{Current: 1, PopPingDropRate: []float32{0}, PopPingLatencyMs: []float32{1}, DownlinkThroughputBps: []float32{1}, UplinkThroughputBps: []float32{1}},
+		Map:         &devicepb.DishGetObstructionMapResponse{NumRows: 1, NumCols: 1, Snr: []float32{1}},
+		Info:        &devicepb.DeviceInfo{Id: "ut"},
+		LocationErr: status.Error(codes.Unavailable, "dish transport down"),
+	}
+	addr, gs, _, err := fake.Start("127.0.0.1:0", srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(gs.Stop)
+	col, err := starlink.New(starlink.Options{Name: "dish", Address: addr, Clock: clock.NewFake(time.Now())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := col.Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Success {
+		t.Fatalf("transport error treated as failure: %v", res.Problem)
+	}
+	var info starlink.Info
+	for _, blob := range res.Blobs {
+		if blob.Kind == model.BlobStarlinkInfo {
+			if err := json.Unmarshal(blob.Data, &info); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if info.Location != "unknown" {
+		t.Fatalf("location = %q, want unknown", info.Location)
+	}
+}
+
+func TestHistoryOnlySamplesAreStampedInThePast(t *testing.T) {
+	srv := &fake.Server{
+		Status:   &devicepb.DishGetStatusResponse{DeviceInfo: &devicepb.DeviceInfo{Id: "ut"}},
+		History:  &devicepb.DishGetHistoryResponse{Current: 4, PopPingDropRate: []float32{0, 0, 0, 0}, PopPingLatencyMs: []float32{10, 11, 12, 13}, DownlinkThroughputBps: []float32{1, 1, 1, 1}, UplinkThroughputBps: []float32{1, 1, 1, 1}},
+		Map:      &devicepb.DishGetObstructionMapResponse{NumRows: 1, NumCols: 1, Snr: []float32{1}},
+		Info:     &devicepb.DeviceInfo{Id: "ut"},
+		Location: &devicepb.GetLocationResponse{Lla: &devicepb.LLAPosition{Lat: 1, Lon: 2, Alt: 3}},
+	}
+	addr, gs, _, err := fake.Start("127.0.0.1:0", srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(gs.Stop)
+	clk := clock.NewFake(time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC))
+	col, err := starlink.New(starlink.Options{
+		Name: "dish", Address: addr, Clock: clk,
+		StatusInterval: time.Hour, HistoryInterval: time.Second, MapInterval: time.Hour,
+		Timeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := col.Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Success || len(first.Samples) == 0 {
+		t.Fatalf("first collect = %+v", first)
+	}
+	clk.Advance(time.Second)
+	srv.History = &devicepb.DishGetHistoryResponse{Current: 6, PopPingDropRate: []float32{0, 0, 0, 0}, PopPingLatencyMs: []float32{14, 15, 16, 17}, DownlinkThroughputBps: []float32{1, 1, 1, 1}, UplinkThroughputBps: []float32{1, 1, 1, 1}}
+	hist, err := col.Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hist.Success || len(hist.Samples) == 0 {
+		t.Fatalf("history collect = %+v", hist)
+	}
+	if !hist.Samples[0].Time.Before(clk.Now()) {
+		t.Fatalf("history Samples[0].Time = %s, want before poll clock %s", hist.Samples[0].Time, clk.Now())
 	}
 }
 
