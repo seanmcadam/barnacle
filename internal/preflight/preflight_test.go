@@ -400,6 +400,94 @@ func (r *delayRunner) Run(ctx context.Context, dial ssh.Dial, commands []string)
 	return r.inner.Run(ctx, dial, commands)
 }
 
+func TestCancelReturnsContextError(t *testing.T) {
+	t.Run("preflight: cancel during the opening session returns ctx.Err", func(t *testing.T) {
+		user := key(t)
+		started := make(chan struct{})
+		runner := &blockUntilCancel{started: started}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan struct{})
+		var report Report
+		var err error
+		go func() {
+			report, err = Run(ctx, runner, Request{
+				Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux, Signer: user,
+			})
+			close(done)
+		}()
+		<-started
+		cancel()
+		<-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err %v report %+v", err, report)
+		}
+		if len(report.Checks) != 0 {
+			t.Fatalf("cancel reported a login failure %+v", report.Checks)
+		}
+	})
+
+	t.Run("preflight: cancel during SMART disk reads returns ctx.Err", func(t *testing.T) {
+		host := key(t)
+		user := key(t)
+		out := linuxOut(t)
+		out[ssh.SmartVersionCommand(ssh.ProfileLinux)] = []byte("smartctl 7.4\n")
+		out[ssh.SmartScanCommand(ssh.ProfileLinux)] = []byte(`{"devices":[{"name":"/dev/sda","type":"ata"}]}`)
+		diskCmd, err := ssh.SmartDiskCommand(ssh.ProfileLinux, "/dev/sda", "ata")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inner := &fake.Runner{Key: host.PublicKey(), Out: out}
+		started := make(chan struct{})
+		runner := &blockDiskUntilCancel{inner: inner, disk: diskCmd, started: started}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan struct{})
+		var report Report
+		var runErr error
+		go func() {
+			report, runErr = Run(ctx, runner, Request{
+				Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+				Signer: user, SMART: true, Pinned: gossh.FingerprintSHA256(host.PublicKey()),
+			})
+			close(done)
+		}()
+		<-started
+		cancel()
+		<-done
+		if !errors.Is(runErr, context.Canceled) {
+			t.Fatalf("err %v report %+v", runErr, report)
+		}
+	})
+}
+
+type blockUntilCancel struct {
+	started chan struct{}
+}
+
+func (r *blockUntilCancel) Run(ctx context.Context, dial ssh.Dial, commands []string) (ssh.Result, error) {
+	close(r.started)
+	<-ctx.Done()
+	return ssh.Result{}, ctx.Err()
+}
+
+type blockDiskUntilCancel struct {
+	inner   ssh.Runner
+	disk    string
+	started chan struct{}
+}
+
+func (r *blockDiskUntilCancel) Run(ctx context.Context, dial ssh.Dial, commands []string) (ssh.Result, error) {
+	for _, cmd := range commands {
+		if cmd == r.disk {
+			close(r.started)
+			<-ctx.Done()
+			return ssh.Result{}, ctx.Err()
+		}
+	}
+	return r.inner.Run(ctx, dial, commands)
+}
+
 func key(t *testing.T) gossh.Signer {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)

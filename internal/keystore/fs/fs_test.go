@@ -124,3 +124,33 @@ func TestPutRejectsAndLeavesDirUntouched(t *testing.T) {
 		t.Fatalf("second delete = %v", err)
 	}
 }
+
+func TestListSkipsInvalidKeyIDs(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "keys")
+	store, err := fs.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mat, err := keystore.Generate("edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put("edge", mat.PrivatePEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "not a valid id!"), []byte("stray"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "edge" {
+		t.Fatalf("List() = %v", ids)
+	}
+	for _, id := range ids {
+		if _, err := store.Get(id); err != nil {
+			t.Fatalf("Get(%q) = %v", id, err)
+		}
+	}
+}

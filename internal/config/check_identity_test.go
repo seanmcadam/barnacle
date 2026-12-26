@@ -169,4 +169,64 @@ func TestHomeGraphsCheckField(t *testing.T) {
 			t.Fatal("validate accepted an ambiguous saved series")
 		}
 	})
+	t.Run("config: load still rejects an invalid homeGraphOrder when a homeGraphs check is relaxed", func(t *testing.T) {
+		raw := []byte(`{
+  "targets": [
+    {
+      "name": "gw",
+      "address": "192.0.2.1",
+      "checks": [
+        {"name": "admin", "kind": "http", "url": "https://192.0.2.1/admin"},
+        {"name": "docs", "kind": "http", "url": "https://192.0.2.1/docs"}
+      ]
+    }
+  ],
+  "homeGraphs": {
+    "groups": [
+      {
+        "id": "checks",
+        "title": "Checks",
+        "graphs": [
+          {"title": "HTTP", "series": [{"target": "gw", "metric": "http_ok"}]}
+        ]
+      }
+    ]
+  },
+  "homeGraphOrder": [""]
+}
+`)
+		if _, err := Unmarshal(raw); err == nil {
+			t.Fatal("unmarshal accepted an invalid homeGraphOrder")
+		}
+		cfg, err := Unmarshal([]byte(`{
+  "targets": [
+    {
+      "name": "gw",
+      "address": "192.0.2.1",
+      "checks": [
+        {"name": "admin", "kind": "http", "url": "https://192.0.2.1/admin"},
+        {"name": "docs", "kind": "http", "url": "https://192.0.2.1/docs"}
+      ]
+    }
+  ],
+  "homeGraphs": {
+    "groups": [
+      {
+        "id": "checks",
+        "title": "Checks",
+        "graphs": [
+          {"title": "HTTP", "series": [{"target": "gw", "metric": "http_ok"}]}
+        ]
+      }
+    ]
+  }
+}
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("validate accepted an ambiguous saved series")
+		}
+	})
 }
