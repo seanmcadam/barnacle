@@ -28,26 +28,36 @@ alerts. A store directory whose schema marker is missing or is not
 `v0.3.0-checks` is refused.
 
 Every web UI page starts with the same header: the status line, the
-menu, and the linked `tug-banner` logo. The shell favicon is served
-at `/favicon.ico` and `/static/favicon.png`. The home page then
-draws one traffic light per target, in `targets` array order.
-Dragging a light posts the new order to `POST /targets/order` and
-rewrites that array in pretty-printed `config.json`. Each light has
-a Disable checkbox. Host stats and Starlink dishes stay tiles under
-the heading Barnacle Host and Starlink(s). With no `homeGraphs`
-groups, each target with uplink or interface series gets its own
-latency and bandwidth graphs. Drag a graph box to rearrange those
+menu, and the linked `tug-banner` logo. The first status item is the
+date, time, and version as plain text. Alert count, storage mode, and
+collector health link to `/status`. The shell favicon is served at
+`/favicon.ico` and `/static/favicon.png`. The home page then draws
+one traffic light per target, in `targets` array order. Dragging a
+light posts the new order to `POST /targets/order` and rewrites that
+array in pretty-printed `config.json`. Each light has a Disable
+checkbox. Host stats and Starlink dishes stay tiles under the
+heading Barnacle Host and Starlink(s). With no `homeGraphs` groups,
+each target with uplink or interface series gets its own latency
+and bandwidth graphs. Each of those cards shows the target IP under
+the title. A page-level range picker sets 6h, 1d, 7d, 30d, or 1y for
+every graph; each card also has its own picker, stored as
+`r.<graph-id>` in the query. Drag a graph box to rearrange those
 graphs; the browser posts `POST /home-graphs/order` with a CSRF
 token, and the new order is saved as `homeGraphOrder` in
 pretty-printed `config.json`. A Disable checkbox on each of those
 graphs writes `homeUplink` or `homeBandwidth` to `config.json`.
 With groups configured, the selected group replaces them. A visit
-can choose another group with `?group=`. A light opens
-`/device/<canonical-ip>`. Each configured SNMP interface on that
-page opens `/device/<canonical-ip>/interface/<name>`, which graphs
-stored bandwidth and errors for 6h, 1d, 7d, 30d, or 1y. `graphRenderer` is
-`native` unless it is `grafana`. A new device is a Status target
-until `display` is `graph`.
+can choose another group with `?group=`. Native charts keep series
+names in the uPlot legend. Each legend marker is a checkbox filled
+with that series' stroke color, so a hidden series stays readable.
+`/graph/uplink` and `/graph/bandwidth` choose which metrics feed
+those graphs. A light opens `/device/<canonical-ip>`. Each
+configured SNMP interface on that page opens
+`/device/<canonical-ip>/interface/<name>`, which graphs stored
+bandwidth and errors for 6h, 1d, 7d, 30d, or 1y. The web UI shows an
+interface `label` when one is set; URLs and series still use `name`.
+`graphRenderer` is `native` unless it is `grafana`. A new device is
+a Status target until `display` is `graph`.
 `barnacle version` prints the version and exits. `barnacle check`
 loads the config and exits. The file format is [docs/config.md](docs/config.md).
 `barnacle dump` prints devices, outages,
@@ -67,23 +77,30 @@ the matching interface. Log and trap rules live in the config; none are
 built in. The Logs page lists what was received. `/config` edits
 every section behind CSRF tokens, keeps a short history of the file,
 renames a target in place, runs SNMP Discover on a target's
-interfaces, and round-trips pretty JSON. `/probe` suggests monitors
+interfaces, and round-trips pretty JSON. Discover and a target scan
+rewrite an `ifName` or `ifDescr` that is not a safe identifier into a
+single-token `name`, keep the original device string as `label`, and
+store the real `ifIndex`. `/probe` suggests monitors
 for a host. A target scan at `/device/<ip>/scan` uses the same
-confirmation. A `starlink` config entry collects dish gRPC stats;
+confirmation. A `starlink` config entry collects dish gRPC stats,
+including `address`, optional `sourceIp`, and the obstruction map;
 see [docs/starlink.md](docs/starlink.md).
-Install key on `/preflight` uses a one-time password and, over plain
-HTTP, accepts it only from localhost.
+Install key on `/preflight` posts to `/preflight/install`, uses a
+one-time password, and, over plain HTTP, accepts it only from
+localhost. If the key is installed and only the SMART sudoers
+drop-in fails, the key stays and the page warns with the line to add
+by hand.
 
 ## Uplinks
 
-An uplink is an ordinary target on the home latency graph. Add the
-gateway, `8.8.8.8`, or the Starlink dish, set Display to `graph`, and
-pick min, avg, max, or loss. With no metric checked, the editor saves
-avg and loss. Metrics kept on a Status target are drawn only when
-Display is graph. Choosing graph for a probe suggestion, including the
-dish, saves those same defaults. Dish gRPC series are collected when
-the dish is listed under `starlink`. A ping target for the dish stays
-an ordinary uplink check.
+An uplink is an ordinary target with its own home latency graph. Add
+the gateway, `8.8.8.8`, or the Starlink dish, set Display to `graph`,
+and pick min, avg, max, or loss. With no metric checked, the editor
+saves avg and loss. Metrics kept on a Status target are drawn only
+when Display is graph. Choosing graph for a probe suggestion,
+including the dish, saves those same defaults. Dish gRPC series are
+collected when the dish is listed under `starlink`. A ping target for
+the dish stays an ordinary uplink check.
 
 ## Docs
 
@@ -95,6 +112,8 @@ an ordinary uplink check.
 - [Starlink dish collector](docs/starlink.md)
 - [Art](art/README.md)
 - [v0.1.0 release checklist](docs/release-checklist.md)
+- [v0.1.0 release notes](docs/release-notes/v0.1.0.md)
+- [Soak reports](docs/soak/README.md)
 - [ADR 0001: implementation language](docs/adr/0001-choose-implementation-language.md)
 - [ADR 0002: architecture](docs/adr/0002-architecture.md)
 
@@ -183,10 +202,13 @@ overrides the config file path; the default is `/config/config.json`.
 `/preflight` checks an SSH host before the monitor is saved: connectivity,
 the pinned host key, each profile command, and `sudo -n smartctl` when
 SMART is on. A failed check is not saved. A warning, such as a root login,
-is saved only after it is acknowledged. Install key asks for a login
-user and a password, uses them for one SSH session, and does not store
-the password. Use HTTPS before using Install key when the UI is not on
-localhost.
+is saved only after it is acknowledged. Install key posts to
+`/preflight/install`, asks for a login user and a password, uses them
+for one SSH session, and does not store the password. Over plain HTTP
+that request is accepted only from localhost. If the key is written and
+only the SMART sudoers drop-in fails, the key stays installed, preflight
+still runs, and the page warns with the sudoers line to add by hand.
+Use HTTPS before using Install key when the UI is not on localhost.
 
 Print the version without leaving the process running:
 
@@ -194,7 +216,7 @@ Print the version without leaving the process running:
 docker run --rm ghcr.io/seanmcadam/barnacle:latest version
 ```
 
-Until the first image is on the registry, build the same tag locally:
+To build the same tag locally instead of pulling:
 
 ```bash
 docker build -t ghcr.io/seanmcadam/barnacle:latest .

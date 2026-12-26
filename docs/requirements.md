@@ -199,6 +199,17 @@ starts getting permission errors.
 The probe tool uses this same preflight when it suggests SSH monitoring
 (9.4).
 
+`/preflight` also offers Install key, which posts to
+`/preflight/install`. The operator types a login user and a password.
+Those values are used for one SSH session and are not stored. Over
+plain HTTP the request is accepted only from a loopback address.
+HTTPS is allowed from any address that can reach the UI. The password
+can install the monitoring key for a different account with `sudo -S`,
+and the smartctl sudoers drop-in when SMART is selected. If the key
+is written and only that sudoers drop-in fails, the key stays
+installed and preflight still runs, with a warning that includes the
+sudoers line to add by hand. Windows targets are not supported.
+
 **5.5.3** SSH keys for PC logins. Barnacle generates ed25519 keypairs
 from the web UI. The UI shows the public key and a ready-to-paste
 `authorized_keys` line. That line is restricted with `command=` to the
@@ -305,8 +316,9 @@ drawn in Grafana. MRTG is dropped.
 a three-letter English abbreviation, and the fields are separated by
 spaces. A 24-hour clock is optional; with it off, the time is 12-hour
 with an AM/PM marker (`2026 12 10 (Thu) 5:16:05 PM`). The timezone comes
-from config and defaults to the host timezone. The same clock is the
-first item on the home status bar (8.10). Remaining date-format details
+from config and defaults to the host timezone. The same clock, followed
+by the build version, is the first item on the home status bar (8.10).
+That item is plain text. Remaining date-format details
 are an open decision; this shape is the working assumption.
 
 **8.6** Every target has a traffic light on the home page (8.10). Host
@@ -319,13 +331,16 @@ devices default to Status (8.9). When `homeGraphs` has groups, those
 groups choose the homepage series.
 
 **8.7** The operator chooses which items and metrics feed the home
-graphs in the web UI. The choice is stored in the JSON config.
-Homepage graph groups live in `homeGraphs` in that same file.
+graphs in the web UI. `/graph/uplink` and `/graph/bandwidth` list
+those choices as series checkboxes. The choice is stored in the JSON
+config. Homepage graph groups live in `homeGraphs` in that same file.
 
 **8.8** Every home item links to a detail page with the metrics that
 item's config enables, plus history, outages, and alerts. The target
-page is 8.13. The status bar and each home graph are links too
-(8.10). Host stats and Starlink dishes keep their own detail pages.
+page is 8.13. Each home graph title is a link too (8.10). The date
+and version on the status bar are plain text. The other status items
+link to `/status`. Host stats and Starlink dishes keep their own
+detail pages.
 
 **8.9** Alerts show on the home page in either display mode, including
 the status-bar count (8.10, 8.11). A target light uses the rules in
@@ -343,9 +358,11 @@ new device defaults to Status.
    same header. The shell favicon is `/favicon.ico` and
    `/static/favicon.png`. The status bar is one
    line. It shows the date and time (8.5, 12-hour or 24-hour) and the
-   overall Barnacle status: alert count, storage mode (ephemeral or
-   persistent), and collector health. The line is an ordered list of
-   status items, and it keeps room for later items on that same line.
+   build version as plain text, then the overall Barnacle status:
+   alert count, storage mode (ephemeral or persistent), and collector
+   health. Those later items link to `/status`. The line is an ordered
+   list of status items, and it keeps room for later items on that
+   same line.
 2. Target traffic lights. One light per target entry, in config order.
    Dragging a light posts the new order to `POST /targets/order` and
    rewrites `targets` in the pretty-printed config. Each light has a
@@ -359,24 +376,30 @@ new device defaults to Status.
    depend on color or hover.
 3. Host stats and Starlink dishes, when configured, as tiles under the
    heading Barnacle Host and Starlink(s).
-4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
-   latency graph and the interface bandwidth graph. Dragging a graph
+4. Homepage graphs. With no `homeGraphs` groups, each target with
+   uplink or interface series gets its own uplink latency graph and
+   interface bandwidth graph. A target whose `homeUplink` or
+   `homeBandwidth` is false omits that graph. Each of those cards has
+   a Disable checkbox that writes the matching flag. Dragging a graph
    box posts the new order to `POST /home-graphs/order` and writes
    `homeGraphOrder` in the pretty-printed config. One page-level
    range picker sets 6h, 1d, 7d, 30d, or 1y for every graph box.
    Each card puts the title, the target IP address on the line below
-   that title, its own 6h/1d/7d/30d/1y range picker, and the renderer
-   buttons in a narrow left column, with the chart and its legend
-   directly to the right. The selected range is highlighted in that
-   picker. A card picker changes only that graph. The page picker
-   sets every graph, and a card can still be changed afterwards.
-   Series names stay in the chart legend. The uplink graph
-   is a time-series of latency for the uplinks, with a configurable
+   that title, its own 6h/1d/7d/30d/1y range picker, the renderer
+   buttons, and the Disable checkbox in a narrow left column, with
+   the chart and its legend directly to the right. The selected range
+   is highlighted in that picker. A card picker changes only that
+   graph and is stored as `r.<graph-id>` in the query. The page
+   picker sets every graph, and a card can still be changed
+   afterwards. Series names stay in the chart legend. Each uPlot
+   legend marker is a checkbox filled with that series' stroke color.
+   Clicking a marker hides or shows that series. The uplink graph
+   is a time-series of latency for that target, with a configurable
    time range. A min/avg/max band and a loss overlay fit this graph.
-   Which uplinks appear is 8.6 and 8.7. The interface graph is a
-   time-series of bandwidth for the selected interfaces, in and out,
-   with a configurable time range. Which interfaces appear is 8.6
-   and 8.7.
+   Which metrics appear is 8.6 and 8.7. The interface graph is a
+   time-series of bandwidth for that target's selected interfaces, in
+   and out, with a configurable time range. Which interfaces appear
+   is 8.6 and 8.7.
 5. When `homeGraphs` has groups, item 4 is the selected group
    instead. Groups follow `order`, then file order. Each configured
    graph is one panel. Its series overlay. The legend names the
@@ -394,7 +417,8 @@ new device defaults to Status.
    samples in the range says so. A series with no data does not hide
    the others. Series with different units are drawn as separate
    charts in the same panel. The legend stroke matches the drawn
-   line. If every query for a chart fails, the chart says it could
+   line, and each legend marker is filled with that stroke. If every
+   query for a chart fails, the chart says it could
    not load. If some queries fail, the others still draw and the
    failed series are named. These graphs use the native renderer
    and read `/api/v1/query_range`.
@@ -438,7 +462,7 @@ groups use the native renderer only.
 
 ```text
 +--------------------------------------------------------------------------------+
-| 2026 12 10 (Thu) 17:16:05 | alerts 2 | storage persistent | collectors ok | .. |
+| 2026 12 10 (Thu) 17:16:05  v0.7.1 | alerts 2 | storage persistent | ... | ..   |
 | Logs and traps   Config   Probe                                    [tug banner] |
 +--------------------------------------------------------------------------------+
 | Targets                                                                        |
@@ -447,23 +471,29 @@ groups use the native renderer only.
 +--------------------------------------------------------------------------------+
 | Barnacle Host and Starlink(s)                                                  |
 +--------------------------------------------------------------------------------+
-| Uplink latency                                                          [1d v] |
+| All graphs: 6h  1d  7d  30d  1y                                                |
++--------------------------------------------------------------------------------+
+| router uplink latency                                                          |
+| 192.0.2.1                                                                      |
+| 6h  1d  7d  30d  1y                                                            |
 | min/avg/max band, loss overlay                                                 |
 | ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                         |
 +--------------------------------------------------------------------------------+
-| Interface bandwidth                                                     [1d v] |
+| router interface bandwidth                                                     |
+| 192.0.2.1                                                                      |
+| 6h  1d  7d  30d  1y                                                            |
 | in / out                                                                       |
 | ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~                         |
 +--------------------------------------------------------------------------------+
 ```
 
 The `..` on the status bar is reserved space for a later status item,
-including the fallback note in 8.12. With no graph groups, each graph
-header also carries the session renderer toggle (8.12). Each band
-(each light, the status bar, each graph, each remaining tile) is a
-link to a detail page. The diagram above is the page with no graph
-groups. With groups configured, the selected group replaces the
-uplink and interface graphs.
+including the fallback note in 8.12. The date and version stay plain
+text. With no graph groups, each graph header also carries the session
+renderer toggle (8.12) and a Disable checkbox. Each light, each graph
+title, and each remaining tile is a link to a detail page. The diagram
+above is the page with no graph groups. With groups configured, the
+selected group replaces the per-target uplink and interface graphs.
 
 ### Target page
 
@@ -516,7 +546,8 @@ text wraps, and the state does not depend on color alone.
 `/device/<canonical-ip>/interface/<name>`. `/device/<name>/interface/<name>`
 opens the same page. Each slash-separated piece of the interface
 name is path-escaped, so a name such as `GigabitEthernet1/0/1` stays
-readable and a space cannot break the path. The page graphs the
+readable and a space cannot break the path. The heading uses the
+interface `label` when one is set. The page graphs the
 scheduled SNMP series for that IP and interface: inbound and
 outbound bandwidth (`if_in_octets_per_second`,
 `if_out_octets_per_second`, labeled octets/s) and inbound and
@@ -529,8 +560,9 @@ reads `/api/v1/query_range`. Grafana is not used on this page. The
 header shows the same light and reason as the target page, and the
 page links back to that target. When SNMP is not skipped, the page
 also shows that interface's state with the same rule as the target
-page: not answering, down, up, or no data. An unknown target or an interface
-that is not configured under that target's SNMP returns 404. The
+page: not answering, down, up, or no data. An unknown target returns
+404. An interface that is neither configured nor recorded from a scan
+returns 404. The
 page does not depend on the target display setting or the homepage
 graph metrics. No samples in the chosen range says so. When SNMP is
 skipped, the page shows the same skip message, still draws stored
@@ -554,10 +586,12 @@ store. The series are the ones chosen in 8.6 and 8.7. Homepage graph
 groups (8.10) use the native renderer only.
 
 - `native` draws the charts in Barnacle's own page (for example
-  uPlot) by reading Barnacle's Prometheus API subset (3.5). A chart
-  whose queries all fail says it could not load. If some queries
-  fail, the others still draw and the failed series are named in
-  text. Successful empty results say there are no samples.
+  uPlot) by reading Barnacle's Prometheus API subset (3.5). The
+  legend lists each series. Each legend marker is a checkbox filled
+  with that series' stroke color, so a hidden series stays readable.
+  A chart whose queries all fail says it could not load. If some
+  queries fail, the others still draw and the failed series are named
+  in text. Successful empty results say there are no samples.
 - `grafana` embeds Grafana `d-solo` panels. That needs a Grafana
   instance with `allow_embedding`, and anonymous or proxied auth.
   Grafana's deep-dive dashboards (8.4) stay in addition to these

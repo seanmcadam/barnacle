@@ -5,7 +5,9 @@ Build order for the [requirements](requirements.md) and
 increment on the previous one. Milestone sizes are the package list,
 not a calendar. The M0–M10 text below is the `v0.1.0` build record.
 The home page on `main` is defined in requirements 8.10 and supersedes
-the M4/M5 bingo-board wording. Work after `v0.2.0` is listed in
+the M4/M5 bingo-board wording, including per-target latency and
+bandwidth cards, the target IP subtitle, page and card time-range
+pickers, graph reordering, and Disable controls. Work after `v0.2.0` is listed in
 [post-v0.2.0 objectives](objectives.md), including the
 [PR breakdown](objectives.md#development-plan-pr-breakdown).
 
