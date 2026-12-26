@@ -113,6 +113,69 @@ func TestApplySSHSlotsStayUnchangedOnFailure(t *testing.T) {
 	})
 }
 
+func TestApplyPrepareFailureLeavesSlotsAndScheduler(t *testing.T) {
+	good, err := keystore.Generate("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := keystore.Generate("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := gossh.ParsePrivateKey(good.PrivatePEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	failing := func(t *testing.T, mutate func(*config.Config)) {
+		t.Helper()
+		slots := liveSlots(signer)
+		rt := sshEngine(t, slots)
+		pinger := rt.pinger.(*canned.Pinger)
+		retain, err := newRetentionPolicy(config.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt.retain = retain
+		beforeMetrics, beforeEvents := retain.get()
+
+		cfg := sshConfig(good.PrivatePEM, other.PrivatePEM, "new-one", "new-two")
+		cfg.Targets = append(cfg.Targets, sshTarget("three", "192.0.2.3", "a", "new-three"))
+		mutate(&cfg)
+		if _, err := rt.Apply(context.Background(), cfg); err == nil {
+			t.Fatal("expected an error")
+		}
+		assertSlot(t, slots, "one", "old-one", signer)
+		assertSlot(t, slots, "two", "old-two", nil)
+		if _, ok := slots.Get("three"); ok {
+			t.Fatal("new target slot stayed live")
+		}
+		if err := rt.sched.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range pinger.Specs {
+			if spec.Address == "192.0.2.3" {
+				t.Fatal("scheduler ran the unpublished collector plan")
+			}
+		}
+		metrics, events := retain.get()
+		if metrics != beforeMetrics || events != beforeEvents {
+			t.Fatalf("retention changed to %s %s", metrics, events)
+		}
+	}
+
+	t.Run("an invalid rule does not publish slots or replace collectors", func(t *testing.T) {
+		failing(t, func(cfg *config.Config) {
+			cfg.Rules = []config.Rule{{Name: "bad", Message: "["}}
+		})
+	})
+	t.Run("invalid retention does not publish slots or replace collectors", func(t *testing.T) {
+		failing(t, func(cfg *config.Config) {
+			cfg.Retention.Metrics = "nope"
+		})
+	})
+}
+
 func liveSlots(signer gossh.Signer) *ssh.Slots {
 	slots := ssh.NewSlots()
 	slots.Put(ssh.Slot{Target: "one", KeyID: "a", Signer: signer, Pinned: "old-one"})

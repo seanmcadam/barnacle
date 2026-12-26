@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
+	"github.com/seanmcadam/barnacle/internal/alert"
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/ping"
@@ -65,6 +67,20 @@ func (rt *engine) Apply(ctx context.Context, cfg config.Config) (result web.Appl
 	if planErr != nil {
 		return web.ApplyResult{}, planErr
 	}
+	// Compile rules and retention before any live slot or scheduler change.
+	// A later failure would otherwise restore SSH slots while leaving the
+	// new collector plan in place.
+	rules, err := compileRules(cfg.Rules)
+	if err != nil {
+		return web.ApplyResult{}, err
+	}
+	var metrics, events time.Duration
+	if rt.retain != nil {
+		metrics, events, err = cfg.RetentionDurations()
+		if err != nil {
+			return web.ApplyResult{}, err
+		}
+	}
 	if rt.slots != nil {
 		saved := captureSlots(rt.slots, prepared)
 		publishSlots(rt.slots, prepared)
@@ -77,22 +93,14 @@ func (rt *engine) Apply(ctx context.Context, cfg config.Config) (result web.Appl
 	if err = rt.sched.Replace(cols, policies, interval, n); err != nil {
 		return web.ApplyResult{}, err
 	}
-	if err = rt.retune(cfg); err != nil {
-		return web.ApplyResult{}, err
-	}
+	rt.applyRules(cfg, rules)
 	if rt.retain != nil {
-		if err = rt.retain.set(cfg); err != nil {
-			return web.ApplyResult{}, err
-		}
+		rt.retain.setDurations(metrics, events)
 	}
 	return restartNotes(rt.bound, rt.listen, cfg), nil
 }
 
-func (rt *engine) retune(cfg config.Config) error {
-	rules, err := compileRules(cfg.Rules)
-	if err != nil {
-		return err
-	}
+func (rt *engine) applyRules(cfg config.Config, rules []alert.Rule) {
 	devices := trapDevices(cfg)
 	sec := trapSecurity(cfg.Traps)
 	for _, rec := range rt.recs {
@@ -105,7 +113,6 @@ func (rt *engine) retune(cfg config.Config) error {
 			rec.SetSecurity(sec)
 		}
 	}
-	return nil
 }
 
 // prepareSlots reads and parses every SSH target. It does not touch slots.
