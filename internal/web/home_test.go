@@ -166,6 +166,9 @@ func TestHome(t *testing.T) {
 		if !strings.Contains(uplink, "router uplink latency") || !strings.Contains(bandwidth, "router interface bandwidth") {
 			t.Fatal("graph titles")
 		}
+		if !strings.Contains(uplink, `<p class="addr">192.0.2.10</p>`) || !strings.Contains(bandwidth, `<p class="addr">192.0.2.10</p>`) {
+			t.Fatal("graph target address")
+		}
 		if !strings.Contains(uplink, `href="/?range=1d" class="on" aria-current="true"`) {
 			t.Fatalf("default range is not highlighted\n%s", uplink)
 		}

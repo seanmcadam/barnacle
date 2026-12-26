@@ -361,7 +361,8 @@ new device defaults to Status.
    heading Barnacle Host and Starlink(s).
 4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
    latency graph and the interface bandwidth graph. Each card puts
-   the title, the 6h/1d/7d/30d/1y range picker, and the renderer
+   the title, the target IP address on the line below that title,
+   the 6h/1d/7d/30d/1y range picker, and the renderer
    buttons in a narrow left column, with the chart and its legend
    directly to the right. The selected range is highlighted in that
    picker. Series names stay in the chart legend. The uplink graph

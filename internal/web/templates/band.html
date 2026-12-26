@@ -3,6 +3,7 @@
 <div class="region graph-card">
 <div class="graph-info">
 <a class="title" href="{{.Href}}"><h2>{{.Title}}</h2></a>
+{{if .Addr}}<p class="addr">{{.Addr}}</p>{{end}}
 <nav class="ranges" aria-label="Time range">
 <a href="{{.Self}}?range=6h"{{if eq .Range "6h"}} class="on" aria-current="true"{{end}}>6h</a>
 <a href="{{.Self}}?range=1d"{{if eq .Range "1d"}} class="on" aria-current="true"{{end}}>1d</a>
