@@ -64,6 +64,7 @@ type homeView struct {
 	Status        []StatusItem
 	Uplink        graphView
 	Bandwidth     graphView
+	TargetGraphs  []graphView
 	Lights        []lightView
 	Tiles         []tileView
 	User          string
@@ -153,11 +154,9 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		view.GroupRanges = groups.Ranges
 		view.Charts = groups.Charts
 	} else {
-		var uplink, bandwidth graphView
-		var charts bool
-		uplink, bandwidth, note, charts = s.bands(r, cfg)
-		view.Uplink = uplink
-		view.Bandwidth = bandwidth
+		graphs, chartsNote, charts := s.homeTargetGraphs(r, cfg)
+		note = chartsNote
+		view.TargetGraphs = graphs
 		view.Charts = charts
 	}
 	items, err := s.statusItems(now, collectorsOK, openAlertCount(latest), note)

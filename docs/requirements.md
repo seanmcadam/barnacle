@@ -312,8 +312,9 @@ are an open decision; this shape is the working assumption.
 **8.6** Every target has a traffic light on the home page (8.10). Host
 stats and Starlink dishes keep a tile. Separately,
 an item can feed the home graphs. When `homeGraphs` has no groups,
-Graph means that item's chosen metrics are drawn on the uplink graph
-or the interface graph. Status means the item is a tile only. New
+Graph means that item's chosen metrics are drawn on that target's
+own uplink latency graph or interface bandwidth graph. Status means
+the item is a tile only. New
 devices default to Status (8.9). When `homeGraphs` has groups, those
 groups choose the homepage series.
 

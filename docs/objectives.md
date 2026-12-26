@@ -16,7 +16,8 @@ The home page then draws one traffic light per target, host and
 Starlink tiles under Barnacle Host and Starlink(s), and the homepage
 graphs (requirement 8.10). Lights follow `targets` order and can be
 rearranged by drag and drop. With no `homeGraphs` groups those graphs
-are the uplink and interface graphs. Light colors follow the rules
+are one uplink latency graph and one interface bandwidth graph per
+target that has those series. Light colors follow the rules
 settled in O2-3. Detail pages and alerts still use warn and critical
 (8.11).
 
@@ -130,8 +131,9 @@ The homepage starts with a header: the status bar, the menu on the
 line below it, and the tug banner. The banner links to the GitHub
 repository. One traffic light per target follows. Host stats
 and Starlink dishes stay tiles. When `homeGraphs` has no groups,
-the existing uplink and interface graphs stay below the lights.
-When groups are configured, the selected group replaces those graphs.
+each target with uplink or interface series gets its own latency
+and bandwidth graphs below the lights. When groups are configured,
+the selected group replaces those graphs.
 
 Graph configuration lives in the pretty-printed JSON config file:
 which graphs and groups exist, which target series and metrics they
@@ -1394,8 +1396,8 @@ These are undecided. Later work can settle them from this list.
   configured capabilities. Settled for the target page in O2-4:
   config keys choose ping, SNMP, traps, SSH, SMART, and each named
   check. Homepage graphs are O2-6: configured `homeGraphs` groups
-  replace the uplink and interface graphs; with no groups, those
-  graphs stay.
+  replace the per-target uplink and interface graphs; with no groups,
+  those per-target graphs stay.
 - Target subpage URLs once identity is the IP, and which collected
   series, traps, outages, and alerts appear on that page. Settled
   in O2-4: `/device/<canonical-ip>` is canonical, `/device/<name>`

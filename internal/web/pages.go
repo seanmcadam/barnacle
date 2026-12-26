@@ -148,6 +148,9 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	token := s.csrfToken(w, r)
 	view.Uplink.CSRF = token
 	view.Bandwidth.CSRF = token
+	for i := range view.TargetGraphs {
+		view.TargetGraphs[i].CSRF = token
+	}
 	view.CSRF = token
 	view.Next = safeNext(r.URL.RequestURI())
 	s.render(w, r, "home", view)

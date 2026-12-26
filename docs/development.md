@@ -76,8 +76,12 @@ and names the interface or says SNMP is not answering. Host stats and Starlink d
 Barnacle Host and Starlink(s). A
 light opens the target page. Each configured SNMP interface on that
 page links to its bandwidth and error graphs. With no `homeGraphs`
-groups, the homepage still shows the uplink and interface graphs.
-With groups configured, the selected group replaces those graphs.
+groups, the homepage draws a separate uplink latency graph and a
+separate interface bandwidth graph for each target that has those
+series. Each of those graphs has a Disable checkbox that writes
+`homeUplink` or `homeBandwidth` to pretty-printed `config.json`.
+`/config` has the same enable controls under that target. With groups
+configured, the selected group replaces those graphs.
 `selectedGroup` is the default. A visit can open `/?group=<id>`
 without rewriting the file. The settled block is the `homeGraphs`
 example under Objective 2 in [objectives.md](objectives.md).

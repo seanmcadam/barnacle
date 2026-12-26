@@ -155,6 +155,13 @@
 <label><input type="checkbox" name="uplink" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
 {{end}}
 </fieldset>
+<fieldset>
+<legend>Homepage graphs</legend>
+<p>Each enabled graph is drawn on its own for this target when Display is graph. Unchecking a box hides that graph on the home page. Existing configs with these boxes omitted keep both graphs on.</p>
+<input type="hidden" name="homeGraphsSet" value="1">
+<label><input type="checkbox" name="homeUplink" value="1"{{if .Form.HomeUplink}} checked{{end}}> Home uplink latency graph</label>
+<label><input type="checkbox" name="homeBandwidth" value="1"{{if .Form.HomeBandwidth}} checked{{end}}> Home interface bandwidth graph</label>
+</fieldset>
 <label>Down after <input name="downAfter" value="{{.Form.DownAfter}}" inputmode="numeric"></label>
 <label>Up after <input name="upAfter" value="{{.Form.UpAfter}}" inputmode="numeric"></label>
 <label>Latency warn <input name="latencyWarn" value="{{.Form.LatencyWarn}}"></label>
@@ -437,7 +444,7 @@
 {{if eq .Section "homegraphs"}}
 <section>
 <h2>Homepage graphs</h2>
-<p>Pick a configured target, then turn its homepage graphs on or off. With no groups saved, the homepage still draws the uplink and bandwidth graphs. Saving a group replaces those graphs. Host stats and Starlink series appear when a target matches that collector.</p>
+<p>Pick a configured target, then turn its homepage graphs on or off. With no groups saved, the homepage draws a separate uplink latency graph and interface bandwidth graph for each target. Saving a group replaces those graphs. Host stats and Starlink series appear when a target matches that collector.</p>
 {{if .HomePick.Empty}}<p class="empty">{{.HomePick.Empty}}</p>{{end}}
 {{if .HomePick.Targets}}
 <form class="home-pick" method="get" action="/config">

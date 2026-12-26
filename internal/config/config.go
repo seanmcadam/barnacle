@@ -352,6 +352,10 @@ type Ping struct {
 // which is how a DNS or HTTP check with no ping target is stored.
 // Disabled stops ping, SNMP, SSH, SMART, and the nested DNS and HTTP
 // checks. False is omitted from the file.
+// HomeUplink and HomeBandwidth control the homepage graphs for this
+// target. Nil or true draws the graph when the target otherwise has
+// those series. False hides that graph. Existing files omit both
+// fields, which keeps the graphs on.
 // Checks are the DNS and HTTP probes collected on this address.
 // SSH is agentless collection for this PC. Nil means the target is not
 // an SSH monitor. When ping runs, it stays the liveness check for SNMP
@@ -372,6 +376,8 @@ type Target struct {
 	SSH           *SSH       `json:"ssh,omitempty"`
 	Ping          *bool      `json:"ping,omitempty"`
 	Disabled      bool       `json:"disabled,omitempty"`
+	HomeUplink    *bool      `json:"homeUplink,omitempty"`
+	HomeBandwidth *bool      `json:"homeBandwidth,omitempty"`
 	Checks        []Check    `json:"checks,omitempty"`
 }
 
@@ -389,6 +395,18 @@ func (t Target) ScheduleName() string {
 // A missing flag means yes, which is every v0.2.0 target.
 func (t Target) Pinged() bool {
 	return t.Ping == nil || *t.Ping
+}
+
+// HomeUplinkOn reports whether the homepage draws this target's uplink
+// latency graph. A missing flag means on, which is every existing file.
+func (t Target) HomeUplinkOn() bool {
+	return t.HomeUplink == nil || *t.HomeUplink
+}
+
+// HomeBandwidthOn reports whether the homepage draws this target's
+// interface bandwidth graph. A missing flag means on.
+func (t Target) HomeBandwidthOn() bool {
+	return t.HomeBandwidth == nil || *t.HomeBandwidth
 }
 
 // HomeGraphs is the homepage graph-group block.
@@ -999,6 +1017,8 @@ func cloneTargets(in []Target) []Target {
 		target.SNMP = cloneSNMP(target.SNMP)
 		target.SSH = cloneSSH(target.SSH)
 		target.Ping = clonePtr(target.Ping)
+		target.HomeUplink = clonePtr(target.HomeUplink)
+		target.HomeBandwidth = clonePtr(target.HomeBandwidth)
 		target.Checks = cloneChecks(target.Checks)
 		out[i] = target
 	}

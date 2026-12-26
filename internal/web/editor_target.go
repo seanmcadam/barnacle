@@ -62,6 +62,14 @@ func targetFromForm(v url.Values) (config.Target, error) {
 	if formHas(v, "disabledSet") {
 		target.Disabled = flagOn(v.Get("disabled"))
 	}
+	if formHas(v, "homeGraphsSet") {
+		if !flagOn(v.Get("homeUplink")) {
+			target.HomeUplink = boolPtr(false)
+		}
+		if !flagOn(v.Get("homeBandwidth")) {
+			target.HomeBandwidth = boolPtr(false)
+		}
+	}
 	if display := strings.TrimSpace(v.Get("display")); display != "" {
 		target.Display = display
 	}
@@ -278,6 +286,10 @@ func keepMonitorSections(dst *config.Target, cfg *config.Config, v url.Values) {
 	}
 	if !formHas(v, "disabledSet") {
 		dst.Disabled = prev.Disabled
+	}
+	if !formHas(v, "homeGraphsSet") {
+		dst.HomeUplink = prev.HomeUplink
+		dst.HomeBandwidth = prev.HomeBandwidth
 	}
 	dst.Checks = append([]config.Check(nil), prev.Checks...)
 	if dst.Unreachable == nil && !formHas(v, "unreachableWarn") && !formHas(v, "unreachableCritical") {

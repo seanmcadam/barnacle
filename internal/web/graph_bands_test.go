@@ -30,12 +30,11 @@ func TestGraphMinMaxBands(t *testing.T) {
 		f.target("pi", "192.0.2.2")
 		f.cfg.Targets[1].Display = config.DisplayGraph
 		f.cfg.Targets[1].UplinkMetrics = []string{config.UplinkMin, config.UplinkAvg, config.UplinkMax, config.UplinkLoss}
-		spec := uplinkChartSpec(t, mustOK(t, f.handler(t), "/"))
-		got := chartBands(t, spec)
-		assertPairedBands(t, spec, got, [][2]string{
-			{"gw min", "gw max"},
-			{"pi min", "pi max"},
-		})
+		body := mustOK(t, f.handler(t), "/")
+		gw := uplinkChartSpec(t, body, "uplink-gw")
+		assertPairedBands(t, gw, chartBands(t, gw), [][2]string{{"gw min", "gw max"}})
+		pi := uplinkChartSpec(t, body, "uplink-pi")
+		assertPairedBands(t, pi, chartBands(t, pi), [][2]string{{"pi min", "pi max"}})
 	})
 
 	t.Run("graph: a min and a max from different targets are not banded together", func(t *testing.T) {
@@ -46,10 +45,17 @@ func TestGraphMinMaxBands(t *testing.T) {
 		f.target("pi", "192.0.2.2")
 		f.cfg.Targets[1].Display = config.DisplayGraph
 		f.cfg.Targets[1].UplinkMetrics = []string{config.UplinkMax}
-		spec := uplinkChartSpec(t, mustOK(t, f.handler(t), "/"))
-		got := chartBands(t, spec)
-		if len(got.Bands) != 0 {
-			t.Fatalf("cross-target band %+v labels %v", got.Bands, got.Labels)
+		body := mustOK(t, f.handler(t), "/")
+		if !strings.Contains(body, `id="uplink-gw"`) || !strings.Contains(body, `id="uplink-pi"`) {
+			t.Fatalf("missing per-target graphs\n%s", body)
+		}
+		gw := uplinkChartSpec(t, body, "uplink-gw")
+		if len(chartBands(t, gw).Bands) != 0 {
+			t.Fatalf("gw min without max was banded")
+		}
+		pi := uplinkChartSpec(t, body, "uplink-pi")
+		if len(chartBands(t, pi).Bands) != 0 {
+			t.Fatalf("pi max without min was banded")
 		}
 	})
 
@@ -58,7 +64,7 @@ func TestGraphMinMaxBands(t *testing.T) {
 		f.target("gw", "192.0.2.1")
 		f.cfg.Targets[0].Display = config.DisplayGraph
 		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkMax, config.UplinkMin}
-		spec := uplinkChartSpec(t, mustOK(t, f.handler(t), "/"))
+		spec := uplinkChartSpec(t, mustOK(t, f.handler(t), "/"), "uplink-gw")
 		got := chartBands(t, spec)
 		assertPairedBands(t, spec, got, [][2]string{{"gw min", "gw max"}})
 	})
@@ -74,9 +80,9 @@ type chartBand struct {
 	Fill   string `json:"fill"`
 }
 
-func uplinkChartSpec(t *testing.T, body string) chartSpec {
+func uplinkChartSpec(t *testing.T, body, id string) chartSpec {
 	t.Helper()
-	uplink := between(body, `id="uplink"`, `</section>`)
+	uplink := between(body, `id="`+id+`"`, `</section>`)
 	raw := attr(uplink, "data-chart")
 	if raw == "" {
 		t.Fatalf("no data-chart\n%s", uplink)

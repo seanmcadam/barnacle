@@ -79,6 +79,8 @@ type targetForm struct {
 	Uplink              []boxView
 	Ping                bool
 	Disabled            bool
+	HomeUplink          bool
+	HomeBandwidth       bool
 	Parents             []parentOption
 	SNMPOn              bool
 	SNMPVersion         string
@@ -269,12 +271,14 @@ func targetRows(cfg config.Config) []targetRow {
 
 func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 	form := targetForm{
-		Uplink:     uplinkBoxes(nil),
-		Ping:       true,
-		Parents:    parentOptions(cfg, "", ""),
-		Interfaces: ifaceForms(nil),
-		Profile:    config.ProfileLinux,
-		CheckForm:  checkForm{Kind: config.KindDNS},
+		Uplink:        uplinkBoxes(nil),
+		Ping:          true,
+		HomeUplink:    true,
+		HomeBandwidth: true,
+		Parents:       parentOptions(cfg, "", ""),
+		Interfaces:    ifaceForms(nil),
+		Profile:       config.ProfileLinux,
+		CheckForm:     checkForm{Kind: config.KindDNS},
 	}
 	if name == "" {
 		if checkName != "" {
@@ -299,6 +303,8 @@ func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 		form.Uplink = uplinkBoxes(target.UplinkMetrics)
 		form.Ping = target.Pinged()
 		form.Disabled = target.Disabled
+		form.HomeUplink = target.HomeUplinkOn()
+		form.HomeBandwidth = target.HomeBandwidthOn()
 		form.Parents = parentOptions(cfg, target.ScheduleName(), target.DependsOn)
 		form.Checks = target.Checks
 		form.CheckForm = checkForm{Kind: config.KindHTTP, Server: target.Address, URL: "https://" + target.Address + "/"}
@@ -502,6 +508,8 @@ func (s *Server) configTarget(w http.ResponseWriter, r *http.Request) {
 		var keys map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &keys)
 		_, hasDisabled := keys["disabled"]
+		_, hasHomeUplink := keys["homeUplink"]
+		_, hasHomeBandwidth := keys["homeBandwidth"]
 		note, err := s.commit(r.Context(), func(cfg *config.Config) error {
 			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && target.Ping == nil {
 				target.Ping = prev.Ping
@@ -511,6 +519,12 @@ func (s *Server) configTarget(w http.ResponseWriter, r *http.Request) {
 			}
 			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && !hasDisabled {
 				target.Disabled = prev.Disabled
+			}
+			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && !hasHomeUplink {
+				target.HomeUplink = prev.HomeUplink
+			}
+			if prev := findTarget(cfg, target.ScheduleName()); prev != nil && !hasHomeBandwidth {
+				target.HomeBandwidth = prev.HomeBandwidth
 			}
 			return upsertTarget(cfg, target)
 		})
