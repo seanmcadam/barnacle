@@ -246,20 +246,7 @@ func parseFormInt(what, raw string) (int, error) {
 }
 
 func pair(v url.Values, prefix string) (*config.Threshold, error) {
-	warn := strings.TrimSpace(v.Get(prefix + "Warn"))
-	crit := strings.TrimSpace(v.Get(prefix + "Critical"))
-	if warn == "" && crit == "" {
-		return nil, nil
-	}
-	w, err := strconv.ParseFloat(warn, 64)
-	if err != nil {
-		return nil, fmt.Errorf("config: %s warn", prefix)
-	}
-	c, err := strconv.ParseFloat(crit, 64)
-	if err != nil {
-		return nil, fmt.Errorf("config: %s critical", prefix)
-	}
-	return &config.Threshold{Warn: w, Critical: c}, nil
+	return pairIndexed(v, prefix, 0)
 }
 
 func pairIndexed(v url.Values, prefix string, index int) (*config.Threshold, error) {

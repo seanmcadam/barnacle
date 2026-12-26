@@ -58,22 +58,12 @@ type homeRangeChoice struct {
 	On   bool
 }
 
-type homeSeriesLegend struct {
-	Text   string
-	Stroke string
-	Target string
-	Metric string
-	Iface  string
-	Check  string
-}
-
 type homeGraphPanel struct {
 	ID       string
 	Title    string
 	Range    string
 	Empty    string
 	UnitNote string
-	Series   []homeSeriesLegend
 	Drawings []template.HTML
 	Ranges   []rangeChoice
 }
@@ -208,14 +198,6 @@ func (s *Server) homeGraphPanel(ctx context.Context, cfg config.Config, graph co
 		series.Stroke = style.Stroke
 		series.Dash = style.Dash
 		built = append(built, series)
-		panel.Series = append(panel.Series, homeSeriesLegend{
-			Text:   series.Legend,
-			Stroke: style.Name,
-			Target: series.Target,
-			Metric: series.Metric,
-			Iface:  series.Interface,
-			Check:  series.Check,
-		})
 		if series.Note != "" {
 			notes = append(notes, series.Note)
 			continue

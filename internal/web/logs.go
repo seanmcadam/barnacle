@@ -198,13 +198,6 @@ func (s *Server) linkStateAt(ctx context.Context, target string, now time.Time) 
 	return model.InterfaceState(open, fresh, sample.Value), nil
 }
 
-func tailLogs(events []model.LogEvent, n int) []model.LogEvent {
-	if len(events) <= n {
-		return events
-	}
-	return events[len(events)-n:]
-}
-
 func bindText(binds []model.VarBind) string {
 	if len(binds) == 0 {
 		return ""
