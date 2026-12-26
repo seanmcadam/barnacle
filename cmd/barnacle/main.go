@@ -7,20 +7,7 @@
 
 // Command barnacle is the Barnacle process.
 //
-// With no arguments it loads the JSON config, opens the metric store,
-// starts the scheduler, the retention sweep, and the HTTP server, logs
-// the version, storage mode, and clock, and stays running until SIGTERM
-// or SIGINT. The server shuts down and the scheduler and retention sweep
-// stop before the store is closed. An empty
-// storagePath opens an ephemeral store. A set path opens Pebble there,
-// creating the directory when it is missing. The first boot writes a
-// blank config; the next boot reuses the file. "barnacle version" prints
-// the version and exits. "barnacle dump" prints devices, outages, alerts,
-// and the latest samples, then exits. It does not create a missing config,
-// key directory, or metric store. "barnacle check" validates a config
-// file and exits. It does not create a missing file, open the store, or
-// start the scheduler. "barnacle capture" writes a redacted golden input
-// from an SSH profile, a smartctl document, or one syslog message.
+// dump does not create a missing config, key directory, or metric store.
 package main
 
 import (
@@ -39,7 +26,6 @@ import (
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/config"
-	"github.com/seanmcadam/barnacle/internal/keystore/fs"
 	"github.com/seanmcadam/barnacle/internal/storage"
 	"github.com/seanmcadam/barnacle/internal/storage/mem"
 	"github.com/seanmcadam/barnacle/internal/storage/pebble"
@@ -256,11 +242,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	}()
 
 	root := filepath.Dir(path)
-	keys := filepath.Join(root, config.KeysDirName)
-	if _, err := fs.Open(keys); err != nil {
-		return nil, config.Config{}, nil, false, "", err
-	}
-	logger.Printf("keys %s", keys)
+	logger.Printf("keys %s", filepath.Join(root, config.KeysDirName))
 
 	mounts := opt.Mounts
 	if mounts == nil {

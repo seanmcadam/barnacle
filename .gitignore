@@ -34,8 +34,4 @@ obj/
 *.so
 *.dylib
 *.exe
-*.py[cod]
-.venv/
-.mypy_cache/
-.pytest_cache/
 vendor/

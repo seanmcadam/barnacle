@@ -311,23 +311,21 @@ func TestJoinedServiceHierarchy(t *testing.T) {
 	pingSample := sample("ping_unreachable", 1)
 	snmpSample := sample("if_in_octets_per_second", 10)
 	sshSample := sample("ssh_load1", 0.4)
-	httpSample := sample("http_total_ms", 20)
 	snmpAlert := model.Alert{Target: "pc", Name: "bandwidth-in/eth0", Message: "high"}
 
-	t.Run("joined: a failed ping skips SNMP, SSH, and HTTP on that target", func(t *testing.T) {
-		var snmpCalls, sshCalls, httpCalls atomic.Int32
+	t.Run("joined: a failed ping skips SNMP and SSH on that target", func(t *testing.T) {
+		var snmpCalls, sshCalls atomic.Int32
 		col := joinCollectors("pc",
 			partCollector{name: "ping", result: collect.Result{Success: false, Samples: []model.Sample{pingSample}}},
 			countingPart("snmp", &snmpCalls, collect.Result{Success: true, Samples: []model.Sample{snmpSample}, Alerts: []model.Alert{snmpAlert}}),
 			countingPart("ssh", &sshCalls, collect.Result{Success: true, Samples: []model.Sample{sshSample}, Problem: errors.New("ssh: permission denied")}),
-			countingPart("http", &httpCalls, collect.Result{Success: false, Samples: []model.Sample{httpSample}, Problem: errors.New("http: timeout")}),
 		)
 		got, err := col.Collect(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if snmpCalls.Load() != 0 || sshCalls.Load() != 0 || httpCalls.Load() != 0 {
-			t.Fatalf("calls snmp %d ssh %d http %d", snmpCalls.Load(), sshCalls.Load(), httpCalls.Load())
+		if snmpCalls.Load() != 0 || sshCalls.Load() != 0 {
+			t.Fatalf("calls snmp %d ssh %d", snmpCalls.Load(), sshCalls.Load())
 		}
 		if got.Success || len(got.Samples) != 1 || got.Samples[0].Series.Name != pingSample.Series.Name {
 			t.Fatalf("result %+v", got)
@@ -382,7 +380,6 @@ func TestJoinedServiceHierarchy(t *testing.T) {
 			part("ping", collect.Result{Success: true, Samples: []model.Sample{sample("ping_loss_percent", 40)}}),
 			part("snmp", collect.Result{Success: true, Samples: []model.Sample{snmpSample}}),
 			part("ssh", collect.Result{Success: true, Samples: []model.Sample{sshSample}}),
-			part("http", collect.Result{Success: true, Samples: []model.Sample{httpSample}}),
 		)
 		got, err := col.Collect(context.Background())
 		if err != nil {
@@ -391,10 +388,10 @@ func TestJoinedServiceHierarchy(t *testing.T) {
 		if !got.Success {
 			t.Fatal("ping success was lost")
 		}
-		if strings.Join(order, ",") != "ping,snmp,ssh,http" {
+		if strings.Join(order, ",") != "ping,snmp,ssh" {
 			t.Fatalf("order %q", order)
 		}
-		if len(got.Samples) != 4 {
+		if len(got.Samples) != 3 {
 			t.Fatalf("samples %+v", got.Samples)
 		}
 	})

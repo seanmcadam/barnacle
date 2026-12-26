@@ -62,10 +62,11 @@ ephemeral uses an empty storagePath. disk sets storagePath to /data.
 
 The report is <date>-<digest-short>.md: a Markdown table and the JSON
 result, including host arch, OS, kernel, CPU model, and image digest.
-The container runs as root and can replace config.json with a file the
-host user cannot truncate. Before each phase the stack is stopped and
-the work directory is made writable again. If a phase fails, the report
-still records that failure and the script exits non-zero.
+The container runs as barnacle (UID/GID 10001). A save replaces
+config.json by rename, so the new file is not writable by the host
+user. Before each phase the stack is stopped and the work directory is
+made writable again. If a phase fails, the report still records that
+failure and the script exits non-zero.
 EOF
 }
 
