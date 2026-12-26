@@ -6,14 +6,6 @@
 // published by the Free Software Foundation.
 
 // Package collect is the scheduler and the Collector interface.
-//
-// Collectors return samples. The scheduler is the writer: it stores those
-// samples, calls the pure alert and up/down functions, stores their
-// results, and then notifies. A notifier error is logged and the stored
-// alert stays. Up/down streak counters live in the scheduler. An open
-// outage is loaded from the store on the first poll, so a restart keeps
-// Down, and the failure streak starts again. With ephemeral storage the
-// outage is gone after the process exits, which is requirement 10.6.
 package collect
 
 import (
@@ -227,14 +219,15 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-			stopTimer(timer)
+			StopTimer(timer)
 			return nil
 		case <-timer.C:
 		}
 	}
 }
 
-func stopTimer(timer *time.Timer) {
+// StopTimer stops timer and drains a tick that already fired.
+func StopTimer(timer *time.Timer) {
 	if !timer.Stop() {
 		select {
 		case <-timer.C:
@@ -244,28 +237,8 @@ func stopTimer(timer *time.Timer) {
 }
 
 // Poll runs every collector once.
-// Collectors with no upstream, and collectors whose upstream is up, run
-// together. The poll waits up to Interval for each of those collectors.
-// One that is still inside Collect is left running and skipped on later
-// polls until it returns, so a wedged probe cannot stall the others or
-// stack a goroutine on every cycle. A target whose ping gate fails
-// returns without starting its later checks, so this budget is not spent
-// on an SNMP or SSH timeout.
-//
-// A target whose upstream device is down is not started. Ping and every
-// later check on that target are skipped, including a target that depends
-// on the skipped one, so a down gateway does not wait out a downstream
-// timeout and does not open a cascade of outages. The skipped target
-// writes no sample, alert, or outage, and its streak stays put. After the
-// upstream poll, a target that was held only because that upstream was
-// down is checked in parent-then-child order when the upstream is up
-// again. The wait does not cancel Collect; shutdown does, through the
-// parent context. Store writes from different collectors may overlap;
-// the store is safe for that, and up/down state updates hold the scheduler
-// lock. Samples are written first. Thresholds are then evaluated against
-// those samples. Up/down runs on the liveness result. Each alert is stored
-// under that lock and passed to Notify after the lock is released.
-// Notify's error is logged and is not returned.
+// The wait budget does not cancel Collect; shutdown does, through the
+// parent context.
 func (s *Scheduler) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -476,7 +449,7 @@ func (s *Scheduler) runCollector(ctx context.Context, c Collector, budget time.D
 		done <- err
 	}()
 	timer := time.NewTimer(budget)
-	defer stopTimer(timer)
+	defer StopTimer(timer)
 	select {
 	case err := <-done:
 		return err

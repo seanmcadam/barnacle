@@ -6,13 +6,7 @@
 // published by the Free Software Foundation.
 
 // Package ssh collects health, disk, load, and network counters from a
-// PC over one SSH connection (requirements 5.5 and 7.4).
-//
-// The session is behind Runner. Tests pass canned command output. Linux
-// reuses the /proc and df parsers. macOS uses sysctl, vm_stat, and
-// netstat -ib. Windows uses PowerShell Get-CimInstance. The host key
-// fingerprint is shown on first preflight and stored only after the
-// operator confirms it; a later mismatch fails and the pin is kept.
+// PC over one SSH connection.
 package ssh
 
 import (
@@ -212,7 +206,7 @@ func (c *Collector) samples(now time.Time, parts map[string][]byte) ([]model.Sam
 		note(err)
 		if err == nil {
 			if c.haveCPU {
-				if pct, ok := cpuPercent(c.prevCPU, stat.Aggregate); ok {
+				if pct, ok := parse.CPUPercent(c.prevCPU, stat.Aggregate); ok {
 					add(model.MetricCPUPercent, target, pct)
 				}
 			}
@@ -367,34 +361,6 @@ func (c *Collector) netSamples(now time.Time, target []model.Label, devs []parse
 	c.prevNet = next
 	c.prevNetAt = now
 	return samples
-}
-
-func cpuPercent(prev, cur parse.CPU) (float64, bool) {
-	prevTotal, err := prev.Total()
-	if err != nil {
-		return 0, false
-	}
-	curTotal, err := cur.Total()
-	if err != nil || curTotal < prevTotal {
-		return 0, false
-	}
-	prevIdle, err := prev.IdleAll()
-	if err != nil {
-		return 0, false
-	}
-	curIdle, err := cur.IdleAll()
-	if err != nil || curIdle < prevIdle {
-		return 0, false
-	}
-	total := curTotal - prevTotal
-	if total == 0 {
-		return 0, false
-	}
-	idle := curIdle - prevIdle
-	if idle > total {
-		return 0, false
-	}
-	return float64(total-idle) / float64(total) * 100, true
 }
 
 func perSec(prev, cur uint64, dt time.Duration) (float64, bool) {

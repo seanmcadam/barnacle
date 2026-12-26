@@ -125,6 +125,25 @@ func TestFamilyFromIPs(t *testing.T) {
 	}
 }
 
+func TestCloneAddr(t *testing.T) {
+	if CloneAddr(nil) != nil {
+		t.Fatal("nil addr")
+	}
+	udp := &net.UDPAddr{IP: net.ParseIP("192.0.2.8"), Port: 162, Zone: "eth0"}
+	cloned, ok := CloneAddr(udp).(*net.UDPAddr)
+	if !ok {
+		t.Fatal("clone type")
+	}
+	udp.IP[0] = 10
+	if cloned.IP.Equal(udp.IP) || cloned.Port != 162 || cloned.Zone != "eth0" {
+		t.Fatalf("clone = %+v", cloned)
+	}
+	tcp := &net.TCPAddr{IP: net.ParseIP("2001:db8::9"), Port: 514}
+	if CloneAddr(tcp) != tcp {
+		t.Fatal("non-UDP addr was copied")
+	}
+}
+
 func TestAddrHelpers(t *testing.T) {
 	udp := &net.UDPAddr{IP: net.ParseIP("192.0.2.8"), Port: 162}
 	if got := HostFromAddr(udp); got != "192.0.2.8" {

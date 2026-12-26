@@ -43,6 +43,24 @@ func TestProcStatGolden(t *testing.T) {
 	}
 }
 
+func TestCPUPercent(t *testing.T) {
+	prev := CPU{User: 100, System: 50, Idle: 850}
+	next := CPU{User: 200, System: 100, Idle: 900}
+	got, ok := CPUPercent(prev, next)
+	if !ok || got != 75 {
+		t.Fatalf("percent = %v %v", got, ok)
+	}
+	if _, ok := CPUPercent(next, prev); ok {
+		t.Fatal("reset produced a percent")
+	}
+	if _, ok := CPUPercent(prev, prev); ok {
+		t.Fatal("zero delta produced a percent")
+	}
+	if _, ok := CPUPercent(CPU{User: 50, Idle: 50}, CPU{User: 40, Idle: 80}); ok {
+		t.Fatal("idle growing faster than total produced a percent")
+	}
+}
+
 func TestMemInfoGolden(t *testing.T) {
 	_, body, err := testutil.ReadInput(filepath.Join("testdata", "meminfo.input"))
 	if err != nil {
