@@ -62,6 +62,7 @@ type graphView struct {
 	DisableHref string
 	DisableKind string
 	Addr        string
+	Ranges      []rangeChoice
 }
 
 type choiceView struct {
@@ -129,6 +130,7 @@ func (s *Server) oneBand(r *http.Request, kind, title, href, self, span, rendere
 		Next:       self + "?range=" + span,
 		Series:     series,
 		Drawing:    draw(kind, title, span, renderer, cfg.Grafana, series),
+		Ranges:     simpleRangeChoices(self, span),
 	}
 }
 
@@ -136,7 +138,7 @@ func (s *Server) oneBand(r *http.Request, kind, title, href, self, span, rendere
 // bandwidth graph per target that has those series. A target whose
 // homeUplink or homeBandwidth flag is false is omitted.
 func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []graphView, note string, charts bool) {
-	span := pageRange(r)
+	global := pageRange(r)
 	renderer, note := s.effective(r, cfg)
 	uplinkAll := uplinkSeries(cfg, s.targetKey)
 	bandwidthAll := bandwidthSeries(cfg, s.targetKey)
@@ -147,8 +149,10 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 		if target.HomeUplinkOn() {
 			series := seriesForTarget(uplinkAll, name)
 			if len(series) > 0 {
+				id := "uplink-" + name
+				span := graphRange(r, id, global)
 				graph := s.oneBand(r, "uplink", name+" uplink latency", "/graph/uplink", "/", span, renderer, cfg, series)
-				graph.ID = "uplink-" + name
+				graph.ID = id
 				graph.DisableHref = href + "/home-graph"
 				graph.DisableKind = "uplink"
 				graph.Addr = addr
@@ -161,8 +165,10 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 		if target.HomeBandwidthOn() {
 			series := seriesForTarget(bandwidthAll, name)
 			if len(series) > 0 {
+				id := "bandwidth-" + name
+				span := graphRange(r, id, global)
 				graph := s.oneBand(r, "bandwidth", name+" interface bandwidth", "/graph/bandwidth", "/", span, renderer, cfg, series)
-				graph.ID = "bandwidth-" + name
+				graph.ID = id
 				graph.DisableHref = href + "/home-graph"
 				graph.DisableKind = "bandwidth"
 				graph.Addr = addr
@@ -172,6 +178,16 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 				}
 			}
 		}
+	}
+	ids := make([]string, len(graphs))
+	for i, graph := range graphs {
+		ids[i] = graph.ID
+	}
+	overrides := graphOverrides(r, ids, global)
+	next := rangeHref("/", "", global, overrides)
+	for i := range graphs {
+		graphs[i].Ranges = graphRangeChoices("/", "", global, graphs[i].ID, graphs[i].Range, overrides)
+		graphs[i].Next = next
 	}
 	return graphs, note, charts
 }

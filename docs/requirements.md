@@ -360,12 +360,15 @@ new device defaults to Status.
 3. Host stats and Starlink dishes, when configured, as tiles under the
    heading Barnacle Host and Starlink(s).
 4. Homepage graphs. With no `homeGraphs` groups, this is the uplink
-   latency graph and the interface bandwidth graph. Each card puts
-   the title, the target IP address on the line below that title,
-   the 6h/1d/7d/30d/1y range picker, and the renderer
+   latency graph and the interface bandwidth graph. One page-level
+   range picker sets 6h, 1d, 7d, 30d, or 1y for every graph box.
+   Each card puts the title, the target IP address on the line below
+   that title, its own 6h/1d/7d/30d/1y range picker, and the renderer
    buttons in a narrow left column, with the chart and its legend
    directly to the right. The selected range is highlighted in that
-   picker. Series names stay in the chart legend. The uplink graph
+   picker. A card picker changes only that graph. The page picker
+   sets every graph, and a card can still be changed afterwards.
+   Series names stay in the chart legend. The uplink graph
    is a time-series of latency for the uplinks, with a configurable
    time range. A min/avg/max band and a loss overlay fit this graph.
    Which uplinks appear is 8.6 and 8.7. The interface graph is a
@@ -382,8 +385,10 @@ new device defaults to Status.
    first ordered group is used. A visit chooses another group with
    `?group=<id>`. That pick is not written to config. An unknown
    group falls back to the default and says so. The time range is
-   6h, 1d, 7d, 30d, or 1y, default 1d. Changing the range keeps the
-   group, and changing the group keeps the range. A graph with no
+   6h, 1d, 7d, 30d, or 1y, default 1d. One page-level picker sets
+   every graph in the group. Each graph also has its own picker,
+   which changes only that graph. Changing the page range keeps the
+   group, and changing the group keeps the page range. A graph with no
    samples in the range says so. A series with no data does not hide
    the others. Series with different units are drawn as separate
    charts in the same panel. The legend stroke matches the drawn
@@ -515,7 +520,9 @@ outbound bandwidth (`if_in_octets_per_second`,
 `if_out_octets_per_second`, labeled octets/s) and inbound and
 outbound errors (`if_in_errors_per_second`,
 `if_out_errors_per_second`, labeled errors/s), as two charts. The
-time range is 6h, 1d, 7d, 30d, or 1y, default 1d. The native renderer
+time range is 6h, 1d, 7d, 30d, or 1y, default 1d. One page-level
+picker sets both charts. Each chart also has its own picker, which
+changes only that chart. The native renderer
 reads `/api/v1/query_range`. Grafana is not used on this page. The
 header shows the same light and reason as the target page, and the
 page links back to that target. When SNMP is not skipped, the page

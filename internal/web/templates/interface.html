@@ -13,29 +13,31 @@
 </header>
 {{if .Skip}}<p class="note-line" id="snmp-skip">{{.Skip}}</p>{{end}}
 {{if .IfaceState}}<p class="iface-state{{if eq .IfaceState "no data"}} nodata{{end}}" id="iface-state">{{.IfaceState}}</p>{{end}}
-<nav class="ranges" id="iface-ranges">
-<a href="{{.Self}}?range=6h">6h</a>
-<a href="{{.Self}}?range=1d">1d</a>
-<a href="{{.Self}}?range=7d">7d</a>
-<a href="{{.Self}}?range=30d">30d</a>
-<a href="{{.Self}}?range=1y">1y</a>
-</nav>
+<nav class="ranges" id="iface-ranges" aria-label="All graphs time range">
+{{range .Ranges}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Span}}</a>
+{{end}}</nav>
 <p class="range" id="iface-range">{{.Range}}</p>
 {{if .Empty}}
 <p class="empty" id="iface-empty">{{.Empty}}</p>
 {{else}}
-<section class="graph" id="bandwidth" data-renderer="native" data-range="{{.Range}}">
+<section class="graph" id="bandwidth" data-renderer="native" data-range="{{.BandwidthRange}}">
 <div class="region">
 <h2>Bandwidth</h2>
+<nav class="ranges" aria-label="Time range">
+{{range .BandwidthRanges}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Span}}</a>
+{{end}}</nav>
 <p class="unit">octets/s</p>
-{{.Bandwidth}}
+{{if .Bandwidth}}{{.Bandwidth}}{{else}}<p class="empty">{{.BandwidthEmpty}}</p>{{end}}
 </div>
 </section>
-<section class="graph" id="errors" data-renderer="native" data-range="{{.Range}}">
+<section class="graph" id="errors" data-renderer="native" data-range="{{.ErrorsRange}}">
 <div class="region">
 <h2>Errors</h2>
+<nav class="ranges" aria-label="Time range">
+{{range .ErrorsRanges}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Span}}</a>
+{{end}}</nav>
 <p class="unit">errors/s</p>
-{{.Errors}}
+{{if .Errors}}{{.Errors}}{{else}}<p class="empty">{{.ErrorsEmpty}}</p>{{end}}
 </div>
 </section>
 {{template "charts" .}}

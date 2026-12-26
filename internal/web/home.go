@@ -78,6 +78,7 @@ type homeView struct {
 	HomeGraphs    []homeGraphPanel
 	SelectedGroup string
 	GroupRanges   []homeRangeChoice
+	HomeRanges    []rangeChoice
 	CSRF          string
 	Next          string
 }
@@ -158,6 +159,7 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		graphs, chartsNote, charts := s.homeTargetGraphs(r, cfg)
 		note = chartsNote
 		view.TargetGraphs = graphs
+		view.HomeRanges = globalRangeChoices("/", "", pageRange(r))
 		view.Charts = charts
 	}
 	items, err := s.statusItems(now, collectorsOK, openAlertCount(latest), note)
