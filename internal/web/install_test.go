@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +66,108 @@ func TestInstallHTTP(t *testing.T) {
 			t.Fatal("password leaked from a refused request")
 		}
 	})
+
+	t.Run("install: a SMART sudoers failure still runs preflight and warns that the key was installed", func(t *testing.T) {
+		var logs bytes.Buffer
+		key := installHostKey(t)
+		pin := gossh.FingerprintSHA256(key)
+		h, _ := installHandler(t, &logs, &fake.Password{
+			Key: key, FailSudo: true,
+			SudoOutput: []byte("sudo: a password is required\n" + secret + "\n"),
+		})
+		res := installFormPost(t, h, url.Values{
+			"name": {"pc"}, "address": {"192.0.2.20"}, "port": {"22"},
+			"user": {"barnacle"}, "login": {"barnacle"}, "password": {secret},
+			"keyId": {"pi"}, "profile": {"linux"}, "smart": {"1"}, "hostKey": {pin},
+		})
+		body := string(readBody(t, res))
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d %s", res.StatusCode, body)
+		}
+		if !strings.Contains(body, "Report") || !strings.Contains(body, `class="checks"`) {
+			t.Fatalf("preflight report missing: %s", body)
+		}
+		if !strings.Contains(body, `class="warnbox"`) {
+			t.Fatalf("warning banner missing: %s", body)
+		}
+		if !strings.Contains(body, "The SSH key was installed") {
+			t.Fatalf("partial success missing: %s", body)
+		}
+		if !strings.Contains(body, "SMART sudoers line could not be installed") {
+			t.Fatalf("sudoers failure missing: %s", body)
+		}
+		if !strings.Contains(body, "sudo: a password is required") {
+			t.Fatalf("scrubbed sudo reason missing: %s", body)
+		}
+		if !strings.Contains(body, "barnacle ALL=(root) NOPASSWD: /usr/sbin/smartctl") {
+			t.Fatalf("sudoers hint missing: %s", body)
+		}
+		if strings.Contains(body, secret) || strings.Contains(logs.String(), secret) {
+			t.Fatal("password leaked from a partial SMART install")
+		}
+		if strings.Contains(body, "ssh: sudo failed") && !strings.Contains(body, "Report") {
+			t.Fatal("install aborted with a bare sudo error")
+		}
+	})
+
+	t.Run("install: a sudo failure on the key step reports that the key was not installed", func(t *testing.T) {
+		var logs bytes.Buffer
+		key := installHostKey(t)
+		pin := gossh.FingerprintSHA256(key)
+		h, _ := installHandler(t, &logs, &fake.Password{
+			Key: key, FailSudo: true,
+			SudoOutput: []byte("Sorry, try again.\n" + secret + "\n"),
+		})
+		res := installFormPost(t, h, url.Values{
+			"name": {"pc"}, "address": {"192.0.2.20"}, "port": {"22"},
+			"user": {"barnacle"}, "login": {"admin"}, "password": {secret},
+			"keyId": {"pi"}, "profile": {"linux"}, "smart": {"1"}, "hostKey": {pin},
+		})
+		body := string(readBody(t, res))
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status %d %s", res.StatusCode, body)
+		}
+		if !strings.Contains(body, "the key was not installed") {
+			t.Fatalf("missing key failure: %s", body)
+		}
+		if !strings.Contains(body, "Sorry, try again.") {
+			t.Fatalf("scrubbed sudo reason missing: %s", body)
+		}
+		if strings.Contains(body, "The SSH key was installed") || strings.Contains(body, "Report") {
+			t.Fatalf("failed key install rendered as success: %s", body)
+		}
+		if strings.Contains(body, secret) || strings.Contains(logs.String(), secret) {
+			t.Fatal("password leaked from a failed key install")
+		}
+	})
+
+	t.Run("install: an unconfirmed host key asks to confirm before installing", func(t *testing.T) {
+		var logs bytes.Buffer
+		key := installHostKey(t)
+		pin := gossh.FingerprintSHA256(key)
+		h, _ := installHandler(t, &logs, &fake.Password{Key: key})
+		res := installFormPost(t, h, url.Values{
+			"name": {"pc"}, "address": {"192.0.2.20"}, "port": {"22"},
+			"user": {"barnacle"}, "login": {"barnacle"}, "password": {secret},
+			"keyId": {"pi"}, "profile": {"linux"}, "smart": {"1"},
+		})
+		body := string(readBody(t, res))
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("status %d %s", res.StatusCode, body)
+		}
+		if !strings.Contains(body, pin) {
+			t.Fatalf("fingerprint missing: %s", body)
+		}
+		if strings.Contains(body, "before saving") {
+			t.Fatalf("install banner still says before saving: %s", body)
+		}
+		if !strings.Contains(body, "before installing") && !strings.Contains(body, "before the password is sent") {
+			t.Fatalf("install confirm wording missing: %s", body)
+		}
+		if strings.Contains(body, secret) || strings.Contains(logs.String(), secret) {
+			t.Fatal("password leaked from an unconfirmed install")
+		}
+	})
 }
 
 func installHandler(t *testing.T, logs *bytes.Buffer, password ssh.PasswordRunner) (http.Handler, string) {
@@ -112,6 +215,18 @@ func installRequest(t *testing.T, h http.Handler, secret, remote string) *http.R
 	req.RemoteAddr = remote
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Barnacle-Request", "1")
+	return do(t, h, req)
+}
+
+func installFormPost(t *testing.T, h http.Handler, form url.Values) *http.Response {
+	t.Helper()
+	token := csrfFromGET(t, h, "/preflight")
+	form = cloneValues(form)
+	form.Set("csrf", token)
+	req := httptest.NewRequest(http.MethodPost, "/preflight/install", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "127.0.0.1:9"
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
 	return do(t, h, req)
 }
 

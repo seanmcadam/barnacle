@@ -17,15 +17,17 @@ import (
 )
 
 // Password implements ssh.PasswordRunner. AuthErr refuses the password.
-// FailSudo makes every sudo -S command fail. Key is the presented host key.
-// Calls records command text only, never stdin, so a test can show the
-// password was not placed on the command line.
+// FailSudo makes every sudo -S command fail. SudoOutput is the remote
+// output returned for those failures. Empty uses "Sorry, try again".
+// Key is the presented host key. Calls records command text only, never
+// stdin, so a test can show the password was not placed on the command line.
 type Password struct {
-	Key      gossh.PublicKey
-	AuthErr  error
-	FailSudo bool
-	Calls    []string
-	sudoSeen int
+	Key        gossh.PublicKey
+	AuthErr    error
+	FailSudo   bool
+	SudoOutput []byte
+	Calls      []string
+	sudoSeen   int
 }
 
 var _ ssh.PasswordRunner = (*Password)(nil)
@@ -56,8 +58,12 @@ func (p *Password) Run(ctx context.Context, dial ssh.PasswordDial, commands []ss
 		p.Calls = append(p.Calls, cmd.Text)
 		if p.FailSudo && containsSudo(cmd.Text) {
 			p.sudoSeen++
+			out := p.SudoOutput
+			if len(out) == 0 {
+				out = []byte("Sorry, try again\n")
+			}
 			res.Commands = append(res.Commands, ssh.CommandResult{
-				Output: []byte("Sorry, try again\n"),
+				Output: append([]byte(nil), out...),
 				Err:    errors.New("exit status 1"),
 			})
 			continue
