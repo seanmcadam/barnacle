@@ -52,6 +52,34 @@ func (c CPU) IdleAll() (uint64, error) {
 	return addTicks(c.Idle, c.IOWait)
 }
 
+// CPUPercent is busy time over the delta between two CPU samples.
+// ok is false on overflow, a counter reset, a zero delta, or idle
+// growing faster than total.
+func CPUPercent(prev, next CPU) (float64, bool) {
+	prevTotal, err := prev.Total()
+	if err != nil {
+		return 0, false
+	}
+	nextTotal, err := next.Total()
+	if err != nil || nextTotal < prevTotal {
+		return 0, false
+	}
+	prevIdle, err := prev.IdleAll()
+	if err != nil {
+		return 0, false
+	}
+	nextIdle, err := next.IdleAll()
+	if err != nil || nextIdle < prevIdle {
+		return 0, false
+	}
+	delta := nextTotal - prevTotal
+	idle := nextIdle - prevIdle
+	if delta == 0 || idle > delta {
+		return 0, false
+	}
+	return 100 * float64(delta-idle) / float64(delta), true
+}
+
 // CPUStat is the aggregate line and any per-CPU lines.
 // CPUs is empty when the file has only the aggregate.
 type CPUStat struct {

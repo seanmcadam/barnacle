@@ -7,22 +7,8 @@
 
 // Package snmp polls IF-MIB counters and stores octet and error rates.
 //
-// The agent session sits behind Client. Tests pass a fake dialer.
-// ifHCInOctets and ifHCOutOctets are 64-bit. ifInErrors and ifOutErrors
-// are 32-bit. Both use CounterRate, which stays non-negative across a
-// wrap and treats a large drop as a reset.
-//
-// Discards are an open decision and are not collected. The first poll
-// stores the counters and emits no rate. A later poll emits octets per
-// second and errors per second. Names come from ifName, then ifDescr
-// when that walk fails or leaves a name unmatched. A name that does
-// not resolve is a Problem and does not drop the interfaces that did.
-// A poll failure is a Problem with Success still true, so it does not
-// move the ping up/down state. Every attempted poll writes snmp_ok:
-// 1 when that interface was read, 0 when it was not. The first
-// successful counter read still writes 1 even though it emits no
-// rate. Context cancellation writes nothing. A timeout is a failure.
-// This package writes no store of its own. The scheduler does.
+// The first poll stores the counters and emits no rate.
+// Context cancellation writes nothing. A timeout is a failure.
 package snmp
 
 import (

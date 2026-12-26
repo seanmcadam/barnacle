@@ -64,7 +64,6 @@ type Collector struct {
 	lastHistory time.Time
 	lastMap     time.Time
 	historyCur  uint64
-	firmware    string
 	alerts      map[string]bool
 }
 
@@ -184,7 +183,7 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	var out collect.Result
 	out.Success = true
 	if needStatus {
-		samples, alerts, blobs, firmware, err := c.collectStatus(ctx, client, now)
+		samples, alerts, blobs, err := c.collectStatus(ctx, client, now)
 		if err != nil {
 			if ctx.Err() != nil {
 				return collect.Result{}, ctx.Err()
@@ -192,9 +191,6 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 			return failResult(c.identity, now, err), nil
 		}
 		c.lastStatus = now
-		if firmware != "" {
-			c.firmware = firmware
-		}
 		out.Samples = append(out.Samples, samples...)
 		out.Alerts = append(out.Alerts, alerts...)
 		out.Blobs = append(out.Blobs, blobs...)
@@ -241,14 +237,14 @@ func (c *Collector) handle(ctx context.Context, client devicepb.DeviceClient, re
 	return client.Handle(rpcCtx, req)
 }
 
-func (c *Collector) collectStatus(ctx context.Context, client devicepb.DeviceClient, now time.Time) ([]model.Sample, []model.Alert, []model.Blob, string, error) {
+func (c *Collector) collectStatus(ctx context.Context, client devicepb.DeviceClient, now time.Time) ([]model.Sample, []model.Alert, []model.Blob, error) {
 	resp, err := c.handle(ctx, client, &devicepb.Request{Request: &devicepb.Request_GetStatus{GetStatus: &devicepb.GetStatusRequest{}}})
 	if err != nil {
-		return nil, nil, nil, "", err
+		return nil, nil, nil, err
 	}
 	st := resp.GetDishGetStatus()
 	if st == nil {
-		return nil, nil, nil, "", errors.New("starlink: get_status returned no dish status")
+		return nil, nil, nil, errors.New("starlink: get_status returned no dish status")
 	}
 	info := Info{}
 	if di := st.GetDeviceInfo(); di != nil {
@@ -352,10 +348,10 @@ func (c *Collector) collectStatus(ctx context.Context, client devicepb.DeviceCli
 
 	data, err := json.Marshal(info)
 	if err != nil {
-		return nil, nil, nil, "", err
+		return nil, nil, nil, err
 	}
 	blobs := []model.Blob{{Target: c.identity, Kind: model.BlobStarlinkInfo, Time: now, Data: data}}
-	return samples, alerts, blobs, info.SoftwareVersion, nil
+	return samples, alerts, blobs, nil
 }
 
 func (c *Collector) collectDeviceInfo(ctx context.Context, client devicepb.DeviceClient) (*devicepb.DeviceInfo, error) {

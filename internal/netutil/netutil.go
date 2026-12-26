@@ -57,6 +57,22 @@ func HostFromAddr(addr net.Addr) string {
 	return host
 }
 
+// CloneAddr copies a UDP address so a later ReadFrom cannot overwrite
+// the IP stored with a queued datagram. Other address types are returned
+// unchanged.
+func CloneAddr(addr net.Addr) net.Addr {
+	if addr == nil {
+		return nil
+	}
+	udp, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return addr
+	}
+	ip := make(net.IP, len(udp.IP))
+	copy(ip, udp.IP)
+	return &net.UDPAddr{IP: ip, Port: udp.Port, Zone: udp.Zone}
+}
+
 // IPFromAddr returns the IP of a network address. A UDP address uses
 // its IP field. Any other address is parsed from the host part.
 func IPFromAddr(addr net.Addr) net.IP {

@@ -95,22 +95,30 @@ func applySNMP(id *DeviceIdentity, sysDescr, sysObjectID string) {
 		id.Source = joinSource(id.Source, "snmp")
 		return
 	}
-	if matchGenericOS(id, low, descr) {
+	if matchGenericOS(id, low) {
 		id.Source = joinSource(id.Source, "snmp")
 	}
 }
 
-func matchProductDescr(id *DeviceIdentity, low, descr string) bool {
+func matchAppliance(low string) (DeviceIdentity, bool) {
 	switch {
 	case strings.Contains(low, "pfsense"):
-		mergeIdentity(id, DeviceIdentity{Vendor: "Netgate", Type: "firewall", Source: "snmp"})
-		return true
+		return DeviceIdentity{Vendor: "Netgate", Type: "firewall"}, true
 	case strings.Contains(low, "opnsense"):
-		mergeIdentity(id, DeviceIdentity{Vendor: "OPNsense", Type: "firewall", Source: "snmp"})
-		return true
+		return DeviceIdentity{Vendor: "OPNsense", Type: "firewall"}, true
 	case strings.Contains(low, "openwrt"):
-		mergeIdentity(id, DeviceIdentity{Vendor: "OpenWrt", Type: "router", Source: "snmp"})
+		return DeviceIdentity{Vendor: "OpenWrt", Type: "router"}, true
+	}
+	return DeviceIdentity{}, false
+}
+
+func matchProductDescr(id *DeviceIdentity, low, descr string) bool {
+	if got, ok := matchAppliance(low); ok {
+		got.Source = "snmp"
+		mergeIdentity(id, got)
 		return true
+	}
+	switch {
 	case strings.Contains(low, "proxmox"):
 		mergeIdentity(id, DeviceIdentity{Vendor: "Proxmox", Type: "server", Source: "snmp"})
 		return true
@@ -184,22 +192,17 @@ func fillDescrDetails(id *DeviceIdentity, low, descr, vendor string) {
 	case "Palo Alto":
 		mergeIdentity(id, paloAltoFromDescr(descr))
 	case "Linux", "Net-SNMP", "FreeBSD":
-		matchGenericOS(id, low, descr)
+		matchGenericOS(id, low)
 		matchProductDescr(id, low, descr)
 	}
 }
 
-func matchGenericOS(id *DeviceIdentity, low, descr string) bool {
+func matchGenericOS(id *DeviceIdentity, low string) bool {
+	if got, ok := matchAppliance(low); ok {
+		mergeIdentity(id, got)
+		return true
+	}
 	switch {
-	case strings.Contains(low, "pfsense"):
-		mergeIdentity(id, DeviceIdentity{Vendor: "Netgate", Type: "firewall"})
-		return true
-	case strings.Contains(low, "opnsense"):
-		mergeIdentity(id, DeviceIdentity{Vendor: "OPNsense", Type: "firewall"})
-		return true
-	case strings.Contains(low, "openwrt"):
-		mergeIdentity(id, DeviceIdentity{Vendor: "OpenWrt", Type: "router"})
-		return true
 	case strings.HasPrefix(low, "linux ") || strings.Contains(low, " linux "):
 		got := DeviceIdentity{Vendor: "Linux"}
 		if strings.Contains(low, "raspberry") {
@@ -211,7 +214,6 @@ func matchGenericOS(id *DeviceIdentity, low, descr string) bool {
 		mergeIdentity(id, DeviceIdentity{Vendor: "FreeBSD"})
 		return true
 	}
-	_ = descr
 	return false
 }
 

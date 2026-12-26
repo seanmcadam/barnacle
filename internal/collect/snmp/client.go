@@ -27,11 +27,11 @@ const (
 	OIDIfHCInOctets = "1.3.6.1.2.1.31.1.1.1.6"
 	// OIDIfHCOutOctets is the 64-bit outbound octet counter.
 	OIDIfHCOutOctets = "1.3.6.1.2.1.31.1.1.1.10"
-	// OIDIfInOctets is the 32-bit inbound octet counter, used when
-	// ifHCInOctets is missing.
+	// OIDIfInOctets is the 32-bit inbound octet counter. ReadCounters
+	// uses it when ifHCInOctets is missing. The poller reads only HC counters.
 	OIDIfInOctets = "1.3.6.1.2.1.2.2.1.10"
-	// OIDIfOutOctets is the 32-bit outbound octet counter, used when
-	// ifHCOutOctets is missing.
+	// OIDIfOutOctets is the 32-bit outbound octet counter. ReadCounters
+	// uses it when ifHCOutOctets is missing. The poller reads only HC counters.
 	OIDIfOutOctets = "1.3.6.1.2.1.2.2.1.16"
 	// OIDIfInErrors is the 32-bit inbound error counter.
 	OIDIfInErrors = "1.3.6.1.2.1.2.2.1.14"

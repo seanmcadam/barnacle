@@ -5,22 +5,10 @@
 // it under the terms of the GNU General Public License, version 2, as
 // published by the Free Software Foundation.
 
-// Package http checks one URL (requirements 5.3, 6.4, and 7.5).
+// Package httpcheck checks one URL.
 //
-// The round trip sits behind http.RoundTripper. A nil Transport builds an
-// http.Transport whose TLS verification can be skipped for a self-signed
-// device. Timings come from net/http/httptrace: DNS, connect, TLS, time to
-// first byte, and the total, including the body read a content match needs.
-// A phase that did not run is stored as 0 so the series still exists.
-// Certificate days and validity come from the leaf certificate. Days are
-// measured from Clock, which is also the sample timestamp. The trace spans
-// themselves use the wall clock, because a fake clock does not move while
-// the request is in flight.
-//
-// The check passes when the status is one of the expected codes and the
-// optional content match hits. When Liveness is set, a failure is the
-// up/down result. Otherwise Success stays true and probe_fail is what the
-// scheduler alerts on. Redirects are followed only when the check asks.
+// A cancelled parent context is returned and nothing is stored. A timeout
+// is stored as a failed check.
 package httpcheck
 
 import (

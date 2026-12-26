@@ -264,7 +264,7 @@ func (r *Receiver) read(ctx context.Context, conn listen.PacketConn, packets cha
 		}
 		pkt := datagram{
 			payload: append([]byte(nil), buf[:n]...),
-			addr:    cloneAddr(addr),
+			addr:    netutil.CloneAddr(addr),
 		}
 		select {
 		case packets <- pkt:
@@ -272,19 +272,6 @@ func (r *Receiver) read(ctx context.Context, conn listen.PacketConn, packets cha
 			return nil
 		}
 	}
-}
-
-func cloneAddr(addr net.Addr) net.Addr {
-	if addr == nil {
-		return nil
-	}
-	udp, ok := addr.(*net.UDPAddr)
-	if !ok {
-		return addr
-	}
-	ip := make(net.IP, len(udp.IP))
-	copy(ip, udp.IP)
-	return &net.UDPAddr{IP: ip, Port: udp.Port, Zone: udp.Zone}
 }
 
 func (r *Receiver) ingest(ctx context.Context, payload []byte, addr net.Addr) error {

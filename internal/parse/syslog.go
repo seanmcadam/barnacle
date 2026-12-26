@@ -189,13 +189,10 @@ func parse5424(msg Message, rest []byte, now time.Time) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	host, app, proc, id, rest, err := header5424(rest)
+	host, rest, err := header5424(rest)
 	if err != nil {
 		return Message{}, err
 	}
-	_ = app
-	_ = proc
-	_ = id
 	rest, err = skipStructuredData(rest)
 	if err != nil {
 		return Message{}, err
@@ -227,20 +224,23 @@ func parse5424Time(stamp string, now time.Time) (time.Time, error) {
 	return ts, nil
 }
 
-func header5424(rest []byte) (host, app, proc, id string, next []byte, err error) {
-	fields := make([]string, 4)
-	for i := range fields {
+func header5424(rest []byte) (host string, next []byte, err error) {
+	for i := 0; i < 4; i++ {
 		if len(rest) == 0 || rest[0] != ' ' {
-			return "", "", "", "", nil, fmt.Errorf("parse: syslog: 5424 header")
+			return "", nil, fmt.Errorf("parse: syslog: 5424 header")
 		}
 		rest = rest[1:]
+		var field string
 		var ok bool
-		fields[i], rest, ok = cutToken(rest)
-		if !ok || fields[i] == "" || len(fields[i]) > 255 {
-			return "", "", "", "", nil, fmt.Errorf("parse: syslog: 5424 header")
+		field, rest, ok = cutToken(rest)
+		if !ok || field == "" || len(field) > 255 {
+			return "", nil, fmt.Errorf("parse: syslog: 5424 header")
+		}
+		if i == 0 {
+			host = field
 		}
 	}
-	return fields[0], fields[1], fields[2], fields[3], rest, nil
+	return host, rest, nil
 }
 
 func nilHost(host string) string {

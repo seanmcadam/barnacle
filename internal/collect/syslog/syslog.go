@@ -251,7 +251,7 @@ func (r *Receiver) readUDP(ctx context.Context, conn listen.PacketConn, packets 
 		}
 		pkt := datagram{
 			payload: append([]byte(nil), buf[:n]...),
-			addr:    cloneAddr(addr),
+			addr:    netutil.CloneAddr(addr),
 		}
 		select {
 		case packets <- pkt:
@@ -279,19 +279,6 @@ func (r *Receiver) Dropped() uint64 {
 	r.dropMu.Lock()
 	defer r.dropMu.Unlock()
 	return r.dropped
-}
-
-func cloneAddr(addr net.Addr) net.Addr {
-	if addr == nil {
-		return nil
-	}
-	udp, ok := addr.(*net.UDPAddr)
-	if !ok {
-		return addr
-	}
-	ip := make(net.IP, len(udp.IP))
-	copy(ip, udp.IP)
-	return &net.UDPAddr{IP: ip, Port: udp.Port, Zone: udp.Zone}
 }
 
 func (r *Receiver) serveTCP(ctx context.Context, ln listen.Listener) error {

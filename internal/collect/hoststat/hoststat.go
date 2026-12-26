@@ -5,23 +5,11 @@
 // it under the terms of the GNU General Public License, version 2, as
 // published by the Free Software Foundation.
 
-// Package hoststat reads the Barnacle host (requirement 5.1).
+// Package hoststat reads the Barnacle host.
 //
-// CPU, load, memory, and network come from /proc. Temperature comes from
-// thermal zones under /sys. Disk sizes come from statfs, not from /proc.
-// Both trees are fs.FS values, and statfs is a function, so tests pass
-// fixtures instead of the host. The /proc parsers live in internal/parse.
-// statfs cannot be cancelled. Each mount is bounded by DefaultStatTimeout.
-// A mount still blocked from an earlier poll is reported and is not
-// started again until that call returns.
-//
-// CPU percent and network rates need two reads. The first poll stores the
-// counters and emits no rate. A later poll emits the delta. A counter that
-// goes backwards is treated as a reset and emits no rate for that interval.
-// Success stays true: host stats are not a liveness check. probe_fail is 1
-// when /proc/stat or /proc/meminfo cannot be read, which turns the tile
-// yellow without opening an outage. A missing thermal zone is normal and
-// is not a failure.
+// The first poll stores CPU and network counters and emits no rate.
+// statfs cannot be cancelled; a mount still blocked from an earlier poll
+// is not started again until that call returns.
 package hoststat
 
 import (
@@ -245,28 +233,7 @@ func (c *Collector) cpuPercent(next parse.CPU) (float64, bool) {
 	if !prev.ok {
 		return 0, false
 	}
-	prevTotal, err := prev.cpu.Total()
-	if err != nil {
-		return 0, false
-	}
-	nextTotal, err := next.Total()
-	if err != nil || nextTotal < prevTotal {
-		return 0, false
-	}
-	prevIdle, err := prev.cpu.IdleAll()
-	if err != nil {
-		return 0, false
-	}
-	nextIdle, err := next.IdleAll()
-	if err != nil || nextIdle < prevIdle {
-		return 0, false
-	}
-	delta := nextTotal - prevTotal
-	idle := nextIdle - prevIdle
-	if delta == 0 || idle > delta {
-		return 0, false
-	}
-	return 100 * float64(delta-idle) / float64(delta), true
+	return parse.CPUPercent(prev.cpu, next)
 }
 
 // statMount reads one mount. A call that exceeds StatTimeout is reported
@@ -297,7 +264,7 @@ func (c *Collector) statMount(ctx context.Context, mount string) (Disk, error) {
 	}()
 
 	timer := time.NewTimer(c.statTimeout)
-	defer stopTimer(timer)
+	defer collect.StopTimer(timer)
 	select {
 	case <-call.done:
 		return call.disk, call.err
@@ -309,15 +276,6 @@ func (c *Collector) statMount(ctx context.Context, mount string) (Disk, error) {
 			return call.disk, call.err
 		default:
 			return Disk{}, fmt.Errorf("hoststat: %s: statfs timed out after %s", mount, c.statTimeout)
-		}
-	}
-}
-
-func stopTimer(timer *time.Timer) {
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
 		}
 	}
 }
