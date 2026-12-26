@@ -10,7 +10,6 @@ package web
 import (
 	"context"
 	"encoding/json"
-	"os"
 
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/timefmt"
@@ -107,17 +106,12 @@ func (s *Server) commit(ctx context.Context, fn func(*config.Config) error) (App
 		}
 		return ApplyResult{}, err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return note, err
-	}
-	loaded, err := config.Unmarshal(data)
-	if err != nil {
-		return note, err
-	}
-	loc, locErr := timefmt.LoadZone(loaded.Timezone)
+	// next is already the prepared document Apply installed and
+	// SaveKeeping wrote. Publishing it keeps s.cfg aligned with disk
+	// and the live collectors without a second read of the file.
+	loc, locErr := timefmt.LoadZone(next.Timezone)
 	s.mu.Lock()
-	s.cfg = loaded
+	s.cfg = next
 	if locErr == nil {
 		s.loc = loc
 	}

@@ -82,6 +82,25 @@
     }
   }
 
+  function seriesLabel(base, metric) {
+    var extra = [];
+    var keys = Object.keys(metric || {}).sort();
+    for (var i = 0; i < keys.length; i++) {
+      var name = keys[i];
+      if (name === "__name__" || name === "target" || !metric[name]) {
+        continue;
+      }
+      extra.push(metric[name]);
+    }
+    if (!extra.length) {
+      return base || "";
+    }
+    if (!base) {
+      return extra.join(" ");
+    }
+    return base + " " + extra.join(" ");
+  }
+
   function readQuery(response) {
     if (!response || response.ok === false || (typeof response.status === "number" && response.status >= 400)) {
       return Promise.reject(new Error("query failed"));
@@ -90,11 +109,13 @@
       if (body && body.status === "error") {
         return Promise.reject(new Error(body.error || "query failed"));
       }
-      var values = [];
-      if (body && body.data && body.data.result && body.data.result[0]) {
-        values = body.data.result[0].values || [];
-      }
-      return values;
+      var result = body && body.data && Array.isArray(body.data.result) ? body.data.result : [];
+      return result.map(function (item) {
+        return {
+          metric: item && item.metric ? item.metric : {},
+          values: item && item.values ? item.values : []
+        };
+      });
     });
   }
 
@@ -133,13 +154,32 @@
     var jobs = spec.series.map(function (s) {
       var q = "/api/v1/query_range?query=" + encodeURIComponent(s.query) +
         "&start=" + start + "&end=" + end + "&step=" + spec.step;
-      return fetch(q).then(readQuery).then(function (values) {
-        return { series: s, values: values, failed: false };
+      return fetch(q).then(readQuery).then(function (found) {
+        if (!found.length) {
+          return [{ series: s, values: [], failed: false }];
+        }
+        return found.map(function (item) {
+          var series = s;
+          if (found.length > 1) {
+            series = {};
+            Object.keys(s).forEach(function (key) {
+              series[key] = s[key];
+            });
+            series.label = seriesLabel(s.label, item.metric);
+          }
+          return { series: series, values: item.values, failed: false };
+        });
       }).catch(function () {
-        return { series: s, values: [], failed: true };
+        return [{ series: s, values: [], failed: true }];
       });
     });
-    Promise.all(jobs).then(function (rows) {
+    Promise.all(jobs).then(function (groups) {
+      var rows = [];
+      groups.forEach(function (group) {
+        (group || []).forEach(function (row) {
+          rows.push(row);
+        });
+      });
       var failed = [];
       var loaded = [];
       rows.forEach(function (row) {

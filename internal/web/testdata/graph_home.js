@@ -55,6 +55,7 @@ global.uPlot = function (opts, data, el) {
     queries: queries,
     xMin: opts.scales && opts.scales.x ? opts.scales.x.min : null,
     xMax: opts.scales && opts.scales.x ? opts.scales.x.max : null,
+    points: data,
   };
   if (el) {
     el._drawn = true;
@@ -115,6 +116,23 @@ global.fetch = function (url) {
   }
   if (mode === "empty") {
     return Promise.resolve(emptyBody());
+  }
+  if (mode === "multi") {
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: function () {
+        return Promise.resolve({
+          status: "success",
+          data: {
+            result: [
+              { metric: { disk: "sda", target: "192.0.2.8" }, values: [[1, "30"], [2, "31"]] },
+              { metric: { disk: "sdb", target: "192.0.2.8" }, values: [[1, "40"], [2, "41"]] },
+            ],
+          },
+        });
+      },
+    });
   }
   return Promise.resolve(okBody());
 };
