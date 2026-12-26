@@ -512,9 +512,6 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 		}
 	}
 	now := s.clock.Now()
-	if len(res.Samples) > 0 {
-		now = res.Samples[0].Time
-	}
 	identity := StoreKey(c)
 	if err := s.adoptIdentity(ctx, c.Name(), identity, now); err != nil {
 		return err

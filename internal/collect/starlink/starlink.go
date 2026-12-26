@@ -371,7 +371,7 @@ func (c *Collector) collectLocation(ctx context.Context, client devicepb.DeviceC
 		if isPermissionDenied(err) {
 			return nil, "disabled"
 		}
-		return nil, "disabled"
+		return nil, "unknown"
 	}
 	if resp.GetStatus() != nil && resp.GetStatus().GetCode() == int32(codes.PermissionDenied) {
 		return nil, "disabled"

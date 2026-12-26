@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/alert"
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/dns"
@@ -119,6 +120,92 @@ func TestResolverErrorIsAFailure(t *testing.T) {
 	if !got.Success || got.Problem == nil || sampleMap(t, got)[model.MetricProbeFail] != 1 {
 		t.Fatalf("transport error = %+v", got)
 	}
+}
+
+func TestResolveFailureStoresProbeFail(t *testing.T) {
+	t.Run("dns: a hostname that does not resolve stores probe_fail and a check alert", func(t *testing.T) {
+		when := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		col, err := dns.New(dns.Options{
+			Name: "wan-dns", Check: "wan", Server: "invalid host", Query: "example.test",
+			Timeout: time.Second, Liveness: false, Resolver: &fake.Resolver{},
+			Clock: clock.NewFake(when),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := col.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Success || got.Problem == nil {
+			t.Fatalf("resolve miss = %+v", got)
+		}
+		fail := -1.0
+		for _, sample := range got.Samples {
+			if sample.Series.Name == model.MetricProbeFail {
+				fail = sample.Value
+			}
+		}
+		if fail != 1 {
+			t.Fatalf("probe_fail = %v samples=%+v", fail, got.Samples)
+		}
+
+		live, err := dns.New(dns.Options{
+			Name: "live-dns", Server: "invalid host", Query: "example.test",
+			Timeout: time.Second, Liveness: true, Resolver: &fake.Resolver{},
+			Clock: clock.NewFake(when),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		miss, err := live.Collect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if miss.Success || miss.Problem == nil {
+			t.Fatalf("liveness resolve miss = %+v", miss)
+		}
+		liveFail := -1.0
+		for _, sample := range miss.Samples {
+			if sample.Series.Name == model.MetricProbeFail {
+				liveFail = sample.Value
+			}
+		}
+		if liveFail != 1 {
+			t.Fatalf("liveness probe_fail = %v samples=%+v", liveFail, miss.Samples)
+		}
+
+		store, err := mem.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		sched, err := collect.New(collect.Options{
+			Store: store, Clock: clock.NewFake(when), Interval: time.Second,
+			Collectors: []collect.Collector{col},
+			Policies: map[string]collect.Policy{
+				col.Name(): {DownAfter: 1, UpAfter: 1, Metrics: []collect.Metric{{
+					Series:    model.MetricProbeFail,
+					Labels:    []model.Label{{Name: model.LabelCheck, Value: "wan"}},
+					Name:      alert.NameCheck,
+					Threshold: alert.Threshold{Warn: 1, Critical: 1},
+				}}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		alerts, err := store.QueryAlerts(context.Background(), time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 1 || alerts[0].Name != alert.NameCheck || alerts[0].State != model.StateCritical {
+			t.Fatalf("alerts = %+v", alerts)
+		}
+	})
 }
 
 func TestCancelledContext(t *testing.T) {

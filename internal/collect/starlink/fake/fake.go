@@ -34,6 +34,7 @@ type Server struct {
 	Location *devicepb.GetLocationResponse
 
 	LocationDenied bool
+	LocationErr    error
 	LastPeer       string
 	Calls          []string
 }
@@ -74,6 +75,9 @@ func (s *Server) Handle(ctx context.Context, req *devicepb.Request) (*devicepb.R
 		s.Calls = append(s.Calls, "get_location")
 		if s.LocationDenied {
 			return nil, status.Error(codes.PermissionDenied, "location disabled")
+		}
+		if s.LocationErr != nil {
+			return nil, s.LocationErr
 		}
 		return &devicepb.Response{Response: &devicepb.Response_GetLocation{GetLocation: s.Location}}, nil
 	default:

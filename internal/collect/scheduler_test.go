@@ -240,6 +240,67 @@ func TestSchedulerNullNotifierStoresOutage(t *testing.T) {
 	}
 }
 
+func TestSchedulerUsesPollClock(t *testing.T) {
+	t.Run("scheduler: up/down timestamps come from the poll clock, not Samples[0]", func(t *testing.T) {
+		ctx := context.Background()
+		store := openMem(t)
+		when := time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
+		clk := clock.NewFake(when)
+		past := when.Add(-5 * time.Second)
+		col := &fakeCollector{name: "dish", result: Result{
+			Success: false,
+			Samples: []model.Sample{{
+				Series: model.Series{Name: model.MetricProbeFail, Labels: []model.Label{{Name: "target", Value: "dish"}}},
+				Time:   past,
+				Value:  1,
+			}},
+		}}
+		sched := newSched(t, store, null.Notifier{}, clk, []Collector{col}, map[string]Policy{
+			"dish": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		outages, err := store.ListOutages(ctx, "dish")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || !outages[0].Start.Equal(when) {
+			t.Fatalf("down outage = %+v, want start %s", outages, when)
+		}
+		alerts, err := store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 1 || !alerts[0].Time.Equal(when) {
+			t.Fatalf("down alert = %+v, want time %s", alerts, when)
+		}
+
+		recoverAt := when.Add(time.Second)
+		clk.Advance(time.Second)
+		col.result.Success = true
+		col.result.Samples[0].Time = recoverAt.Add(-4 * time.Second)
+		col.result.Samples[0].Value = 0
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		outages, err = store.ListOutages(ctx, "dish")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(outages) != 1 || outages[0].End.IsZero() || !outages[0].End.Equal(recoverAt) {
+			t.Fatalf("recover outage = %+v, want end %s", outages, recoverAt)
+		}
+		alerts, err = store.QueryAlerts(ctx, time.Time{}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(alerts) != 2 || !alerts[1].Time.Equal(recoverAt) || alerts[1].State != model.StateRecovered {
+			t.Fatalf("recover alerts = %+v, want recovered at %s", alerts, recoverAt)
+		}
+	})
+}
+
 func TestSchedulerRestoresOpenOutage(t *testing.T) {
 	ctx := context.Background()
 	store := openMem(t)

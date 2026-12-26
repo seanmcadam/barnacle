@@ -101,6 +101,9 @@ type Receiver struct {
 	names   map[string]cachedName
 	flight  map[string]*lookupCall
 	nameTTL time.Duration // tests; 0 uses resolveTTL
+
+	dropMu  sync.Mutex
+	dropped uint64
 }
 
 // Bind opens the UDP socket.
@@ -270,8 +273,28 @@ func (r *Receiver) read(ctx context.Context, conn listen.PacketConn, packets cha
 		case packets <- pkt:
 		case <-ctx.Done():
 			return nil
+		default:
+			r.noteDrop()
 		}
 	}
+}
+
+func (r *Receiver) noteDrop() {
+	r.dropMu.Lock()
+	r.dropped++
+	n := r.dropped
+	r.dropMu.Unlock()
+	if n == 1 || n%100 == 0 {
+		r.logf("trap udp: queue full, dropped %d", n)
+	}
+}
+
+// Dropped is the number of UDP datagrams discarded because the ingest
+// queue was full.
+func (r *Receiver) Dropped() uint64 {
+	r.dropMu.Lock()
+	defer r.dropMu.Unlock()
+	return r.dropped
 }
 
 func (r *Receiver) ingest(ctx context.Context, payload []byte, addr net.Addr) error {

@@ -406,7 +406,7 @@ func TestTrapBurstUsesCachedResolve(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		waitTraps(t, store, burst)
+		waitTraps(t, store, 1)
 		waitOutage(t, store, "192.0.2.9/eth0", false)
 		if got := resolver.lookups.Load(); got > 3 {
 			t.Fatalf("lookups=%d during a burst, want cached resolution", got)

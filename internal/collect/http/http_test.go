@@ -191,6 +191,57 @@ func TestCertificateAlert(t *testing.T) {
 	})
 }
 
+func TestResolveFailureStoresProbeFail(t *testing.T) {
+	t.Run("http: a URL host that does not resolve stores probe_fail and a check alert", func(t *testing.T) {
+		when := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		col := mustCollector(t, httpcheck.Options{
+			Name: "page", Check: "page", URL: "http://invalid host/", Timeout: time.Second,
+			Liveness: false, Clock: clock.NewFake(when),
+		})
+		got := mustCollect(t, col)
+		if !got.Success || got.Problem == nil {
+			t.Fatalf("resolve miss = %+v", got)
+		}
+		fail := -1.0
+		for _, sample := range got.Samples {
+			if sample.Series.Name == model.MetricProbeFail {
+				fail = sample.Value
+			}
+		}
+		if fail != 1 {
+			t.Fatalf("probe_fail = %v samples=%+v", fail, got.Samples)
+		}
+
+		live := mustCollector(t, httpcheck.Options{
+			Name: "live-page", URL: "http://invalid host/", Timeout: time.Second,
+			Liveness: true, Clock: clock.NewFake(when),
+		})
+		miss := mustCollect(t, live)
+		if miss.Success || miss.Problem == nil {
+			t.Fatalf("liveness resolve miss = %+v", miss)
+		}
+		liveFail := -1.0
+		for _, sample := range miss.Samples {
+			if sample.Series.Name == model.MetricProbeFail {
+				liveFail = sample.Value
+			}
+		}
+		if liveFail != 1 {
+			t.Fatalf("liveness probe_fail = %v samples=%+v", liveFail, miss.Samples)
+		}
+
+		_, alerts := poll(t, col, []collect.Metric{{
+			Series:    model.MetricProbeFail,
+			Labels:    []model.Label{{Name: model.LabelCheck, Value: "page"}},
+			Name:      alert.NameCheck,
+			Threshold: alert.Threshold{Warn: 1, Critical: 1},
+		}}, 1)
+		if len(alerts) != 1 || alerts[0].Name != alert.NameCheck || alerts[0].State != model.StateCritical {
+			t.Fatalf("alerts = %+v", alerts)
+		}
+	})
+}
+
 func TestSkipVerify(t *testing.T) {
 	t.Run("http: skip-verify reaches a self-signed fake transport", func(t *testing.T) {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

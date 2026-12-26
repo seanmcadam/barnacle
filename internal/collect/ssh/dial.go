@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	gossh "golang.org/x/crypto/ssh"
@@ -127,6 +128,7 @@ func attachStderr(runErr error, stderr []byte) error {
 var errOutput = errors.New("ssh: command output exceeded 2MiB")
 
 type limited struct {
+	mu  sync.Mutex
 	buf bytes.Buffer
 	n   int
 	max int
@@ -134,6 +136,8 @@ type limited struct {
 }
 
 func (l *limited) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.err != nil {
 		return 0, l.err
 	}
@@ -144,4 +148,16 @@ func (l *limited) Write(p []byte) (int, error) {
 	n, err := l.buf.Write(p)
 	l.n += n
 	return n, err
+}
+
+func (l *limited) bytes() []byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]byte(nil), l.buf.Bytes()...)
+}
+
+func (l *limited) limitErr() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.err
 }
