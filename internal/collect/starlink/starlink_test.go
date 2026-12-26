@@ -30,6 +30,15 @@ func TestDefaultAddress(t *testing.T) {
 	if col.Address() != config.DefaultStarlinkAddress {
 		t.Fatalf("address = %q", col.Address())
 	}
+	if col.Name() != "dish" || col.Identity() != "192.168.100.1" {
+		t.Fatalf("name %q identity %q", col.Name(), col.Identity())
+	}
+}
+
+func TestReadDishStatusRejectsEmptyAddress(t *testing.T) {
+	if _, err := starlink.ReadDishStatus(context.Background(), ""); err == nil {
+		t.Fatal("empty address accepted")
+	}
 }
 
 func TestCollectAgainstFake(t *testing.T) {

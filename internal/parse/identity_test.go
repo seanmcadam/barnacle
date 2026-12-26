@@ -135,6 +135,19 @@ func TestIdentifyDevice(t *testing.T) {
 	}
 }
 
+func TestDeviceIdentitySummary(t *testing.T) {
+	if got := (DeviceIdentity{}).Summary(); got != "unidentified" {
+		t.Fatalf("empty summary %q", got)
+	}
+	got := DeviceIdentity{Vendor: "Cisco", Model: "C2960", Type: "switch"}.Summary()
+	if got != "Cisco C2960 switch" {
+		t.Fatalf("summary %q", got)
+	}
+	if got := (DeviceIdentity{Vendor: "Ubuntu"}).Summary(); got != "Ubuntu" {
+		t.Fatalf("vendor-only summary %q", got)
+	}
+}
+
 func splitIdentityFixture(line string) (name, oid, descr string, ok bool) {
 	parts := strings.SplitN(line, "\t", 3)
 	if len(parts) != 3 {

@@ -311,6 +311,10 @@ func TestNewRejects(t *testing.T) {
 	if _, err := New(Options{Users: []User{{Name: "ada", Hash: "nope"}}}); err == nil {
 		t.Fatal("bad hash accepted")
 	}
+	hash := hashPassword(t, "secret")
+	if _, err := New(Options{Users: []User{{Name: "", Hash: string(hash)}}}); err == nil {
+		t.Fatal("empty username accepted")
+	}
 }
 
 func newAuth(t *testing.T, hash []byte, clk clock.Clock, ttl time.Duration) *Authenticator {

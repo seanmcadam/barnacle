@@ -10,6 +10,7 @@ package web
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -791,8 +792,8 @@ func TestHomeLights(t *testing.T) {
 	t.Run("home: about 40 lights stay in config order", func(t *testing.T) {
 		f := newFixture(t, now)
 		for i := 1; i <= 40; i++ {
-			name := "n" + itoa(i)
-			addr := "192.0.2." + itoa(i)
+			name := "n" + strconv.Itoa(i)
+			addr := "192.0.2." + strconv.Itoa(i)
 			if i > 254 {
 				break
 			}
@@ -838,18 +839,4 @@ func TestHomeLights(t *testing.T) {
 			t.Fatalf("hostname light\n%s", body)
 		}
 	})
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [12]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }

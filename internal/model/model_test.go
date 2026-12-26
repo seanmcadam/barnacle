@@ -128,3 +128,34 @@ func TestInterfaceState(t *testing.T) {
 		t.Fatalf("open outage with stale SNMP = %q", got)
 	}
 }
+
+func TestCheckTarget(t *testing.T) {
+	got := model.CheckTarget("192.0.2.1", "admin")
+	device, check, ok := model.SplitCheckTarget(got)
+	if !ok || device != "192.0.2.1" || check != "admin" {
+		t.Fatalf("SplitCheckTarget(%q) = %q %q %v", got, device, check, ok)
+	}
+	if model.DisplayTarget(got) != "192.0.2.1 admin" {
+		t.Fatalf("DisplayTarget = %q", model.DisplayTarget(got))
+	}
+	if model.DisplayTarget("192.0.2.1") != "192.0.2.1" {
+		t.Fatalf("device DisplayTarget = %q", model.DisplayTarget("192.0.2.1"))
+	}
+	if _, _, ok := model.SplitCheckTarget("192.0.2.1"); ok {
+		t.Fatal("plain IP split as a check target")
+	}
+	if _, _, ok := model.SplitCheckTarget(model.LinkTarget("192.0.2.1", "eth0")); ok {
+		t.Fatal("interface key split as a check target")
+	}
+	slash := model.CheckTarget("192.0.2.1", "docs/api")
+	device, check, ok = model.SplitCheckTarget(slash)
+	if !ok || device != "192.0.2.1" || check != "docs/api" {
+		t.Fatalf("slash check = %q %q %v", device, check, ok)
+	}
+	if model.CheckOutageField("docs/api") == "docs/api" {
+		t.Fatal("check outage field collided with an interface name")
+	}
+	if _, _, ok := model.SplitCheckTarget(model.CheckTarget("", "admin")); ok {
+		t.Fatal("empty device was accepted")
+	}
+}

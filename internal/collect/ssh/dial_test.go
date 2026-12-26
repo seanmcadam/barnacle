@@ -160,6 +160,108 @@ func TestRunSeparatesStderr(t *testing.T) {
 	})
 }
 
+func TestConfirmHostKey(t *testing.T) {
+	if err := Confirm("", "", ""); err == nil {
+		t.Fatal("empty presented key accepted")
+	}
+	if err := Confirm("SHA256:stored", "SHA256:other", "SHA256:other"); !errors.Is(err, ErrHostKey) {
+		t.Fatalf("changed stored pin: %v", err)
+	}
+	if err := Confirm("SHA256:stored", "", "SHA256:stored"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Confirm("", "", "SHA256:presented"); !errors.Is(err, ErrUnconfirmed) {
+		t.Fatalf("unconfirmed: %v", err)
+	}
+	if err := Confirm("", "SHA256:other", "SHA256:presented"); !errors.Is(err, ErrHostKey) {
+		t.Fatalf("mismatched confirm: %v", err)
+	}
+	if err := Confirm("", "SHA256:presented", "SHA256:presented"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pin("", nil); err == nil {
+		t.Fatal("nil presented key accepted")
+	}
+}
+
+func TestSlots(t *testing.T) {
+	var missing *Slots
+	missing.Put(Slot{Target: "pc"})
+	if names := missing.Names(); names != nil {
+		t.Fatalf("nil names %v", names)
+	}
+	if _, ok := missing.Get("pc"); ok {
+		t.Fatal("nil get")
+	}
+	missing.SetSigner("k", nil)
+	missing.SetPinned("pc", "pin")
+	missing.Delete("pc")
+	missing.ClearKey("k")
+
+	slots := NewSlots()
+	signer := testKey(t)
+	slots.Put(Slot{Target: "pc", KeyID: "k1", Signer: signer, Pinned: "old"})
+	slots.Put(Slot{Target: "nas", KeyID: "k1", Signer: signer})
+	if names := slots.Names(); len(names) != 2 {
+		t.Fatalf("names %v", names)
+	}
+	got, ok := slots.Get("pc")
+	if !ok || got.Pinned != "old" {
+		t.Fatalf("get %+v %v", got, ok)
+	}
+	slots.SetPinned("gw", "fresh")
+	pinned, ok := slots.Get("gw")
+	if !ok || pinned.Pinned != "fresh" {
+		t.Fatalf("set pinned missing target %+v", pinned)
+	}
+	slots.SetSigner("k1", nil)
+	cleared, _ := slots.Get("pc")
+	if cleared.Signer != nil {
+		t.Fatal("SetSigner did not replace")
+	}
+	slots.Put(Slot{Target: "pc", KeyID: "k1", Signer: signer, Pinned: "keep"})
+	slots.ClearKey("k1")
+	kept, _ := slots.Get("pc")
+	if kept.Signer != nil || kept.Pinned != "keep" {
+		t.Fatalf("ClearKey %+v", kept)
+	}
+	slots.Delete("pc")
+	if _, ok := slots.Get("pc"); ok {
+		t.Fatal("deleted slot remained")
+	}
+}
+
+func TestPasswordScrub(t *testing.T) {
+	secret := []byte("s3cret")
+	if scrub("login s3cret failed", secret) != "login *** failed" {
+		t.Fatal("scrub")
+	}
+	if string(scrubBytes([]byte("out s3cret"), secret)) != "out ***" {
+		t.Fatal("scrubBytes")
+	}
+	if scrubError(errors.New("dial s3cret"), secret).Error() != "dial ***" {
+		t.Fatal("scrubError")
+	}
+	if scrub("plain", nil) != "plain" || scrubError(nil, secret) != nil {
+		t.Fatal("empty scrub")
+	}
+	if authFailed(nil) || !authFailed(errors.New("ssh: unable to authenticate")) {
+		t.Fatal("authFailed")
+	}
+	if _, err := (ClientPassword{}).Run(context.Background(), PasswordDial{}, nil); !errors.Is(err, ErrAuth) {
+		t.Fatalf("empty password dial: %v", err)
+	}
+}
+
+func TestLooksLikeSudoFailure(t *testing.T) {
+	if !looksLikeSudoFailure("Sorry, try again") || looksLikeSudoFailure("ok") {
+		t.Fatal("looksLikeSudoFailure")
+	}
+	if suWrap("barnacle", "echo hi") == "" {
+		t.Fatal("suWrap")
+	}
+}
+
 func testKey(t *testing.T) gossh.Signer {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)

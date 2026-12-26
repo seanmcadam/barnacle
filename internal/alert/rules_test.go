@@ -9,6 +9,7 @@ package alert
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,4 +78,95 @@ func TestRuleSeverityFloor(t *testing.T) {
 			t.Fatal("error and critical should match")
 		}
 	})
+}
+
+func TestCompileRejectsBadRegex(t *testing.T) {
+	if _, err := Compile([]RuleSpec{{Name: "bad", Message: "["}}); err == nil {
+		t.Fatal("invalid regex was accepted")
+	}
+}
+
+func TestMatchLogFacilityAndClip(t *testing.T) {
+	fac := 16
+	rules, err := Compile([]RuleSpec{{
+		Name:     "local0",
+		Facility: &fac,
+		Message:  "disk",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	miss := model.LogEvent{Time: when, Host: "pi", Facility: 1, Severity: 3, Message: "disk failed"}
+	if len(MatchLog(rules, miss)) != 0 {
+		t.Fatal("wrong facility matched")
+	}
+	hit := miss
+	hit.Facility = 16
+	hit.Message = "disk\n" + strings.Repeat("x", 220)
+	got := MatchLog(rules, hit)
+	if len(got) != 1 {
+		t.Fatalf("alerts %+v", got)
+	}
+	if strings.Contains(got[0].Message, "\n") {
+		t.Fatalf("newline kept: %q", got[0].Message)
+	}
+	if len(got[0].Message) != 200 {
+		t.Fatalf("clipped length %d", len(got[0].Message))
+	}
+}
+
+func TestMatchTrap(t *testing.T) {
+	oidRules, err := Compile([]RuleSpec{{
+		Name: "link",
+		OID:  ".1.3.6.1.6.3.1.1.5.3",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
+	trap := model.TrapEvent{
+		Time:   when,
+		Source: "192.0.2.9",
+		OID:    "1.3.6.1.6.3.1.1.5.3",
+		Name:   "linkDown",
+		VarBinds: []model.VarBind{{
+			OID: "1.3.6.1.2.1.2.2.1.1.1", Value: "1",
+		}},
+	}
+	text := TrapText(trap)
+	if text != "linkDown 1.3.6.1.6.3.1.1.5.3 1.3.6.1.2.1.2.2.1.1.1=1" {
+		t.Fatalf("TrapText = %q", text)
+	}
+	got := MatchTrap(oidRules, trap, text)
+	if len(got) != 1 || got[0].Name != "link" || got[0].Target != "192.0.2.9" || got[0].State != model.StateCritical {
+		t.Fatalf("oid match %+v", got)
+	}
+
+	sevOnly, err := Compile([]RuleSpec{{Name: "errors", Severity: Severity(3)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(MatchTrap(sevOnly, trap, text)) != 0 {
+		t.Fatal("severity-only rule matched a trap")
+	}
+
+	hostRules, err := Compile([]RuleSpec{{Name: "from-switch", Host: "192.0.2.9", Message: "linkDown"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(MatchTrap(hostRules, trap, text)) != 1 {
+		t.Fatal("host and message rule missed")
+	}
+	other := trap
+	other.Source = "192.0.2.10"
+	if len(MatchTrap(hostRules, other, text)) != 0 {
+		t.Fatal("host mismatch matched")
+	}
+
+	emptyName := trap
+	emptyName.Name = ""
+	if TrapText(emptyName) != "1.3.6.1.6.3.1.1.5.3 1.3.6.1.2.1.2.2.1.1.1=1" {
+		t.Fatalf("empty name TrapText = %q", TrapText(emptyName))
+	}
 }

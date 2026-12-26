@@ -468,6 +468,13 @@ func TestResolveWalkFallback(t *testing.T) {
 	})
 }
 
+func TestCollectorNameAndIdentity(t *testing.T) {
+	col := newCol(t, clock.NewFake(time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)), "eth0", fake.New())
+	if col.Name() != "router" || col.Identity() != "192.0.2.10" {
+		t.Fatalf("name %q identity %q", col.Name(), col.Identity())
+	}
+}
+
 func newCol(t *testing.T, clk clock.Clock, iface string, d snmp.Dialer) *snmp.Collector {
 	t.Helper()
 	return newIfaces(t, clk, d, snmp.Iface{Name: iface})

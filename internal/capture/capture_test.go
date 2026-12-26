@@ -173,6 +173,38 @@ func TestSyslogFromLogsHTML(t *testing.T) {
 	}
 }
 
+func TestSyslogFromLogsHTMLErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		page string
+	}{
+		{name: "no table", page: `<html></html>`},
+		{name: "no row", page: `<table id="syslog"><tbody></tbody></table>`},
+		{name: "truncated row", page: `<table id="syslog"><tbody><tr><td>t</td>`},
+		{name: "short row", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td></tr></tbody></table>`},
+		{name: "bad facility", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td><td>nope</td><td>notice</td><td>msg</td></tr></tbody></table>`},
+		{name: "bad severity", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td><td>user</td><td>nope</td><td>msg</td></tr></tbody></table>`},
+		{name: "empty message", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td><td>user</td><td>notice</td><td>   </td></tr></tbody></table>`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := SyslogFromLogsHTML([]byte(tc.page)); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+	got, err := SyslogFromLogsHTML([]byte(`<table id="syslog"><tbody><tr><td>t</td><td></td><td>user</td><td>notice</td><td>barnacle-capture</td></tr></tbody></table>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), " - ") {
+		t.Fatalf("empty host was not rewritten: %s", got)
+	}
+	if (SecretError{Why: "password"}).Error() != "capture: refused to write: password" {
+		t.Fatal("SecretError text")
+	}
+}
+
 func TestWriteProfileSecretWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	batch := []byte("---barnacle-loadavg---\n0.50 0.25 0.10 2/100 1234\n---barnacle-stat---\ncpu  1 2 3 4\n---barnacle-meminfo---\nMemTotal: 1024 kB\n---barnacle-netdev---\nlo: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n---barnacle-df---\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 100 800 12% / password=nope\n")

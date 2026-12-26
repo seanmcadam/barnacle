@@ -349,3 +349,18 @@ func lookupSample(samples []model.Sample, name, extra string) (float64, bool) {
 func hasSeries(samples []model.Sample, name, extra string) bool {
 	return findSample(samples, name, extra) != -1
 }
+
+func TestCollectorNameAndIdentity(t *testing.T) {
+	host := signer(t)
+	slots := ssh.NewSlots()
+	col, err := ssh.New(ssh.Options{
+		Name: "pc", Address: "192.0.2.20", User: "barnacle", Profile: ssh.ProfileLinux,
+		Slots: slots, Runner: &fake.Runner{Key: host.PublicKey()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if col.Name() != "pc" || col.Identity() != "192.0.2.20" {
+		t.Fatalf("name %q identity %q", col.Name(), col.Identity())
+	}
+}

@@ -411,28 +411,6 @@ func hostnameCollector(t *testing.T, timeout time.Duration, resolve func(context
 	return col
 }
 
-func sampleValues(res collect.Result) map[string]float64 {
-	out := make(map[string]float64, len(res.Samples))
-	for _, sample := range res.Samples {
-		out[sample.Series.Name] = sample.Value
-	}
-	return out
-}
-
-func hasIP(res collect.Result, ip string) bool {
-	for _, sample := range res.Samples {
-		if sample.Series.Name != model.MetricTargetIP {
-			continue
-		}
-		for _, label := range sample.Series.Labels {
-			if label.Name == model.LabelIP && label.Value == ip {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func waitLookupCalls(t *testing.T, calls *atomic.Int32, n int32) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)

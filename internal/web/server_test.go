@@ -313,24 +313,6 @@ func tileByName(body, name string) string {
 	return rest[:j]
 }
 
-func tileByReason(body, reason string) string {
-	mark := `data-reason="` + reason + `"`
-	i := strings.Index(body, mark)
-	if i < 0 {
-		return ""
-	}
-	start := strings.LastIndex(body[:i], "<a ")
-	if start < 0 {
-		return ""
-	}
-	rest := body[start:]
-	j := strings.Index(rest, "</a>")
-	if j < 0 {
-		return rest
-	}
-	return rest[:j]
-}
-
 // wireNow is the clock in the requirements example.
 func wireNow() time.Time {
 	return time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
