@@ -126,6 +126,65 @@ func TestConfigRoundTripDoesNotAlias(t *testing.T) {
 	})
 }
 
+func TestCommitPublishesSavedConfig(t *testing.T) {
+	t.Run("config: a successful save publishes the prepared config without re-reading the file", func(t *testing.T) {
+		f := newFixture(t, time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC))
+		loc, err := timefmt.LoadZone("UTC")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "config.json")
+		if err := config.Save(path, f.cfg); err != nil {
+			t.Fatal(err)
+		}
+		var applied config.Config
+		srv, err := New(Options{
+			Store: f.store, Config: f.cfg, Clock: f.clk, Location: loc,
+			Auth: f.authn, ConfigPath: path,
+			Apply: func(_ context.Context, cfg config.Config) (ApplyResult, error) {
+				applied = cfg
+				return ApplyResult{}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.updateConfig(func(cfg *config.Config) error {
+			cfg.Timezone = "UTC"
+			cfg.Targets = append(cfg.Targets, config.Target{Name: "gw", Address: "192.0.2.1"})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := config.Unmarshal(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, err := config.Marshal(srv.config())
+		if err != nil {
+			t.Fatal(err)
+		}
+		disk, err := config.Marshal(loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hook, err := config.Marshal(applied)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(live) != string(disk) || string(live) != string(hook) {
+			t.Fatalf("live, disk, and apply diverged\nlive %s\ndisk %s\napply %s", live, disk, hook)
+		}
+		if len(srv.config().Targets) != 1 || srv.config().Targets[0].Name != "gw" {
+			t.Fatalf("published %+v", srv.config().Targets)
+		}
+	})
+}
+
 func TestCommitRollsBackWhenApplyFails(t *testing.T) {
 	f := newFixture(t, time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC))
 	loc, err := timefmt.LoadZone("UTC")

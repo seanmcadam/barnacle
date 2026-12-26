@@ -163,6 +163,27 @@ func TestTargetScan(t *testing.T) {
 		}
 	})
 
+	t.Run("scan: a hostname target opens the scan URL that uses its resolved IP", func(t *testing.T) {
+		f := scanFixture(t)
+		f.cfg.Targets[0].Address = "snmp.example"
+		f.resolve = func(_ context.Context, host string) (string, error) {
+			if host == "snmp.example" {
+				return "192.0.2.1", nil
+			}
+			return "", errors.New("no such host")
+		}
+		h := f.handler(t)
+		page := mustOK(t, h, "/device/gateway")
+		if !strings.Contains(page, `href="/device/192.0.2.1/scan"`) {
+			t.Fatalf("hostname target page missing resolved Scan URL\n%s", page)
+		}
+		body := mustOK(t, h, "/device/192.0.2.1/scan")
+		if !strings.Contains(body, "192.0.2.1") || !strings.Contains(body, `action="/device/192.0.2.1/scan"`) {
+			t.Fatalf("resolved IP scan page\n%s", body)
+		}
+		mustOK(t, h, "/device/192.0.2.1")
+	})
+
 	t.Run("scan: POST without CSRF is refused", func(t *testing.T) {
 		f := scanFixture(t)
 		h := f.handler(t)

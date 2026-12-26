@@ -55,6 +55,23 @@ func TestLogsPage(t *testing.T) {
 	}
 }
 
+func TestLogsUnnamedSNMPDevice(t *testing.T) {
+	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	f.cfg.Targets = []config.Target{{
+		Address: "192.0.2.9",
+		SNMP:    &config.SNMP{Interfaces: []config.Interface{{Name: "lo", Index: 1}}},
+	}}
+	body := mustOK(t, f.handler(t), "/logs")
+	links := between(body, `id="links"`, "</table>")
+	if !strings.Contains(links, "<td>192.0.2.9</td>") || !strings.Contains(links, "<td>lo</td>") {
+		t.Fatalf("unnamed SNMP device cell\n%s", links)
+	}
+	if strings.Contains(links, "<td></td>") {
+		t.Fatalf("blank device cell\n%s", links)
+	}
+}
+
 func TestLogsSlashInterface(t *testing.T) {
 	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
 	f := newFixture(t, now)

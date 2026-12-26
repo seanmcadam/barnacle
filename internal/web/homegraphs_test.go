@@ -494,6 +494,29 @@ func TestHomeGraphJS(t *testing.T) {
 		}
 	})
 
+	t.Run("graph: a query_range response with two series draws both lines", func(t *testing.T) {
+		one := spec
+		one.Series = []chartSeries{
+			{Label: "nas smart_temperature_celsius", Query: `smart_temperature_celsius{target="192.0.2.8"}`, Role: "avg"},
+		}
+		got := runGraphJS(t, node, one, "multi")
+		if !got.Drawn {
+			t.Fatalf("chart not drawn %+v", got)
+		}
+		if len(got.Labels) != 3 {
+			t.Fatalf("plotted series %+v", got.Labels)
+		}
+		if got.Labels[1] != "nas smart_temperature_celsius sda" || got.Labels[2] != "nas smart_temperature_celsius sdb" {
+			t.Fatalf("series labels %+v", got.Labels)
+		}
+		if len(got.Points) != 3 || len(got.Points[1]) != 2 || len(got.Points[2]) != 2 {
+			t.Fatalf("plotted values %+v", got.Points)
+		}
+		if got.Points[1][0] != 30 || got.Points[2][0] != 40 {
+			t.Fatalf("series values %+v", got.Points)
+		}
+	})
+
 	t.Run("graph: 6h queries a six-hour window and labels hour:minute ticks", func(t *testing.T) {
 		six := spec
 		six.Range = "6h"
@@ -536,6 +559,7 @@ type graphJSResult struct {
 	Queries            []string    `json:"queries"`
 	XMin               float64     `json:"xMin"`
 	XMax               float64     `json:"xMax"`
+	Points             [][]float64 `json:"points"`
 	Text               string      `json:"text"`
 	Note               string      `json:"note"`
 	HTML               string      `json:"html"`

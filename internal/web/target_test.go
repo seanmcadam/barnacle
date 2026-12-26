@@ -16,6 +16,7 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
+	"github.com/seanmcadam/barnacle/internal/timefmt"
 )
 
 func trapOn(f *fixture) {
@@ -300,35 +301,45 @@ func TestTargetPageSections(t *testing.T) {
 	t.Run("detail: hostname render does not wait on DNS", func(t *testing.T) {
 		f := newFixture(t, now)
 		f.cfg.Targets = []config.Target{{Name: "edge", Address: "edge.example", DownAfter: 1, UpAfter: 1}}
-		started := make(chan struct{})
 		f.resolve = func(ctx context.Context, address string) (string, error) {
-			close(started)
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
-			case <-time.After(3 * time.Second):
+			case <-time.After(time.Second):
 				return "192.0.2.77", nil
 			}
 		}
-		h := f.handler(t)
-		done := make(chan struct {
-			code int
-			body string
-		}, 1)
-		go func() {
-			code, body := get(t, h, "/device/edge")
-			done <- struct {
-				code int
-				body string
-			}{code, body}
-		}()
-		select {
-		case got := <-done:
-			if got.code != http.StatusOK || !strings.Contains(got.body, "edge") {
-				t.Fatalf("page %d\n%s", got.code, got.body)
+		f.sample(t, "edge", now, 0)
+		f.metric(t, "edge", model.MetricPingRTTAvg, now, 3.5)
+		loc, err := timefmt.LoadZone(f.cfg.Timezone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, err := New(Options{
+			Store: f.store, Config: f.cfg, Clock: f.clk, Location: loc, Auth: f.authn, Resolve: f.resolve,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := srv.Handler()
+		begin := time.Now()
+		code, body := get(t, h, "/device/edge")
+		if time.Since(begin) > 500*time.Millisecond {
+			t.Fatalf("target page waited on DNS for %s", time.Since(begin))
+		}
+		if code != http.StatusOK || !strings.Contains(body, "edge") {
+			t.Fatalf("page %d\n%s", code, body)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			body = mustOK(t, h, "/device/edge")
+			if strings.Contains(body, "3.5") && strings.Contains(body, "rtt avg") {
+				break
 			}
-		case <-time.After(500 * time.Millisecond):
-			t.Fatal("target page waited on DNS")
+			if time.Now().After(deadline) {
+				t.Fatalf("resolved hostname never showed ping samples\n%s", body)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	})
 

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/snmp"
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
@@ -96,8 +97,36 @@ func (s *Server) scanIdentity(target config.Target) (key, host string) {
 	return key, host
 }
 
+// pageScanIdentity is the scan key used while rendering a target page.
+// It uses the cached canonical IP and does not wait on DNS, matching
+// requirement 8.13. An unresolved hostname falls back to the address.
+func (s *Server) pageScanIdentity(target config.Target) (key, host string) {
+	key = s.pageKey(target.Address)
+	host = key
+	if host == "" {
+		host = strings.TrimSpace(target.Address)
+		key = host
+	}
+	return key, host
+}
+
+// lookupScanTarget finds the configured target for a scan URL.
+// Name, address, and a literal IP match the same way the target page
+// does. A hostname address is also matched by the resolved canonical
+// IP, because Scan links use that IP.
 func (s *Server) lookupScanTarget(name string) (config.Target, string, string, bool) {
 	target, ok := findConfiguredTarget(s.config(), name)
+	if !ok {
+		ip := collect.LiteralIdentity(name)
+		if ip != "" {
+			for _, candidate := range s.config().Targets {
+				if s.targetKey(candidate.Address) == ip {
+					target, ok = candidate, true
+					break
+				}
+			}
+		}
+	}
 	if !ok {
 		return config.Target{}, "", "", false
 	}

@@ -164,7 +164,7 @@ func (s *Server) allLinks(ctx context.Context) ([]namedLink, error) {
 			if err != nil {
 				return nil, err
 			}
-			rows = append(rows, namedLink{Device: target.Name, Name: iface.DisplayName(), State: state})
+			rows = append(rows, namedLink{Device: target.ScheduleName(), Name: iface.DisplayName(), State: state})
 		}
 	}
 	return rows, nil

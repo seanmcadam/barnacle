@@ -179,7 +179,7 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 	if addr == "" {
 		addr = strings.TrimSpace(target.Address)
 	}
-	scanKey, scanHost := s.scanIdentity(target)
+	scanKey, scanHost := s.pageScanIdentity(target)
 	view := targetView{
 		Title:          label,
 		Label:          label,
