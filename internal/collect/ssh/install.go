@@ -140,7 +140,7 @@ func Install(ctx context.Context, runner PasswordRunner, req InstallRequest) (re
 			sudo = specs[i].Sudo
 		}
 		if cmd.Err != nil {
-			detail := commandDetail(cmd, out, req.Password)
+			detail := commandDetail(cmd, out, req.Password, sudo)
 			if kind == installSudoers && keyOK {
 				result.SMARTSudo = detail
 				if result.SMARTSudo == "" {
@@ -313,12 +313,150 @@ func safeUser(user string) error {
 	return nil
 }
 
-func commandDetail(cmd CommandResult, out, password []byte) string {
-	detail := firstNonEmptyLine(string(out))
+func commandDetail(cmd CommandResult, out, password []byte, sudo bool) string {
+	text := string(out)
+	detail := firstMeaningfulLine(text)
 	if detail == "" && cmd.Err != nil {
-		detail = scrub(cmd.Err.Error(), password)
+		errText := scrub(cmd.Err.Error(), password)
+		detail = firstMeaningfulLine(errText)
+		if detail == "" {
+			detail = errText
+		}
 	}
-	return oneLine(detail)
+	if sudo || looksLikeSudoFailure(text) || looksLikeSudoFailure(detail) {
+		if summary := summarizeSudoFailure(text); summary != "" {
+			return oneLine(summary)
+		}
+		if summary := summarizeSudoFailure(detail); summary != "" {
+			return oneLine(summary)
+		}
+	}
+	return oneLine(stripSudoWrapper(detail))
+}
+
+func firstMeaningfulLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if line == "" || line == "***" {
+			continue
+		}
+		return line
+	}
+	return ""
+}
+
+func looksLikeSudoFailure(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.Contains(lower, "sudo:") ||
+		strings.Contains(lower, "sudoers") ||
+		strings.Contains(lower, "sorry, try again") ||
+		strings.Contains(lower, "incorrect password") ||
+		strings.Contains(lower, "not allowed to execute") ||
+		strings.Contains(lower, "not allowed to run sudo") ||
+		strings.Contains(lower, "a password is required")
+}
+
+func summarizeSudoFailure(s string) string {
+	lower := strings.ToLower(s)
+	switch {
+	case strings.Contains(lower, "is not in the sudoers file"):
+		return "user is not in the sudoers file"
+	case strings.Contains(lower, "is not allowed to execute"),
+		strings.Contains(lower, "is not allowed to run sudo"),
+		strings.Contains(lower, "not allowed to execute"):
+		return "user is not allowed to run sudo for this command"
+	case strings.Contains(lower, "a password is required"):
+		return "sudo: a password is required"
+	case strings.Contains(lower, "incorrect password"):
+		return firstMatchingLine(s, "incorrect password")
+	case strings.Contains(lower, "sorry, try again"):
+		return firstMatchingLine(s, "sorry, try again")
+	case hasSudoMessage(lower, "command not found"),
+		hasSudoMessage(lower, "not found"):
+		return "sudo: command not found"
+	default:
+		return ""
+	}
+}
+
+func hasSudoMessage(lower, msg string) bool {
+	needle := "sudo: " + msg
+	for {
+		i := strings.Index(lower, needle)
+		if i < 0 {
+			return false
+		}
+		if i == 0 || !isIdentByte(lower[i-1]) {
+			return true
+		}
+		lower = lower[i+1:]
+	}
+}
+
+func isIdentByte(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func firstMatchingLine(s, needle string) string {
+	needle = strings.ToLower(needle)
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if line == "" || line == "***" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(line), needle) {
+			return line
+		}
+	}
+	return ""
+}
+
+func stripSudoWrapper(s string) string {
+	if s == "" {
+		return s
+	}
+	lower := strings.ToLower(s)
+	cut := -1
+	for _, marker := range []string{"sh -c", "printf '%s'", "base64 -d"} {
+		if i := strings.Index(lower, marker); i >= 0 && (cut < 0 || i < cut) {
+			cut = i
+		}
+	}
+	if cut >= 0 {
+		s = s[:cut]
+	}
+	s = stripBase64Runs(s)
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.TrimRight(s, " \t'\"`/\\:;,")
+	return strings.TrimSpace(s)
+}
+
+func stripBase64Runs(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		j := i
+		for j < len(s) && isBase64Byte(s[j]) {
+			j++
+		}
+		if j-i >= 40 {
+			i = j
+			continue
+		}
+		if j > i {
+			b.WriteString(s[i:j])
+			i = j
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func isBase64Byte(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '='
 }
 
 func keyStatus(out []byte) string {
