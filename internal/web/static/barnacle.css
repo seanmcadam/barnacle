@@ -326,6 +326,7 @@ div.region.graph-card {
 .graph-info h2 { margin: 0 0 0.35rem; }
 .graph-info nav.ranges { margin: 0.15rem 0 0.4rem; }
 .graph-info form.renderer { display: inline-block; margin: 0.15rem 0.35rem 0.15rem 0; }
+.graph-info form.home-graph-disable { display: block; margin: 0.35rem 0 0; }
 .graph-plot .drawing, .graph-plot .chart, .graph-plot iframe.grafana {
   width: 100%;
   max-width: 100%;

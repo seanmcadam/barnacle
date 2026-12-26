@@ -49,6 +49,8 @@ printf '%s' "$page" | grep -q 'name="uplink" value="min"'
 printf '%s' "$page" | grep -q 'name="uplink" value="avg"'
 printf '%s' "$page" | grep -q 'name="uplink" value="max"'
 printf '%s' "$page" | grep -q 'name="uplink" value="loss"'
+printf '%s' "$page" | grep -q 'name="homeUplink"'
+printf '%s' "$page" | grep -q 'name="homeBandwidth"'
 printf '%s' "$page" | grep -q 'name="dependsOn"'
 printf '%s' "$page" | grep -q 'name="ping"'
 page="$(curl -fsS "http://${addr}/config?section=homegraphs")"

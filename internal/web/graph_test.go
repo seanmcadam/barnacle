@@ -37,7 +37,7 @@ func TestHomeGraphs(t *testing.T) {
 		f.cfg.Targets[0].UplinkMetrics = []string{"min", "avg", "max", "loss"}
 		f.target("pi", "192.0.2.2")
 		body := mustOK(t, f.handler(t), "/")
-		uplink := between(body, `id="uplink"`, `</section>`)
+		uplink := between(body, `id="uplink-gw"`, `</section>`)
 		plain := html.UnescapeString(uplink)
 		for _, part := range []string{"gw min", "gw avg", "gw max", "gw loss", `"target":"gw"`, "192.0.2.1"} {
 			if !strings.Contains(plain, part) && !strings.Contains(uplink, part) {
@@ -65,7 +65,7 @@ func TestHomeGraphs(t *testing.T) {
 			Interfaces: []config.Interface{{Name: "eth0", Metrics: []string{"in", "out"}}},
 		}
 		body := mustOK(t, f.handler(t), "/")
-		band := between(body, `id="bandwidth"`, `</section>`)
+		band := between(body, `id="bandwidth-router"`, `</section>`)
 		plain := html.UnescapeString(band)
 		for _, part := range []string{"router eth0 in", "router eth0 out", `interface="eth0"`, `"role":"in"`, `"role":"out"`, "192.0.2.10"} {
 			if !strings.Contains(plain, part) && !strings.Contains(band, part) {
@@ -78,20 +78,18 @@ func TestHomeGraphs(t *testing.T) {
 		if strings.Contains(band, `target=&#34;router&#34;`) {
 			t.Fatalf("bandwidth query still uses the config name\n%s", band)
 		}
-		uplink := between(body, `id="uplink"`, `</section>`)
-		if strings.Contains(uplink, "eth0") {
-			t.Fatalf("interface leaked into uplink\n%s", uplink)
+		if strings.Contains(body, `id="uplink-router"`) {
+			t.Fatalf("router has no uplink series but drew an uplink graph\n%s", body)
 		}
 	})
 
 	t.Run("home: each graph's time range is the range the page was given", func(t *testing.T) {
-		f := newFixture(t, now)
-		f.target("gw", "192.0.2.1")
+		f := graphFixture(t, now)
 		body := mustOK(t, f.handler(t), "/?range=7d")
 		if strings.Count(body, `data-range="7d"`) != 2 {
 			t.Fatalf("ranges\n%s", body)
 		}
-		for _, id := range []string{"uplink", "bandwidth"} {
+		for _, id := range []string{"uplink-gw", "bandwidth-router"} {
 			section := between(body, `id="`+id+`"`, `</section>`)
 			if strings.Contains(section, `<p class="range">`) {
 				t.Fatalf("%s kept the right-side range\n%s", id, section)
@@ -108,7 +106,7 @@ func TestHomeGraphs(t *testing.T) {
 		if strings.Count(six, `data-range="6h"`) != 2 {
 			t.Fatalf("6h ranges\n%s", six)
 		}
-		for _, id := range []string{"uplink", "bandwidth"} {
+		for _, id := range []string{"uplink-gw", "bandwidth-router"} {
 			section := between(six, `id="`+id+`"`, `</section>`)
 			if strings.Contains(section, `<p class="range">`) {
 				t.Fatalf("%s kept the right-side range\n%s", id, section)
@@ -124,7 +122,7 @@ func TestHomeGraphs(t *testing.T) {
 		if !strings.Contains(home, `data-range="1d"`) {
 			t.Fatal("default range is not 1d")
 		}
-		uplink := between(home, `id="uplink"`, `</section>`)
+		uplink := between(home, `id="uplink-gw"`, `</section>`)
 		sixAt := strings.Index(uplink, `href="/?range=6h"`)
 		dayAt := strings.Index(uplink, `href="/?range=1d"`)
 		if sixAt < 0 || dayAt < 0 || sixAt > dayAt {
@@ -220,7 +218,7 @@ func TestRendererSession(t *testing.T) {
 		req.AddCookie(cookie[0])
 		body := mustOKReq(t, h, req)
 		if !strings.Contains(body, `data-renderer="grafana"`) || !strings.Contains(body, "/d-solo/") {
-			t.Fatalf("home did not render grafana\n%s", between(body, `id="uplink"`, `</section>`))
+			t.Fatalf("home did not render grafana\n%s", between(body, `id="uplink-gw"`, `</section>`))
 		}
 		detail := httptest.NewRequest(http.MethodGet, "/graph/uplink", nil)
 		detail.AddCookie(cookie[0])
@@ -325,7 +323,7 @@ func TestSaveSelection(t *testing.T) {
 		t.Fatalf("status %d", res.StatusCode)
 	}
 	body := mustOK(t, h, "/")
-	uplink := between(body, `id="uplink"`, `</section>`)
+	uplink := between(body, `id="uplink-gw"`, `</section>`)
 	if !strings.Contains(uplink, "gw avg") || !strings.Contains(uplink, "gw loss") || strings.Contains(uplink, "gw min") {
 		t.Fatalf("selection\n%s", uplink)
 	}
@@ -440,7 +438,7 @@ func TestGraphUncheckedSelection(t *testing.T) {
 			t.Fatalf("snmp dropped %+v", target.SNMP)
 		}
 		body := mustOK(t, h, "/")
-		uplink := between(body, `id="uplink"`, `</section>`)
+		uplink := between(body, `id="uplink-gw"`, `</section>`)
 		if !strings.Contains(uplink, "gw avg") || !strings.Contains(uplink, "gw loss") || strings.Contains(uplink, "gw min") {
 			t.Fatalf("series\n%s", uplink)
 		}
@@ -464,9 +462,8 @@ func TestGraphUncheckedSelection(t *testing.T) {
 			t.Fatalf("stored %v", saved.Targets[0].UplinkMetrics)
 		}
 		body := mustOK(t, h, "/")
-		uplink := between(body, `id="uplink"`, `</section>`)
-		if strings.Contains(uplink, "gw min") || strings.Contains(uplink, "gw avg") {
-			t.Fatalf("status target was drawn\n%s", uplink)
+		if strings.Contains(body, `id="uplink-gw"`) || strings.Contains(body, "gw min") || strings.Contains(body, "gw avg") {
+			t.Fatalf("status target was drawn\n%s", body)
 		}
 	})
 

@@ -80,13 +80,21 @@ if [ -z "$header_at" ] || [ -z "$main_at" ] || [ "$header_at" -ge "$main_at" ]; 
   printf '%s\n' "$home" >&2
   exit 1
 fi
-for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'data-schedule=' 'src="/static/reorder.js"' 'blackhole' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'href="https://github.com/seanmcadam/barnacle"' 'id="uplink"' 'id="bandwidth"'; do
+for part in 'class="light ' 'class="light light-red" href="/device/192.0.2.1"' 'data-reason="down"' 'data-schedule=' 'src="/static/reorder.js"' 'blackhole' 'id="status"' 'id="menu"' 'src="/static/tug-banner.jpg"' 'href="https://github.com/seanmcadam/barnacle"'; do
   if ! printf '%s\n' "$home" | grep -q -F "$part"; then
     echo "home page missing $part" >&2
     printf '%s\n' "$home" >&2
     exit 1
   fi
 done
+if printf '%s\n' "$home" | grep -q -F 'id="uplink"' \
+  || printf '%s\n' "$home" | grep -q -F 'id="bandwidth"' \
+  || printf '%s\n' "$home" | grep -q 'id="uplink-' \
+  || printf '%s\n' "$home" | grep -q 'id="bandwidth-'; then
+  echo "home page drew graphs for status-only targets" >&2
+  printf '%s\n' "$home" >&2
+  exit 1
+fi
 need_header() {
   page=$1
   label=$2
@@ -176,9 +184,10 @@ if printf '%s\n' "$resolver" | grep -q 'id="section-ping"'; then
   exit 1
 fi
 
-# With no homeGraphs groups, the homepage keeps the uplink and
-# bandwidth graphs. Saving groups replaces those graphs. A visit
-# group stays in the URL and is not written back to config.
+# With no homeGraphs groups, the homepage draws per-target uplink and
+# bandwidth graphs when a target is Display graph. Saving groups
+# replaces those graphs. A visit group stays in the URL and is not
+# written back to config.
 cookie="$(mktemp)"
 cfgpage="$(curl -fsS -c "$cookie" -b "$cookie" "http://${addr}/config")"
 csrf="$(printf '%s\n' "$cfgpage" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -n 1)"
@@ -209,7 +218,9 @@ need "$grouped" 'Answer latency' 'selected group title'
 need "$grouped" 'up ping_rtt_avg_ms' 'group series legend'
 need "$grouped" 'data-renderer="native"' 'native group renderer'
 need "$grouped" 'id="lights"' 'lights stay above groups'
-if printf '%s\n' "$grouped" | grep -q 'id="uplink"'; then
+if printf '%s\n' "$grouped" | grep -q -F 'id="uplink"' \
+  || printf '%s\n' "$grouped" | grep -q 'id="uplink-' \
+  || printf '%s\n' "$grouped" | grep -q 'id="bandwidth-'; then
   echo "legacy uplink graph stayed after homeGraphs were saved" >&2
   printf '%s\n' "$grouped" >&2
   rm -f "$cookie"

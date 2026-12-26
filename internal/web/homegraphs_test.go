@@ -40,7 +40,7 @@ func TestHomeGraphGroups(t *testing.T) {
 			}
 			prev = i
 		}
-		if strings.Contains(body, `id="uplink"`) || strings.Contains(body, `id="bandwidth"`) {
+		if strings.Contains(body, `id="uplink-`) || strings.Contains(body, `id="bandwidth-`) || strings.Contains(body, `id="uplink"`) || strings.Contains(body, `id="bandwidth"`) {
 			t.Fatalf("legacy graphs still shown\n%s", body)
 		}
 		if strings.Index(body, `id="home-graphs"`) < strings.Index(body, `id="lights"`) {
@@ -167,15 +167,15 @@ func TestHomeGraphGroups(t *testing.T) {
 		f.cfg.Targets[0].Display = config.DisplayGraph
 		f.cfg.Targets[0].UplinkMetrics = []string{"avg"}
 		body := mustOK(t, f.handler(t), "/")
-		if !strings.Contains(body, `id="uplink"`) || !strings.Contains(body, `id="bandwidth"`) {
-			t.Fatalf("legacy graphs missing\n%s", body)
+		if !strings.Contains(body, `id="uplink-gw"`) {
+			t.Fatalf("per-target graphs missing\n%s", body)
 		}
 		if strings.Contains(body, `id="home-graphs"`) {
 			t.Fatalf("group graphs shown with no groups\n%s", body)
 		}
 		f.cfg.HomeGraphs = &config.HomeGraphs{Groups: []config.HomeGraphGroup{}}
 		body = mustOK(t, f.handler(t), "/")
-		if !strings.Contains(body, `id="uplink"`) || strings.Contains(body, `id="home-graphs"`) {
+		if !strings.Contains(body, `id="uplink-gw"`) || strings.Contains(body, `id="home-graphs"`) {
 			t.Fatalf("empty groups replaced graphs\n%s", body)
 		}
 	})

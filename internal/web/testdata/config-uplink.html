@@ -61,6 +61,13 @@
 <label><input type="checkbox" name="uplink" value="loss" checked> loss</label>
 
 </fieldset>
+<fieldset>
+<legend>Homepage graphs</legend>
+<p>Each enabled graph is drawn on its own for this target when Display is graph. Unchecking a box hides that graph on the home page. Existing configs with these boxes omitted keep both graphs on.</p>
+<input type="hidden" name="homeGraphsSet" value="1">
+<label><input type="checkbox" name="homeUplink" value="1" checked> Home uplink latency graph</label>
+<label><input type="checkbox" name="homeBandwidth" value="1" checked> Home interface bandwidth graph</label>
+</fieldset>
 <label>Down after <input name="downAfter" value="3" inputmode="numeric"></label>
 <label>Up after <input name="upAfter" value="2" inputmode="numeric"></label>
 <label>Latency warn <input name="latencyWarn" value="50"></label>

@@ -1,5 +1,5 @@
 {{define "band"}}
-<section class="graph" id="{{.Kind}}" data-renderer="{{.Renderer}}" data-range="{{.Range}}">
+<section class="graph" id="{{if .ID}}{{.ID}}{{else}}{{.Kind}}{{end}}" data-renderer="{{.Renderer}}" data-range="{{.Range}}">
 <div class="region graph-card">
 <div class="graph-info">
 <a class="title" href="{{.Href}}"><h2>{{.Title}}</h2></a>
@@ -11,6 +11,16 @@
 <a href="{{.Self}}?range=1y"{{if eq .Range "1y"}} class="on" aria-current="true"{{end}}>1y</a>
 </nav>
 {{template "toggle" .}}
+{{if .DisableHref}}
+<form class="disable-check home-graph-disable" method="post" action="{{.DisableHref}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="next" value="{{.Next}}">
+<input type="hidden" name="kind" value="{{.DisableKind}}">
+<input type="hidden" name="disabled" value="0">
+<label><input type="checkbox" name="disabled" value="1"> Disable</label>
+<button type="submit">Save</button>
+</form>
+{{end}}
 </div>
 <div class="graph-plot">
 {{if .Series}}

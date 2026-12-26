@@ -129,11 +129,13 @@ func TestSchedulerFeedsHome(t *testing.T) {
 		"light-red",
 		"blackhole",
 		"alerts 1",
-		"No series yet.",
 	} {
 		if !strings.Contains(home, part) {
 			t.Fatalf("home missing %q\n%s", part, home)
 		}
+	}
+	if strings.Contains(home, `id="uplink-`) || strings.Contains(home, `id="bandwidth-`) {
+		t.Fatalf("status targets drew home graphs\n%s", home)
 	}
 	detail := getPage(t, srv.Handler(), "/device/blackhole")
 	for _, part := range []string{"2026 12 10 (Thu) 17:16:05", ">open<", "start", "end", "duration"} {

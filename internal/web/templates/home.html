@@ -50,8 +50,9 @@
 {{end}}
 </section>
 {{- else}}
-{{template "band" .Uplink}}
-{{template "band" .Bandwidth}}
+{{range .TargetGraphs}}
+{{template "band" .}}
+{{end}}
 {{end -}}
 {{if .Charts}}{{template "charts" .}}{{end}}
 </main>

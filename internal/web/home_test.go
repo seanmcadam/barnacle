@@ -120,20 +120,30 @@ func TestHome(t *testing.T) {
 	})
 
 	t.Run("home: regions follow header, lights, uplink graph, bandwidth graph", func(t *testing.T) {
-		_, h := wireframe(t)
-		body := mustOK(t, h, "/")
+		now := wireNow()
+		f := newFixture(t, now)
+		f.cfg.StoragePath = "/data"
+		f.target("router", "192.0.2.10")
+		f.cfg.Targets[0].Display = config.DisplayGraph
+		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkAvg, config.UplinkLoss}
+		f.cfg.Targets[0].SNMP = &config.SNMP{
+			Port: 161, Version: "2c", Community: "public", Timeout: "2s", Retries: 1,
+			Interfaces: []config.Interface{{Name: "eth0", Metrics: []string{"in", "out"}}},
+		}
+		f.sample(t, "router", now, 0)
+		body := mustOK(t, f.handler(t), "/")
 		prev := -1
-		for _, id := range []string{"status", "menu", "lights", "uplink", "bandwidth"} {
+		for _, id := range []string{"status", "menu", "lights", "uplink-router", "bandwidth-router"} {
 			i := strings.Index(body, `id="`+id+`"`)
 			if i < 0 || i <= prev {
 				t.Fatalf("region %s at %d after %d", id, i, prev)
 			}
 			prev = i
 		}
-		uplink := between(body, `id="uplink"`, `</section>`)
-		bandwidth := between(body, `id="bandwidth"`, `</section>`)
+		uplink := between(body, `id="uplink-router"`, `</section>`)
+		bandwidth := between(body, `id="bandwidth-router"`, `</section>`)
 		for _, section := range []string{uplink, bandwidth} {
-			if !strings.Contains(section, "No series yet.") || strings.Contains(section, "<svg") || strings.Contains(section, `class="series"`) {
+			if strings.Contains(section, `class="series"`) {
 				t.Fatalf("graph region %s", section)
 			}
 			if !strings.Contains(section, `class="region graph-card"`) || !strings.Contains(section, `class="graph-info"`) || !strings.Contains(section, `class="graph-plot"`) {
@@ -142,8 +152,11 @@ func TestHome(t *testing.T) {
 			if strings.Contains(section, `<p class="range">`) {
 				t.Fatalf("right-side range stayed\n%s", section)
 			}
+			if !strings.Contains(section, `class="disable-check home-graph-disable"`) {
+				t.Fatalf("disable control missing\n%s", section)
+			}
 		}
-		if !strings.Contains(uplink, "Uplink latency") || !strings.Contains(bandwidth, "Interface bandwidth") {
+		if !strings.Contains(uplink, "router uplink latency") || !strings.Contains(bandwidth, "router interface bandwidth") {
 			t.Fatal("graph titles")
 		}
 		if !strings.Contains(uplink, `href="/?range=1d" class="on" aria-current="true"`) {
@@ -237,7 +250,7 @@ func TestHome(t *testing.T) {
 		if !strings.Contains(ol, `href="/status"`) {
 			t.Fatalf("status %s", ol)
 		}
-		for _, href := range []string{"/graph/uplink", "/graph/bandwidth", "/device/192.0.2.10", "/device/192.0.2.11", "/device/192.0.2.12"} {
+		for _, href := range []string{"/device/192.0.2.10", "/device/192.0.2.11", "/device/192.0.2.12"} {
 			if !strings.Contains(body, `href="`+href+`"`) {
 				t.Fatalf("missing %s", href)
 			}
@@ -274,11 +287,12 @@ func TestHome(t *testing.T) {
 		if !strings.Contains(light, "router") || strings.Contains(body, `id="devices"`) {
 			t.Fatalf("light %s", light)
 		}
-		uplink := between(body, `id="uplink"`, `</section>`)
-		bandwidth := between(body, `id="bandwidth"`, `</section>`)
+		if strings.Contains(body, `id="uplink-`) || strings.Contains(body, `id="bandwidth-`) {
+			t.Fatalf("status targets drew home graphs\n%s", body)
+		}
 		for _, name := range []string{"router", "pi", "nas"} {
-			if strings.Contains(uplink, name) || strings.Contains(bandwidth, name) {
-				t.Fatalf("%s leaked into a graph\n%s\n%s", name, uplink, bandwidth)
+			if strings.Contains(body, name+" uplink latency") || strings.Contains(body, name+" interface bandwidth") {
+				t.Fatalf("%s leaked into a graph\n%s", name, body)
 			}
 		}
 	})

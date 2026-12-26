@@ -338,7 +338,7 @@ func TestInterfacePage(t *testing.T) {
 			Interfaces: []config.Interface{{Name: "eth0", Metrics: []string{"in", "out"}}},
 		}
 		body := mustOK(t, f.handler(t), "/")
-		band := between(body, `id="bandwidth"`, `</section>`)
+		band := between(body, `id="bandwidth-router"`, `</section>`)
 		plain := html.UnescapeString(band)
 		for _, part := range []string{"router eth0 in", "router eth0 out", `interface="eth0"`, `"role":"in"`, `"role":"out"`} {
 			if !strings.Contains(plain, part) && !strings.Contains(band, part) {

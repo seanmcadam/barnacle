@@ -309,13 +309,15 @@ other target field unchanged.
 | `name` | string | omitted | valid target name when set | Display name. When omitted, the address is the name used by `/device` URLs, the scheduler, and logs. |
 | `address` | string | required | literal IP, or RFC 1123 hostname such as `switch250` or `router.local`; at most 253 bytes | Host or IP of the unit. Not rewritten to canonical form. Invalid IP-shaped strings such as `999.1.1.1` are rejected. |
 | `dependsOn` | string | omitted | empty, or a literal IP of another pinged target | Upstream parent. Canonicalized on load. While that parent is down, this target is not checked. A disabled parent is skipped and the next enabled ancestor is used. |
-| `display` | string | default `"status"` | `"status"` or `"graph"` | `status` is a traffic light only. `graph` also draws saved metrics on the matching home graph when no `homeGraphs` groups exist. |
+| `display` | string | default `"status"` | `"status"` or `"graph"` | `status` is a traffic light only. `graph` also draws saved metrics on that target's own home graphs when no `homeGraphs` groups exist. |
 | `downAfter` | integer | default `3` (`0` is treated as omitted) | 1–100 | Consecutive failures before the target is down. |
 | `upAfter` | integer | default `2` (`0` is treated as omitted) | 1–100 | Consecutive successes before the target is up. |
 | `latency` | object | omitted means no latency alert | see [threshold](#threshold) | Higher-is-worse threshold on average ping RTT, in milliseconds. |
 | `loss` | object | omitted means no loss alert | see [threshold](#threshold) | Higher-is-worse threshold on ping loss percent. |
 | `unreachable` | object | omitted means no unreachable alert | see [threshold](#threshold) | Higher-is-worse threshold on the unreachable sample (`0` answered, `1` did not). |
-| `uplinkMetrics` | array of strings | default `[]`; load fills `["min","avg","max","loss"]` when `display` is `graph`, SNMP is omitted, and this field is omitted or `null` | unique values from `min`, `avg`, `max`, `loss` | Series drawn on the uplink graph when `display` is `graph`. A `/config` save or probe apply with Display graph and no metric checked writes `["avg","loss"]`. |
+| `uplinkMetrics` | array of strings | default `[]`; load fills `["min","avg","max","loss"]` when `display` is `graph`, SNMP is omitted, and this field is omitted or `null` | unique values from `min`, `avg`, `max`, `loss` | Series drawn on that target's uplink latency graph when `display` is `graph`. A `/config` save or probe apply with Display graph and no metric checked writes `["avg","loss"]`. |
+| `homeUplink` | boolean | omitted or `null` means on | `true` or `false` | When false, the homepage hides this target's uplink latency graph. Omitted on existing files, which keeps the graph on. `/` and `/config` write `false` to hide it and omit the field to show it. |
+| `homeBandwidth` | boolean | omitted or `null` means on | `true` or `false` | When false, the homepage hides this target's interface bandwidth graph. Omitted on existing files, which keeps the graph on. `/` and `/config` write `false` to hide it and omit the field to show it. |
 | `snmp` | object | omitted means no SNMP | see [snmp](#snmp) | SNMP agent on this address. |
 | `ssh` | object | omitted means no SSH | see [ssh](#ssh) | Agentless SSH collection for this PC. |
 | `ping` | boolean | omitted or `null` means ping | `true` or `false` | Whether fping runs. `false` stores a unit that is not pinged, including a DNS or HTTP check with no ping target. |
@@ -536,9 +538,10 @@ a higher number is less severe and does not fire.
 
 ## homeGraphs
 
-An absent block is valid. With no groups, the homepage draws the
-uplink and bandwidth graphs. With groups, the selected group replaces
-those graphs.
+An absent block is valid. With no groups, the homepage draws one
+uplink latency graph and one interface bandwidth graph per target
+that has those series and has not turned that graph off. With groups,
+the selected group replaces those graphs.
 
 Groups are ordered by `order`, then file order for ties. `order` does
 not have to be unique. Empty `selectedGroup` means the first group

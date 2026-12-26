@@ -60,13 +60,21 @@ if [ "$code" != "200" ]; then
   cat "$home" >&2
   exit 1
 fi
-for part in 'id="lights"' 'id="status"' 'id="uplink"' 'id="bandwidth"' 'light-red' 'data-reason="down"' 'blackhole' 'No series yet.'; do
+for part in 'id="lights"' 'id="status"' 'light-red' 'data-reason="down"' 'blackhole'; do
   if ! grep -q -F "$part" "$home"; then
     echo "home page missing $part" >&2
     cat "$home" >&2
     exit 1
   fi
 done
+# This fixture has no Display graph targets, so the homepage draws no
+# per-target uplink or bandwidth graphs.
+if grep -q -F 'id="uplink"' "$home" || grep -q -F 'id="bandwidth"' "$home" \
+  || grep -q 'id="uplink-' "$home" || grep -q 'id="bandwidth-' "$home"; then
+  echo "home page drew graphs for status-only targets" >&2
+  cat "$home" >&2
+  exit 1
+fi
 rm -f "$home"
 
 # A couple more polls so a slow DNS start does not leave the answering

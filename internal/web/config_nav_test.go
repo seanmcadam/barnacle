@@ -224,7 +224,7 @@ func TestConfigHomeGraphPick(t *testing.T) {
 		if !strings.Contains(home, `id="home-graphs"`) || !strings.Contains(home, "Latency avg") || !strings.Contains(home, "eth0 bandwidth in") {
 			t.Fatalf("home missing graphs\n%s", home)
 		}
-		if strings.Contains(home, `id="uplink"`) {
+		if strings.Contains(home, `id="uplink-`) || strings.Contains(home, `id="uplink"`) {
 			t.Fatalf("legacy graphs stayed\n%s", home)
 		}
 
@@ -254,8 +254,8 @@ func TestConfigHomeGraphPick(t *testing.T) {
 			t.Fatalf("cleared homeGraphs %+v", saved.HomeGraphs)
 		}
 		home = string(readBody(t, editorGet(t, h, "/")))
-		if !strings.Contains(home, `id="uplink"`) {
-			t.Fatalf("legacy graphs did not return\n%s", home)
+		if strings.Contains(home, `id="home-graphs"`) {
+			t.Fatalf("group graphs stayed after clear\n%s", home)
 		}
 
 		on := postFormCookie(t, h, "/config/homegraphs/target", token, url.Values{

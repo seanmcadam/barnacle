@@ -46,18 +46,21 @@ type seriesView struct {
 }
 
 type graphView struct {
-	Kind       string
-	Title      string
-	Href       string
-	Self       string
-	Range      string
-	Renderer   string
-	Other      string
-	OtherLabel string
-	Next       string
-	CSRF       string
-	Series     []seriesView
-	Drawing    template.HTML
+	Kind        string
+	ID          string
+	Title       string
+	Href        string
+	Self        string
+	Range       string
+	Renderer    string
+	Other       string
+	OtherLabel  string
+	Next        string
+	CSRF        string
+	Series      []seriesView
+	Drawing     template.HTML
+	DisableHref string
+	DisableKind string
 }
 
 type choiceView struct {
@@ -113,6 +116,7 @@ func (s *Server) oneBand(r *http.Request, kind, title, href, self, span, rendere
 	choice := sessionOrDefault(r, cfg.GraphRenderer)
 	return graphView{
 		Kind:       kind,
+		ID:         kind,
 		Title:      title,
 		Href:       href,
 		Self:       self,
@@ -124,6 +128,65 @@ func (s *Server) oneBand(r *http.Request, kind, title, href, self, span, rendere
 		Series:     series,
 		Drawing:    draw(kind, title, span, renderer, cfg.Grafana, series),
 	}
+}
+
+// homeTargetGraphs draws one uplink latency graph and one interface
+// bandwidth graph per target that has those series. A target whose
+// homeUplink or homeBandwidth flag is false is omitted.
+func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []graphView, note string, charts bool) {
+	span := pageRange(r)
+	renderer, note := s.effective(r, cfg)
+	uplinkAll := uplinkSeries(cfg, s.targetKey)
+	bandwidthAll := bandwidthSeries(cfg, s.targetKey)
+	for _, target := range cfg.Targets {
+		name := target.ScheduleName()
+		href := homeGraphHref(s, target)
+		if target.HomeUplinkOn() {
+			series := seriesForTarget(uplinkAll, name)
+			if len(series) > 0 {
+				graph := s.oneBand(r, "uplink", name+" uplink latency", "/graph/uplink", "/", span, renderer, cfg, series)
+				graph.ID = "uplink-" + name
+				graph.DisableHref = href + "/home-graph"
+				graph.DisableKind = "uplink"
+				graphs = append(graphs, graph)
+				if len(graph.Series) > 0 {
+					charts = charts || renderer == config.RendererNative
+				}
+			}
+		}
+		if target.HomeBandwidthOn() {
+			series := seriesForTarget(bandwidthAll, name)
+			if len(series) > 0 {
+				graph := s.oneBand(r, "bandwidth", name+" interface bandwidth", "/graph/bandwidth", "/", span, renderer, cfg, series)
+				graph.ID = "bandwidth-" + name
+				graph.DisableHref = href + "/home-graph"
+				graph.DisableKind = "bandwidth"
+				graphs = append(graphs, graph)
+				if len(graph.Series) > 0 {
+					charts = charts || renderer == config.RendererNative
+				}
+			}
+		}
+	}
+	return graphs, note, charts
+}
+
+func homeGraphHref(s *Server, target config.Target) string {
+	href := "/device/" + target.ScheduleName()
+	if key := s.pageKey(target.Address); key != "" {
+		href = "/device/" + key
+	}
+	return href
+}
+
+func seriesForTarget(series []seriesView, name string) []seriesView {
+	var out []seriesView
+	for _, item := range series {
+		if item.Target == name {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func (s *Server) bandForRequest(r *http.Request, cfg config.Config, kind, title string, series []seriesView) graphView {
