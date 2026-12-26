@@ -165,18 +165,24 @@ the samples that fell in the bucket (6.1).
 
 `internal/web` reads `Store` and renders the pages (8.10). Every HTML
 page starts with the same header: the status bar (clock from
-`internal/timefmt`, alert count, ephemeral or persistent storage,
-collector health, and spare room on that line), the menu, and the
-linked tug banner. The home page then draws one traffic light per
-target, host and Starlink tiles, and the homepage graphs. Light
-colors follow requirement 8.10. Warn and critical stay on the detail
-page and in alerts (8.11). A light, a tile, the status bar, and each
-graph link to a detail page.
+`internal/timefmt` and the build version as plain text, then alert
+count, ephemeral or persistent storage, collector health, and spare
+room on that line), the menu, and the linked tug banner. Status items
+other than the date and version link to `/status`. The home page then
+draws one traffic light per target, host and Starlink tiles, and the
+homepage graphs. With no `homeGraphs` groups those graphs are one
+uplink latency card and one interface bandwidth card per target that
+has those series. Each card shows the target IP under the title.
+Light colors follow requirement 8.10. Warn and critical stay on the
+detail page and in alerts (8.11). A light, a tile, and each graph
+title link to a detail page.
 
-Which series the two graphs show is config written by the same handlers
-(8.6, 8.7). Drawing goes through a `Renderer` (8.12). `native` builds
-charts in the page (for example uPlot) from the Prometheus handler,
-which reads `Store`. `grafana` emits `d-solo` iframe URLs. The browser
+Which series the home graphs show is config written by the same
+handlers (8.6, 8.7). Drawing goes through a `Renderer` (8.12).
+`native` builds charts in the page (for example uPlot) from the
+Prometheus handler, which reads `Store`. Each uPlot legend marker is
+a checkbox filled with that series' stroke color. `grafana` emits
+`d-solo` iframe URLs. The browser
 loads those from Grafana, and Grafana reads the same Prometheus
 handler. Collectors still only write to `Store`. Grafana's own
 dashboards (8.4) stay as well.

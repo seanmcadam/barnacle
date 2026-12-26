@@ -12,13 +12,16 @@ carry `target="<canonical-ip>"`. DNS and HTTP series also carry
 `check`. `/device/<canonical-ip>` is the canonical page;
 `/device/<name>` still opens it. Every web page starts with the
 shared header: the status bar, the menu, and the linked tug banner.
-The home page then draws one traffic light per target, host and
+The date and version on that status bar are plain text. The home
+page then draws one traffic light per target, host and
 Starlink tiles under Barnacle Host and Starlink(s), and the homepage
 graphs (requirement 8.10). Lights follow `targets` order and can be
 rearranged by drag and drop. With no `homeGraphs` groups those graphs
 are one uplink latency graph and one interface bandwidth graph per
-target that has those series. Those graph boxes can be rearranged
-by drag and drop. Light colors follow the rules
+target that has those series. Each card shows the target IP under
+the title, and each card and the page itself have a 6h/1d/7d/30d/1y
+range picker. Those graph boxes can be rearranged
+by drag and drop, and each has a Disable checkbox. Light colors follow the rules
 settled in O2-3. Detail pages and alerts still use warn and critical
 (8.11).
 
@@ -129,11 +132,14 @@ webpage display and the configuration files that lead to it.
 Webpage display:
 
 The homepage starts with a header: the status bar, the menu on the
-line below it, and the tug banner. The banner links to the GitHub
+line below it, and the tug banner. The date and version on that
+status bar are plain text. The banner links to the GitHub
 repository. One traffic light per target follows. Host stats
 and Starlink dishes stay tiles. When `homeGraphs` has no groups,
 each target with uplink or interface series gets its own latency
-and bandwidth graphs below the lights. When groups are configured,
+and bandwidth graphs below the lights. Each card shows the target
+IP under the title. A page-level range picker and a per-card picker
+choose 6h, 1d, 7d, 30d, or 1y. When groups are configured,
 the selected group replaces those graphs.
 
 Graph configuration lives in the pretty-printed JSON config file:

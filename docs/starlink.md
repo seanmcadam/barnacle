@@ -75,6 +75,7 @@ treated as a dish reboot and the buffer is stored again.
 The device detail page shows Starlink metrics, firmware and location,
 dish-reported outages, and the obstruction map from
 `/device/<name>/obstruction.png`. The dish name is the path key.
+`address` and `sourceIp` are edited on `/config` under Starlink.
 
 Dish outage `start_timestamp_ns` is nanoseconds since the GPS epoch
 (`1980-01-06T00:00:00Z`). Barnacle converts that value to UTC, including

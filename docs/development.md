@@ -60,7 +60,9 @@ per-IP shape. Two entries with the same canonical IP are rejected.
 Hostnames are not looked up while the file is loaded.
 
 Every web UI page starts with the same header: the status bar, the menu
-on the line below it, and the tug banner on the right. The banner links
+on the line below it, and the tug banner on the right. The first status
+item is the date, time, and version as plain text. Alert count, storage
+mode, and collector health link to `/status`. The banner links
 to the Barnacle GitHub repository. The shell favicon is `/favicon.ico`
 and `/static/favicon.png`. One traffic light per target entry
 follows, in `targets` array order. Drag a light to rearrange those
@@ -75,15 +77,22 @@ target is yellow. A current SNMP failure yellows a reachable target
 and names the interface or says SNMP is not answering. Host stats and Starlink dishes stay tiles under the heading
 Barnacle Host and Starlink(s). A
 light opens the target page. Each configured SNMP interface on that
-page links to its bandwidth and error graphs. With no `homeGraphs`
+page links to its bandwidth and error graphs. The web UI shows an
+interface `label` when one is set. With no `homeGraphs`
 groups, the homepage draws a separate uplink latency graph and a
 separate interface bandwidth graph for each target that has those
-series. Drag a graph box to rearrange those graphs; the browser
+series. Each of those cards shows the target IP under the title. A
+page-level range picker sets 6h, 1d, 7d, 30d, or 1y for every graph;
+each card also has its own picker. Drag a graph box to rearrange those
+graphs; the browser
 posts `POST /home-graphs/order` with a CSRF token, and the new
 order is saved as `homeGraphOrder` in pretty-printed `config.json`.
 Each of those graphs has a Disable checkbox that writes
 `homeUplink` or `homeBandwidth` to pretty-printed `config.json`.
-`/config` has the same enable controls under that target. With groups
+`/config` has the same enable controls under that target. Native
+charts keep series names in the uPlot legend. Each legend marker is a
+checkbox filled with that series' stroke color. `/graph/uplink` and
+`/graph/bandwidth` choose which metrics feed those graphs. With groups
 configured, the selected group replaces those graphs.
 `selectedGroup` is the default. A visit can open `/?group=<id>`
 without rewriting the file. The settled block is the `homeGraphs`
@@ -205,7 +214,8 @@ walks the agent with the form credentials, or with the saved community
 or passwords when those fields are left blank, and replaces the
 interface list with the names the agent reports. Names with spaces or
 parentheses are stored as a single-token identifier, and the original
-device name is kept as `label`. Metrics, thresholds, and labels stay
+device name is kept as `label`. The target form also has a Label field
+for each interface. Metrics, thresholds, and labels stay
 on interfaces that still exist. A failed discovery leaves
 the saved config unchanged. Manual interface fields on the target form
 still work, and saving other target fields keeps the current interface
@@ -254,7 +264,8 @@ second probe of the same host inside ten seconds is refused. A target
 suggestion, including Starlink, has a Display choice. Graph saves avg
 and loss on that target.
 
-On the preflight page, Install key asks for a login user and a password.
+On the preflight page, Install key posts to `/preflight/install` and
+asks for a login user and a password.
 Those fields start empty. The password is used for one SSH session and
 is not written to the config, the metric store, or the log. Over plain
 HTTP the request is accepted only from a loopback address. Use HTTPS
