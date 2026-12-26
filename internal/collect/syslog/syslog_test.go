@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestTCPFraming(t *testing.T) {
 	})
 	t.Run("octet counting split across reads", func(t *testing.T) {
 		frame := msg
-		body := []byte(itoa(len(frame)) + " " + frame + itoa(len(frame)+1) + " " + frame + "c")
+		body := []byte(strconv.Itoa(len(frame)) + " " + frame + strconv.Itoa(len(frame)+1) + " " + frame + "c")
 		logs := recvTCP(t, body, 5)
 		if len(logs) != 2 || logs[0].Message != "integration-frame" || logs[1].Message != "integration-framec" {
 			t.Fatalf("%+v", logs)
@@ -152,6 +153,62 @@ func TestRuleMatchNotifies(t *testing.T) {
 	}
 	if len(logs) != 2 {
 		t.Fatalf("logs %+v", logs)
+	}
+}
+
+func TestSetRulesHotReload(t *testing.T) {
+	store := openStore(t)
+	note := &recording.Recording{}
+	alerts := emit{store: store, note: note}
+	payload := []byte("<11>Oct 11 22:14:15 pi disk failed\n")
+	clk := clock.NewFake(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC))
+	serveOnce := func(rec *Receiver, netw *fake.Network) {
+		t.Helper()
+		rec.Net = netw
+		if err := rec.Bind(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- rec.Serve(ctx) }()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			logs, err := store.ListLogs(context.Background(), time.Time{}, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Rules == nil && len(logs) >= 1 {
+				break
+			}
+			if rec.Rules != nil && len(note.Alerts()) >= 1 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := fake.New()
+	first.QueuePacket("udp", "127.0.0.1:0", fake.Packet{Data: payload, From: mustUDP("192.0.2.20:1")})
+	rec := &Receiver{UDP: "127.0.0.1:0", Store: store, Clock: clk, Alerts: alerts}
+	serveOnce(rec, first)
+	if len(note.Alerts()) != 0 {
+		t.Fatalf("alert before rules: %+v", note.Alerts())
+	}
+	rules, err := alert.Compile([]alert.RuleSpec{{Name: "disk", Message: "disk"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.SetRules(rules)
+	second := fake.New()
+	second.QueuePacket("udp", "127.0.0.1:0", fake.Packet{Data: payload, From: mustUDP("192.0.2.20:1")})
+	serveOnce(rec, second)
+	got := note.Alerts()
+	if len(got) != 1 || got[0].Name != "disk" {
+		t.Fatalf("alerts after SetRules %+v", got)
 	}
 }
 
@@ -302,22 +359,4 @@ func mustUDP(s string) *net.UDPAddr {
 		panic(err)
 	}
 	return addr
-}
-
-func itoa(n int) string {
-	return strconvItoa(n)
-}
-
-func strconvItoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }

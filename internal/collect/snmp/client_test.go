@@ -57,3 +57,25 @@ func TestDialRejectsVersion(t *testing.T) {
 		t.Fatal("version 1 was accepted")
 	}
 }
+
+func TestApplyV3(t *testing.T) {
+	g := &gosnmp.GoSNMP{}
+	if err := applyV3(g, Target{User: "monitor"}); err != nil {
+		t.Fatal(err)
+	}
+	if g.Version != gosnmp.Version3 || g.MsgFlags != gosnmp.NoAuthNoPriv {
+		t.Fatalf("noauth = %+v flags %v", g.SecurityParameters, g.MsgFlags)
+	}
+	if err := applyV3(g, Target{User: "monitor", AuthProtocol: "SHA", AuthPass: "authpass", PrivProtocol: "AES", PrivPass: "privpass"}); err != nil {
+		t.Fatal(err)
+	}
+	if g.MsgFlags != gosnmp.AuthPriv {
+		t.Fatalf("authpriv flags %v", g.MsgFlags)
+	}
+	if err := applyV3(g, Target{User: "monitor", AuthProtocol: "nope"}); err == nil {
+		t.Fatal("unknown auth protocol accepted")
+	}
+	if err := applyV3(g, Target{User: "monitor", AuthProtocol: "SHA", PrivProtocol: "nope"}); err == nil {
+		t.Fatal("unknown priv protocol accepted")
+	}
+}

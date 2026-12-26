@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seanmcadam/barnacle/internal/alert"
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh"
 	"github.com/seanmcadam/barnacle/internal/collect/ssh/fake"
@@ -521,6 +522,24 @@ func readGolden(t *testing.T, name string) (string, []byte) {
 		t.Fatal(err)
 	}
 	return source, body
+}
+
+func TestTempLevelAndIdentity(t *testing.T) {
+	th := alert.Threshold{Warn: 50, Critical: 60}
+	if tempLevel(40, th) != alert.LevelOK || tempLevel(50, th) != alert.LevelWarn || tempLevel(60, th) != alert.LevelCritical {
+		t.Fatal("tempLevel")
+	}
+	slots := ssh.NewSlots()
+	col, err := New(Options{
+		Name: "pc", Address: "192.0.2.20", User: "barnacle", Profile: ssh.ProfileLinux,
+		Slots: slots, Runner: &fake.Runner{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if col.Name() != "pc" || col.Identity() != "192.0.2.20" {
+		t.Fatalf("name %q identity %q", col.Name(), col.Identity())
+	}
 }
 
 func mustSigner(t *testing.T) gossh.Signer {

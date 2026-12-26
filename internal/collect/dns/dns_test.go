@@ -221,6 +221,32 @@ func TestTwoDNSChecksOnOneIPKeepSeparateSeries(t *testing.T) {
 	})
 }
 
+func TestCollectorIdentity(t *testing.T) {
+	col, err := dns.New(dns.Options{
+		Name: "resolver", Check: "wan", Server: "192.0.2.53", Query: "example.test",
+		Timeout: time.Second, Resolver: &fake.Resolver{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if col.Name() != "resolver" || col.Check() != "wan" || col.Identity() != "192.0.2.53" {
+		t.Fatalf("name %q check %q identity %q", col.Name(), col.Check(), col.Identity())
+	}
+	if col.StoreKey() != model.CheckTarget("192.0.2.53", "wan") {
+		t.Fatalf("StoreKey = %q", col.StoreKey())
+	}
+	plain, err := dns.New(dns.Options{
+		Name: "resolver", Server: "192.0.2.53", Query: "example.test",
+		Timeout: time.Second, Resolver: &fake.Resolver{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Check() != "resolver" {
+		t.Fatalf("default check %q", plain.Check())
+	}
+}
+
 func labelValue(labels []model.Label, name string) string {
 	for _, label := range labels {
 		if label.Name == name {

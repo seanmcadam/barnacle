@@ -34,6 +34,27 @@ func TestLabel(t *testing.T) {
 	if got := version.Label(); got != "dev (995e0d0)" {
 		t.Fatalf("dev label %q", got)
 	}
+	version.Version = ""
+	if got := version.Label(); got != "dev (995e0d0)" {
+		t.Fatalf("empty version label %q", got)
+	}
+	version.Version = "1.2"
+	if got := version.Label(); got != "1.2 (995e0d0)" {
+		t.Fatalf("two-part version label %q", got)
+	}
+	version.Version = "dev"
+	version.Commit = "branch-name"
+	if got := version.Label(); got != "dev (branch-name)" {
+		t.Fatalf("non-hex commit label %q", got)
+	}
+	version.Commit = "abc"
+	if got := version.Label(); got != "dev (abc)" {
+		t.Fatalf("short commit label %q", got)
+	}
+	version.Commit = ""
+	if got := version.Label(); got != "dev (none)" {
+		t.Fatalf("empty commit label %q", got)
+	}
 }
 
 func TestSummary(t *testing.T) {

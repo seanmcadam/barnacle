@@ -9,11 +9,15 @@ package keystore_test
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/pem"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/seanmcadam/barnacle/internal/keystore"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestGenerate(t *testing.T) {
@@ -42,6 +46,20 @@ func TestGenerate(t *testing.T) {
 	}
 	if err := keystore.ValidatePrivate([]byte("nope")); err == nil {
 		t.Fatal("invalid PEM was accepted")
+	}
+	if err := keystore.ValidatePrivate(nil); err == nil {
+		t.Fatal("empty PEM was accepted")
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(rsaKey, "rsa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keystore.ValidatePrivate(pem.EncodeToMemory(block)); err == nil {
+		t.Fatal("RSA private key was accepted")
 	}
 }
 

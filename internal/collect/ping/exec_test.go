@@ -16,8 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/seanmcadam/barnacle/internal/netutil"
 )
 
 func TestExecScript(t *testing.T) {
@@ -164,21 +162,6 @@ func TestExecLookupFailure(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "no addresses") {
 		t.Fatalf("empty lookup = %v", err)
-	}
-}
-
-func TestFamilyFromIPs(t *testing.T) {
-	if family, ok := netutil.FamilyFromIPs([]net.IP{net.ParseIP("192.0.2.10")}); !ok || family != "-4" {
-		t.Fatalf("a-only = %s %v", family, ok)
-	}
-	if family, ok := netutil.FamilyFromIPs([]net.IP{net.ParseIP("2001:db8::10")}); !ok || family != "-6" {
-		t.Fatalf("aaaa-only = %s %v", family, ok)
-	}
-	if family, ok := netutil.FamilyFromIPs([]net.IP{net.ParseIP("2001:db8::10"), net.ParseIP("192.0.2.10")}); !ok || family != "-4" {
-		t.Fatalf("dual-stack = %s %v", family, ok)
-	}
-	if family, ok := netutil.FamilyFromIPs(nil); ok || family != "" {
-		t.Fatalf("empty = %s %v", family, ok)
 	}
 }
 

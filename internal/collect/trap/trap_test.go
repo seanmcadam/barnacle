@@ -19,6 +19,7 @@ import (
 
 	"github.com/gosnmp/gosnmp"
 
+	"github.com/seanmcadam/barnacle/internal/alert"
 	"github.com/seanmcadam/barnacle/internal/clock"
 	"github.com/seanmcadam/barnacle/internal/collect"
 	"github.com/seanmcadam/barnacle/internal/collect/listen"
@@ -121,6 +122,70 @@ func TestLinkDownUp(t *testing.T) {
 			t.Fatalf("%+v", traps)
 		}
 	})
+}
+
+func TestSetRulesMatchTrap(t *testing.T) {
+	store, err := mem.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	note := &recording.Recording{}
+	netw := fake.New()
+	from := mustUDP(t, "192.0.2.9:161")
+	netw.QueuePacket("udp", ":162", fake.Packet{Data: linkPacket(t, "1.3.6.1.6.3.1.1.5.3", 1), From: from})
+	rec := &Receiver{
+		Listen:   ":162",
+		Store:    store,
+		Clock:    clock.NewFake(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)),
+		Net:      netw,
+		Alerts:   trapEmit{store: store, note: note},
+		Security: trapPublic,
+	}
+	rules, err := alert.Compile([]alert.RuleSpec{{
+		Name: "link-down",
+		OID:  "1.3.6.1.6.3.1.1.5.3",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.SetRules(rules)
+	rec.SetDevices([]Device{{Name: "switch", Address: "192.0.2.9", Ifaces: []Iface{{Name: "lo", Index: 1}}}})
+	rec.SetSecurity(trapPublic)
+	if err := rec.Bind(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- rec.Serve(ctx) }()
+	waitAlerts(t, note, 1)
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
+	}
+	got := note.Alerts()
+	if len(got) != 1 || got[0].Name != "link-down" || got[0].Target != "192.0.2.9" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+type trapEmit struct {
+	store interface {
+		AppendAlerts(context.Context, []model.Alert) error
+	}
+	note *recording.Recording
+}
+
+func (e trapEmit) Alert(ctx context.Context, al model.Alert) error {
+	if err := e.store.AppendAlerts(ctx, []model.Alert{al}); err != nil {
+		return err
+	}
+	return e.note.Notify(ctx, al)
 }
 
 func TestMatchInterface(t *testing.T) {

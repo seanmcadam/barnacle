@@ -39,6 +39,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: DeleteRange removes samples older than the horizon and keeps newer ones", testDeleteRange},
 		{"store: Retain keeps metrics and events on independent horizons", testRetain},
 		{"store: a log is fetched by host and severity", testLogs},
+		{"store: ListLogsTail returns the newest events in time order", testListLogsTail},
 		{"store: scans visit logs, alerts, and traps in time order", testScan},
 		{"store: an outage with start, end, and duration is listed for its target", testOutage},
 		{"store: an alert and a trap round-trip", testAlertAndTrap},
@@ -474,6 +475,42 @@ func testLogs(t *testing.T, s storage.Store) {
 	}
 	if len(ranged) != 1 || ranged[0].Message != "warn" {
 		t.Fatalf("ranged = %+v", ranged)
+	}
+}
+
+func testListLogsTail(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	start := at(17, 0, 0)
+	var events []model.LogEvent
+	for i := 0; i < 10; i++ {
+		events = append(events, model.LogEvent{
+			Time: start.Add(time.Duration(i) * time.Second), Host: "pi", Severity: 6,
+			Message: "m" + string(rune('0'+i)),
+		})
+	}
+	if err := s.AppendLogs(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListLogsTail(ctx, start, start.Add(time.Minute), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Message != "m7" || got[1].Message != "m8" || got[2].Message != "m9" {
+		t.Fatalf("tail = %+v", got)
+	}
+	all, err := s.ListLogsTail(ctx, start, start.Add(time.Minute), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 10 || all[0].Message != "m0" || all[9].Message != "m9" {
+		t.Fatalf("unbounded tail = %+v", all)
+	}
+	ranged, err := s.ListLogsTail(ctx, start.Add(2*time.Second), start.Add(5*time.Second), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ranged) != 3 || ranged[0].Message != "m2" || ranged[2].Message != "m4" {
+		t.Fatalf("ranged tail = %+v", ranged)
 	}
 }
 

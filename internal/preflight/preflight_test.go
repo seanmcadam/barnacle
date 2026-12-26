@@ -189,6 +189,80 @@ func TestHostKeyMismatchKeepsPin(t *testing.T) {
 	}
 }
 
+func TestRunRejectsInvalidRequest(t *testing.T) {
+	user := key(t)
+	if _, err := Run(context.Background(), nil, Request{User: "barnacle", Address: "pc", Signer: user}); err == nil {
+		t.Fatal("nil runner accepted")
+	}
+	runner := &fake.Runner{}
+	if _, err := Run(context.Background(), runner, Request{User: "barnacle", Address: "pc"}); err == nil {
+		t.Fatal("nil signer accepted")
+	}
+	if _, err := Run(context.Background(), runner, Request{Address: "pc", Signer: user}); err == nil {
+		t.Fatal("empty user accepted")
+	}
+	if _, err := Run(context.Background(), runner, Request{User: "barnacle", Signer: user}); err == nil {
+		t.Fatal("empty address accepted")
+	}
+}
+
+func TestOSMatchProfiles(t *testing.T) {
+	if !osMatch(ssh.ProfileMacOS, "Darwin Kernel Version 24.0.0") {
+		t.Fatal("Darwin was rejected")
+	}
+	if osMatch(ssh.ProfileMacOS, "Linux") {
+		t.Fatal("Linux matched the macOS profile")
+	}
+	if !osMatch(ssh.ProfileWindows, "Microsoft Windows [Version 10.0]") {
+		t.Fatal("Windows was rejected")
+	}
+	if osMatch(ssh.ProfileWindows, "Linux") {
+		t.Fatal("Linux matched the Windows profile")
+	}
+	if osMatch("plan9", "Linux") {
+		t.Fatal("unknown profile matched")
+	}
+}
+
+func TestLoginFailIncludesAuthorizedKeys(t *testing.T) {
+	user := key(t)
+	pub, err := ssh.AuthorizedLine(string(gossh.MarshalAuthorizedKey(user.PublicKey())), ssh.ProfileLinux, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &fake.Runner{DialErr: errors.New("ssh: handshake failed")}
+	report, err := Run(context.Background(), runner, Request{
+		Address: "pc", User: "barnacle", Profile: ssh.ProfileLinux,
+		Signer: user, Public: string(gossh.MarshalAuthorizedKey(user.PublicKey())),
+		Pinned: "SHA256:already-pinned",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := find(t, report, "login")
+	if check.Status != StatusFail || !strings.Contains(check.Hint, "authorized_keys") {
+		t.Fatalf("%+v", check)
+	}
+	if !strings.Contains(check.Hint, strings.TrimSpace(pub)) && !strings.Contains(check.Hint, "ssh-ed25519") {
+		t.Fatalf("hint %q", check.Hint)
+	}
+}
+
+func TestVersionOKDespiteExit(t *testing.T) {
+	if !versionOKDespiteExit("smartctl 7.4") {
+		t.Fatal("plain version output was treated as a password prompt")
+	}
+	if versionOKDespiteExit("sudo: a password is required") {
+		t.Fatal("password prompt was accepted")
+	}
+	if firstLine("one\ntwo", nil) != "one" {
+		t.Fatal("firstLine")
+	}
+	if firstLine("", errors.New("boom")) != "boom" {
+		t.Fatal("firstLine error fallback")
+	}
+}
+
 func runLinux(t *testing.T, tweak func(map[string][]byte), smart bool) Report {
 	t.Helper()
 	host := key(t)

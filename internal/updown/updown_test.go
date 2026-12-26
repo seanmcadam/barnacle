@@ -201,3 +201,15 @@ func TestFailureResetsRecoveryStreak(t *testing.T) {
 		}
 	}
 }
+
+func TestThresholdsBelowOneClampToOne(t *testing.T) {
+	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	down := Step(State{}, false, now, 0, 0, "pi")
+	if down.Outage == nil || down.State.Status != StatusDown {
+		t.Fatalf("downAfter 0 = %+v", down)
+	}
+	up := Step(down.State, true, now.Add(time.Second), -1, -1, "pi")
+	if up.Outage == nil || up.State.Status != StatusUp {
+		t.Fatalf("upAfter -1 = %+v", up)
+	}
+}
