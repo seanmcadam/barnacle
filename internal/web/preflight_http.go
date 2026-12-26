@@ -49,6 +49,7 @@ type preflightPage struct {
 	Report  *preflight.Report
 	Saved   bool
 	Refused string
+	Warning string
 	Polling string
 	Keys    []string
 	CSRF    string
@@ -59,6 +60,7 @@ type preflightJSON struct {
 	Pin     string            `json:"pin,omitempty"`
 	Saved   bool              `json:"saved"`
 	Error   string            `json:"error,omitempty"`
+	Warning string            `json:"warning,omitempty"`
 	Polling string            `json:"polling,omitempty"`
 }
 
@@ -360,11 +362,19 @@ func decodePreflight(r *http.Request) (preflightForm, error) {
 }
 
 func confirmHint(err error, pin string) string {
+	return confirmHintWhen(err, pin, "before saving")
+}
+
+func confirmInstallHint(err error, pin string) string {
+	return confirmHintWhen(err, pin, "before installing")
+}
+
+func confirmHintWhen(err error, pin, when string) string {
 	if errors.Is(err, ssh.ErrUnconfirmed) {
 		if pin != "" {
-			return "confirm the host key fingerprint " + pin + " before saving"
+			return "confirm the host key fingerprint " + pin + " " + when
 		}
-		return "confirm the host key fingerprint before saving"
+		return "confirm the host key fingerprint " + when
 	}
 	if errors.Is(err, ssh.ErrHostKey) {
 		return "confirmed fingerprint does not match the presented host key"

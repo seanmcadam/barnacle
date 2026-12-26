@@ -44,8 +44,16 @@ type InstallRequest struct {
 
 // InstallResult is the host key pin from the password session.
 // On a mismatch Install returns ErrHostKey and Pin is the previous pin.
+// Key is "added", "present", or "installed" when the authorized_keys
+// command succeeded.
+// SMARTSudo is the scrubbed reason the SMART sudoers drop-in could not
+// be installed. It is set only when the key command succeeded and the
+// later sudoers command failed, so the caller can treat that as a
+// partial success. The password is not part of SMARTSudo.
 type InstallResult struct {
-	Pin string
+	Pin       string
+	Key       string
+	SMARTSudo string
 }
 
 // Install logs in once with the password, installs Line into the
@@ -122,20 +130,40 @@ func Install(ctx context.Context, runner PasswordRunner, req InstallRequest) (re
 		}
 		return result, scrubError(err, req.Password)
 	}
+	keyOK := false
 	for i, cmd := range res.Commands {
 		out := scrubBytes(cmd.Output, req.Password)
+		kind := ""
+		sudo := false
+		if i < len(specs) {
+			kind = specs[i].Kind
+			sudo = specs[i].Sudo
+		}
 		if cmd.Err != nil {
-			if i < len(specs) && specs[i].Sudo {
-				return result, fmt.Errorf("%w", ErrSudo)
+			detail := commandDetail(cmd, out, req.Password)
+			if kind == installSudoers && keyOK {
+				result.SMARTSudo = detail
+				if result.SMARTSudo == "" {
+					if sudo {
+						result.SMARTSudo = ErrSudo.Error()
+					} else {
+						result.SMARTSudo = "sudoers install failed"
+					}
+				}
+				continue
 			}
-			detail := ""
-			if cmd.Err != nil {
-				detail = scrub(cmd.Err.Error(), req.Password)
-			}
-			if len(out) > 0 {
-				detail = scrub(string(out), req.Password)
+			if sudo {
+				msg := "the key was not installed"
+				if detail != "" {
+					msg += ": " + detail
+				}
+				return result, fmt.Errorf("%w: %s", ErrSudo, msg)
 			}
 			return result, fmt.Errorf("ssh: key install failed: %s", oneLine(detail))
+		}
+		if kind == installKey {
+			keyOK = true
+			result.Key = keyStatus(out)
 		}
 	}
 	if res.HostKey != "" {
@@ -144,9 +172,15 @@ func Install(ctx context.Context, runner PasswordRunner, req InstallRequest) (re
 	return result, nil
 }
 
+const (
+	installKey     = "key"
+	installSudoers = "sudoers"
+)
+
 type installCommand struct {
 	Text string
 	Sudo bool
+	Kind string
 }
 
 func installCommandSpecs(login, monitor string, smart bool, line string) ([]installCommand, error) {
@@ -157,11 +191,11 @@ func installCommandSpecs(login, monitor string, smart bool, line string) ([]inst
 	var cmds []installCommand
 	switch login {
 	case monitor:
-		cmds = append(cmds, installCommand{Text: shellWrap(key)})
+		cmds = append(cmds, installCommand{Text: shellWrap(key), Kind: installKey})
 	case "root":
-		cmds = append(cmds, installCommand{Text: suWrap(monitor, key)})
+		cmds = append(cmds, installCommand{Text: suWrap(monitor, key), Kind: installKey})
 	default:
-		cmds = append(cmds, installCommand{Text: sudoUserWrap(monitor, key), Sudo: true})
+		cmds = append(cmds, installCommand{Text: sudoUserWrap(monitor, key), Sudo: true, Kind: installKey})
 	}
 	if !smart {
 		return cmds, nil
@@ -171,9 +205,9 @@ func installCommandSpecs(login, monitor string, smart bool, line string) ([]inst
 		return nil, err
 	}
 	if login == "root" {
-		cmds = append(cmds, installCommand{Text: shellWrap(sudoers)})
+		cmds = append(cmds, installCommand{Text: shellWrap(sudoers), Kind: installSudoers})
 	} else {
-		cmds = append(cmds, installCommand{Text: sudoRootWrap(sudoers), Sudo: true})
+		cmds = append(cmds, installCommand{Text: sudoRootWrap(sudoers), Sudo: true, Kind: installSudoers})
 	}
 	return cmds, nil
 }
@@ -277,6 +311,34 @@ func safeUser(user string) error {
 		}
 	}
 	return nil
+}
+
+func commandDetail(cmd CommandResult, out, password []byte) string {
+	detail := firstNonEmptyLine(string(out))
+	if detail == "" && cmd.Err != nil {
+		detail = scrub(cmd.Err.Error(), password)
+	}
+	return oneLine(detail)
+}
+
+func keyStatus(out []byte) string {
+	line := firstNonEmptyLine(string(out))
+	switch line {
+	case "added", "present":
+		return line
+	default:
+		return "installed"
+	}
+}
+
+func firstNonEmptyLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 func oneLine(s string) string {

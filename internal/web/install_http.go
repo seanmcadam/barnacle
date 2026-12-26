@@ -129,10 +129,15 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 	if pin == "" {
 		pin = pinned
 	}
-	s.preflightAfterInstall(w, r, form, pin)
+	warning := ""
+	if installed.SMARTSudo != "" {
+		s.logf("smart sudoers failed for %s", form.User)
+		warning = smartSudoersWarning(form.User, installed.SMARTSudo)
+	}
+	s.preflightAfterInstall(w, r, form, pin, warning)
 }
 
-func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, form installForm, pin string) {
+func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, form installForm, pin, warning string) {
 	pem, err := s.privatePEM(form.KeyID)
 	if err != nil {
 		s.installError(w, r, http.StatusBadRequest, form, "the key id is not in the key store")
@@ -201,7 +206,7 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	}
 	if wantsAPI(r) {
 		writeJSON(w, http.StatusOK, preflightJSON{
-			Checks: report.Checks, Pin: report.Pin, Saved: saved, Error: refused, Polling: polling,
+			Checks: report.Checks, Pin: report.Pin, Saved: saved, Error: refused, Warning: warning, Polling: polling,
 		})
 		return
 	}
@@ -211,6 +216,7 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 	page.Report = &report
 	page.Saved = saved
 	page.Refused = refused
+	page.Warning = warning
 	page.Polling = polling
 	s.render(w, r, "preflight", page)
 }
@@ -227,7 +233,7 @@ func (s *Server) installUnconfirmed(w http.ResponseWriter, r *http.Request, form
 	}
 	if wantsAPI(r) {
 		writeJSON(w, http.StatusOK, preflightJSON{
-			Checks: report.Checks, Pin: pin, Error: confirmHint(ssh.ErrUnconfirmed, pin),
+			Checks: report.Checks, Pin: pin, Error: confirmInstallHint(ssh.ErrUnconfirmed, pin),
 		})
 		return
 	}
@@ -239,7 +245,7 @@ func (s *Server) installUnconfirmed(w http.ResponseWriter, r *http.Request, form
 		HostKey: form.HostKey,
 	}
 	page.Report = &report
-	page.Refused = confirmHint(ssh.ErrUnconfirmed, pin)
+	page.Refused = confirmInstallHint(ssh.ErrUnconfirmed, pin)
 	s.render(w, r, "preflight", page)
 }
 
@@ -349,6 +355,10 @@ func (s *Server) pinnedHostKey(name string) string {
 		}
 	}
 	return ""
+}
+
+func smartSudoersWarning(user, reason string) string {
+	return "The SSH key was installed, but the SMART sudoers line could not be installed: " + reason + ". Add this sudoers line: " + ssh.SudoersLine(user)
 }
 
 func installLog(err error) string {

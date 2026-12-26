@@ -254,7 +254,9 @@ HTTP the request is accepted only from a loopback address. Use HTTPS
 before sending a password to a Barnacle that listens beyond localhost.
 The password can install the monitoring key for a different account
 with `sudo -S`, and the smartctl sudoers drop-in when SMART is selected.
-Windows targets are not supported yet.
+If the key is written and only that sudoers drop-in fails, the key stays
+installed and preflight still runs, with a warning that includes the
+sudoers line to add by hand. Windows targets are not supported yet.
 
 ## Uplinks
 

@@ -81,13 +81,48 @@ func TestInstall(t *testing.T) {
 
 	t.Run("install: a sudo failure is refused and is not in the error", func(t *testing.T) {
 		key := hostKey(t)
-		runner := &fake.Password{Key: key, FailSudo: true}
-		_, err := ssh.Install(context.Background(), runner, req(secret, line, gossh.FingerprintSHA256(key)))
+		runner := &fake.Password{Key: key, FailSudo: true, SudoOutput: []byte(secret + "\nSorry, try again\n")}
+		res, err := ssh.Install(context.Background(), runner, req(secret, line, gossh.FingerprintSHA256(key)))
 		if !errors.Is(err, ssh.ErrSudo) {
 			t.Fatalf("err %v", err)
 		}
 		if strings.Contains(err.Error(), secret) {
 			t.Fatal("error contains the password")
+		}
+		if !strings.Contains(err.Error(), "the key was not installed") {
+			t.Fatalf("key failure not reported: %v", err)
+		}
+		if !strings.Contains(err.Error(), "***") {
+			t.Fatalf("scrubbed sudo output missing: %v", err)
+		}
+		if res.Key != "" || res.SMARTSudo != "" {
+			t.Fatalf("failed key reported as installed: %+v", res)
+		}
+	})
+
+	t.Run("install: a SMART sudoers failure after the key is written is a partial success", func(t *testing.T) {
+		key := hostKey(t)
+		runner := &fake.Password{
+			Key: key, FailSudo: true,
+			SudoOutput: []byte("\nsudo: a password is required\n" + secret + "\n"),
+		}
+		in := req(secret, line, gossh.FingerprintSHA256(key))
+		in.LoginUser = "barnacle"
+		res, err := ssh.Install(context.Background(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Key == "" {
+			t.Fatal("key install was not recorded")
+		}
+		if res.SMARTSudo != "sudo: a password is required" {
+			t.Fatalf("smart sudo %q", res.SMARTSudo)
+		}
+		if strings.Contains(res.SMARTSudo, secret) {
+			t.Fatal("smart sudo error contains the password")
+		}
+		if len(runner.Calls) != 2 {
+			t.Fatalf("calls %d", len(runner.Calls))
 		}
 	})
 
