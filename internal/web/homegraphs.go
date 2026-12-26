@@ -187,7 +187,7 @@ func homeRangeChoices(group, span string) []homeRangeChoice {
 	choices := globalRangeChoices("/", group, span)
 	out := make([]homeRangeChoice, 0, len(choices))
 	for _, choice := range choices {
-		out = append(out, homeRangeChoice{Span: choice.Span, Href: choice.Href, On: choice.On})
+		out = append(out, homeRangeChoice(choice))
 	}
 	return out
 }
