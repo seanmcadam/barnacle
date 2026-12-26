@@ -98,6 +98,7 @@ func replaceTokens(s string, names []string, repl string) string {
 		return len(sorted[i]) > len(sorted[j])
 	})
 	seen := map[string]struct{}{}
+	var compiled []*regexp.Regexp
 	for _, name := range sorted {
 		name = strings.TrimSpace(name)
 		if len(name) < 2 || strings.EqualFold(name, repl) {
@@ -111,7 +112,9 @@ func replaceTokens(s string, names []string, repl string) string {
 		if _, err := netip.ParseAddr(name); err == nil {
 			continue
 		}
-		re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
+		compiled = append(compiled, regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(name)+`\b`))
+	}
+	for _, re := range compiled {
 		s = re.ReplaceAllString(s, repl)
 	}
 	return s

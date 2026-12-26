@@ -100,7 +100,7 @@ func (h *HomeGraphs) validate(targets []Target, strictCheck bool) error {
 				if series.Metric == "" || len(series.Metric) > 128 || strings.ContainsAny(series.Metric, " \r\n\x00") {
 					return fmt.Errorf("config: homeGraphs series metric %q", series.Metric)
 				}
-				if !seriesTargetKnown(targets, series.Target) {
+				if _, ok := findSeriesTarget(targets, series.Target); !ok {
 					return fmt.Errorf("config: homeGraphs series target %q is not configured", series.Target)
 				}
 				if series.Interface != "" {
@@ -121,11 +121,6 @@ func (h *HomeGraphs) validate(targets []Target, strictCheck bool) error {
 		return fmt.Errorf("config: homeGraphs selectedGroup %q is not a group", h.SelectedGroup)
 	}
 	return nil
-}
-
-func seriesTargetKnown(targets []Target, ref string) bool {
-	_, ok := findSeriesTarget(targets, ref)
-	return ok
 }
 
 func findSeriesTarget(targets []Target, ref string) (Target, bool) {

@@ -251,7 +251,7 @@ func osCheck(profile, command string, cmd ssh.CommandResult) Check {
 func osMatch(profile, text string) bool {
 	switch profile {
 	case ssh.ProfileLinux:
-		return text == "Linux" || strings.HasPrefix(text, "Linux")
+		return strings.HasPrefix(text, "Linux")
 	case ssh.ProfileMacOS:
 		return text == "Darwin" || strings.Contains(text, "Darwin")
 	case ssh.ProfileWindows:

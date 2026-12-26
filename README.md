@@ -359,7 +359,6 @@ docker run --rm -u "$(id -u):$(id -g)" \
 ```
 
 Fakes live in the package that owns the interface (`mem`, `recording`).
-`internal/example/recording` is the sample of that shape.
 
 ## Local development
 

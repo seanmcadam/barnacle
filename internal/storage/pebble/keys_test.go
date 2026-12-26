@@ -9,6 +9,7 @@ package pebble
 
 import (
 	"bytes"
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -151,21 +152,22 @@ func TestOutageKeyRoundTrip(t *testing.T) {
 }
 
 func TestTargetMetaKeyRoundTrip(t *testing.T) {
-	key, err := targetMetaKey("192.0.2.1")
+	ctx := context.Background()
+	db, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := parseTargetMetaKey(key)
-	if err != nil || got != "192.0.2.1" {
-		t.Fatalf("parsed %q %v", got, err)
-	}
-	val, err := encodeTargetMeta(model.TargetMeta{IP: "192.0.2.1", Name: "gateway"})
-	if err != nil {
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := db.PutTargetMeta(ctx, model.TargetMeta{IP: "192.0.2.1", Name: "gateway"}); err != nil {
 		t.Fatal(err)
 	}
-	meta, err := decodeTargetMeta("192.0.2.1", val)
-	if err != nil || meta.Name != "gateway" || meta.IP != "192.0.2.1" {
-		t.Fatalf("meta %+v %v", meta, err)
+	meta, ok, err := db.GetTargetMeta(ctx, "192.0.2.1")
+	if err != nil || !ok || meta.Name != "gateway" || meta.IP != "192.0.2.1" {
+		t.Fatalf("meta %+v ok=%v err=%v", meta, ok, err)
 	}
 }
 

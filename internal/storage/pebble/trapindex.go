@@ -16,11 +16,6 @@ import (
 	"github.com/seanmcadam/barnacle/internal/model"
 )
 
-// trapIndexDeleteBatch is how many expired trap-index keys one delete
-// pass holds. The index sorts by source, so retention cannot DeleteRange
-// the whole prefix the way it removes the time-ordered trap keys.
-const trapIndexDeleteBatch = 256
-
 // QueryTrapsBySource returns traps for one canonical source, newest first.
 func (d *DB) QueryTrapsBySource(ctx context.Context, source string, start, end time.Time, limit int) ([]model.TrapEvent, error) {
 	d.mu.Lock()
@@ -78,12 +73,11 @@ func (d *DB) QueryTrapsBySource(ctx context.Context, source string, start, end t
 	return out, nil
 }
 
-// ensureTrapIndex builds the source index for a store written before
-// that index existed. The schema marker stays v0.3.0. A writable open
-// of an earlier v0.3.0 development directory fills the index from the
-// time-ordered traps and then writes the trapIndex marker. A store
-// that already has the marker is left alone. Read-only open does not
-// rebuild; dump still walks the time-ordered traps.
+// ensureTrapIndex builds the source index when the trapIndex marker is
+// missing. The schema marker stays v0.3.0-checks. A writable open fills
+// the index from the time-ordered traps and then writes the trapIndex
+// marker. A store that already has the marker is left alone. Read-only
+// open does not rebuild; dump still walks the time-ordered traps.
 func (d *DB) ensureTrapIndex() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -125,69 +119,8 @@ func (d *DB) ensureTrapIndex() error {
 }
 
 func (d *DB) deleteTrapIndex(h int64) error {
-	var after []byte
-	for {
-		doomed, last, done, err := d.nextExpiredTrapIndex(h, after, trapIndexDeleteBatch)
-		if err != nil {
-			return err
-		}
-		if len(doomed) > 0 {
-			b := d.pdb.NewBatch()
-			for _, k := range doomed {
-				if err := b.Delete(k, nil); err != nil {
-					_ = b.Close()
-					return err
-				}
-			}
-			if err := d.apply(b, true); err != nil {
-				return err
-			}
-		}
-		if done {
-			return nil
-		}
-		after = last
-	}
-}
-
-func (d *DB) nextExpiredTrapIndex(h int64, after []byte, limit int) ([][]byte, []byte, bool, error) {
-	prefix := []byte{prefixTrapIdx}
-	lower := prefix
-	if len(after) > 0 {
-		lower = prefixSuccessor(after)
-		if lower == nil {
-			return nil, nil, true, nil
-		}
-	}
-	upper := prefixSuccessor(prefix)
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{
-		LowerBound: lower,
-		UpperBound: upper,
+	return d.deleteExpiredIndex(prefixTrapIdx, h, func(key []byte) (int64, error) {
+		_, ts, _, err := parseTrapIndexKey(key)
+		return ts, err
 	})
-	if err != nil {
-		return nil, nil, false, err
-	}
-	defer func() { _ = iter.Close() }()
-	var doomed [][]byte
-	var last []byte
-	for valid := iter.First(); valid; valid = iter.Next() {
-		last = append(last[:0], iter.Key()...)
-		_, ts, _, err := parseTrapIndexKey(iter.Key())
-		if err != nil {
-			return nil, nil, false, err
-		}
-		if ts < h {
-			doomed = append(doomed, append([]byte(nil), iter.Key()...))
-			if len(doomed) == limit {
-				if err := iter.Error(); err != nil {
-					return nil, nil, false, err
-				}
-				return doomed, append([]byte(nil), last...), false, nil
-			}
-		}
-	}
-	if err := iter.Error(); err != nil {
-		return nil, nil, false, err
-	}
-	return doomed, append([]byte(nil), last...), true, nil
 }

@@ -278,7 +278,7 @@ func (r *Report) http(ctx context.Context, opt Options, tcp map[int]bool) []http
 		metrics bool
 	}
 	var sites []webSite
-	for _, port := range WebPorts {
+	for _, port := range webPorts {
 		if tcp[port] {
 			sites = append(sites, webSite{port: port, path: "/"})
 		}

@@ -420,9 +420,19 @@ func (d *DB) seriesIDs() ([]uint64, error) {
 const logIndexDeleteBatch = 256
 
 func (d *DB) deleteLogIndex(h int64) error {
+	return d.deleteExpiredIndex(prefixLogIdx, h, func(key []byte) (int64, error) {
+		_, _, ts, _, err := parseLogIndexKey(key)
+		return ts, err
+	})
+}
+
+// deleteExpiredIndex paginates prefix and batch-deletes keys whose
+// timestamp is before h. Log and trap indexes are not time-ordered, so
+// retention cannot DeleteRange the whole prefix.
+func (d *DB) deleteExpiredIndex(kind byte, h int64, parseTS func([]byte) (int64, error)) error {
 	var after []byte
 	for {
-		doomed, last, done, err := d.nextExpiredLogIndex(h, after, logIndexDeleteBatch)
+		doomed, last, done, err := d.nextExpiredIndex(kind, h, after, logIndexDeleteBatch, parseTS)
 		if err != nil {
 			return err
 		}
@@ -445,8 +455,8 @@ func (d *DB) deleteLogIndex(h int64) error {
 	}
 }
 
-func (d *DB) nextExpiredLogIndex(h int64, after []byte, limit int) ([][]byte, []byte, bool, error) {
-	prefix := []byte{prefixLogIdx}
+func (d *DB) nextExpiredIndex(kind byte, h int64, after []byte, limit int, parseTS func([]byte) (int64, error)) ([][]byte, []byte, bool, error) {
+	prefix := []byte{kind}
 	lower := prefix
 	if len(after) > 0 {
 		lower = prefixSuccessor(after)
@@ -467,7 +477,7 @@ func (d *DB) nextExpiredLogIndex(h int64, after []byte, limit int) ([][]byte, []
 	var last []byte
 	for valid := iter.First(); valid; valid = iter.Next() {
 		last = append(last[:0], iter.Key()...)
-		_, _, ts, _, err := parseLogIndexKey(iter.Key())
+		ts, err := parseTS(iter.Key())
 		if err != nil {
 			return nil, nil, false, err
 		}

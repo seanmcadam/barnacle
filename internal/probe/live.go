@@ -235,26 +235,11 @@ func (Live) Starlink(ctx context.Context, addr string) (bool, error) {
 // SNMPGet reads the named OIDs with the credentials that already
 // answered during the scan. Missing instances stay OK=false.
 func (l Live) SNMPGet(ctx context.Context, host string, port int, facts SNMPFacts, oids []string) ([]SNMPValue, error) {
-	dialer := l.Dialer
-	if dialer == nil {
-		dialer = snmp.GoSNMP{}
-	}
-	ctx, cancel := context.WithTimeout(ctx, snmpBudget)
-	defer cancel()
-	version := facts.Version
-	if version == "" {
-		version = config.SNMPV2c
-	}
-	client, err := dialer.Dial(ctx, snmp.Target{
-		Address: host, Port: uint16(port), Version: version,
-		Community: facts.Community, User: facts.User,
-		AuthProtocol: facts.AuthProtocol, AuthPass: facts.AuthPass,
-		PrivProtocol: facts.PrivProtocol, PrivPass: facts.PrivPass,
-		Timeout: snmpBudget, Retries: 0,
-	})
+	client, ctx, cancel, err := l.snmpClient(ctx, host, port, facts)
 	if err != nil {
 		return nil, err
 	}
+	defer cancel()
 	defer func() { _ = client.Close() }()
 	vars, err := client.Get(ctx, oids)
 	if err != nil {
@@ -270,12 +255,21 @@ func (l Live) SNMPGet(ctx context.Context, host string, port int, facts SNMPFact
 // SNMPCounters reads interface bandwidth and error counters with the
 // credentials that already answered during the scan.
 func (l Live) SNMPCounters(ctx context.Context, host string, port int, facts SNMPFacts, ifaces []snmp.Iface) ([]snmp.IfaceCounters, error) {
+	client, ctx, cancel, err := l.snmpClient(ctx, host, port, facts)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer func() { _ = client.Close() }()
+	return snmp.ReadCounters(ctx, client, ifaces)
+}
+
+func (l Live) snmpClient(ctx context.Context, host string, port int, facts SNMPFacts) (snmp.Client, context.Context, context.CancelFunc, error) {
 	dialer := l.Dialer
 	if dialer == nil {
 		dialer = snmp.GoSNMP{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, snmpBudget)
-	defer cancel()
 	version := facts.Version
 	if version == "" {
 		version = config.SNMPV2c
@@ -288,10 +282,10 @@ func (l Live) SNMPCounters(ctx context.Context, host string, port int, facts SNM
 		Timeout: snmpBudget, Retries: 0,
 	})
 	if err != nil {
-		return nil, err
+		cancel()
+		return nil, nil, nil, err
 	}
-	defer func() { _ = client.Close() }()
-	return snmp.ReadCounters(ctx, client, ifaces)
+	return client, ctx, cancel, nil
 }
 
 // StarlinkStatus reads dish get_status. It is read-only.
@@ -530,8 +524,4 @@ func oidIndex(oid, base string) (int, bool) {
 	return n, true
 }
 
-var errSNMP = errString("probe: snmp")
-
-type errString string
-
-func (e errString) Error() string { return string(e) }
+var errSNMP = errors.New("probe: snmp")

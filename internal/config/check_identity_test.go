@@ -13,12 +13,6 @@ import (
 )
 
 func TestCheckIdentity(t *testing.T) {
-	t.Run("config: a named check uses its configured name", func(t *testing.T) {
-		check := Check{Name: "admin", Kind: KindHTTP, URL: "https://192.0.2.1/admin"}
-		if check.Name != "admin" {
-			t.Fatalf("name %q", check.Name)
-		}
-	})
 	t.Run("config: an unnamed check is rejected", func(t *testing.T) {
 		cfg := Default()
 		cfg.Targets = []Target{{
@@ -134,9 +128,6 @@ func TestHomeGraphsCheckField(t *testing.T) {
   }
 }
 `)
-		if _, err := Unmarshal(raw); err != nil {
-			t.Fatal(err)
-		}
 		cfg, err := Unmarshal(raw)
 		if err != nil {
 			t.Fatal(err)

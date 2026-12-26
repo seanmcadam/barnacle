@@ -373,20 +373,6 @@ func targetMetaKey(ip string) ([]byte, error) {
 	return appendStr([]byte{prefixTarget}, ip)
 }
 
-func parseTargetMetaKey(key []byte) (string, error) {
-	if len(key) == 0 || key[0] != prefixTarget {
-		return "", errCorrupt
-	}
-	ip, rest, err := readStr(key[1:])
-	if err != nil {
-		return "", err
-	}
-	if len(rest) != 0 {
-		return "", errCorrupt
-	}
-	return ip, nil
-}
-
 func keyIDTime(kind byte, id uint64, ts int64) []byte {
 	b := make([]byte, 1+8+8)
 	b[0] = kind
