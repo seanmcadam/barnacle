@@ -124,7 +124,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	now, err := dumpNewest(ctx, store, series)
+	now, found, err := dumpNewest(ctx, store, series)
 	if err != nil {
 		return err
 	}
@@ -186,14 +186,11 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 			}
 		}
 	}
-	for _, item := range series {
-		sample, ok, err := store.LatestSample(ctx, item, time.Time{})
-		if err != nil {
-			return err
-		}
-		if !ok {
+	for i, item := range series {
+		if !found[i].ok {
 			continue
 		}
+		sample := found[i].sample
 		if _, err := fmt.Fprintf(w, "sample series=%s%s time=%s value=%s\n",
 			item.Name, labelText(item), stamp(sample.Time), strconv.FormatFloat(sample.Value, 'f', -1, 64)); err != nil {
 			return err
@@ -202,21 +199,28 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 	return nil
 }
 
+type dumpLatest struct {
+	sample model.Sample
+	ok     bool
+}
+
 // dumpNewest is the dump clock. barnacle dump runs offline, so freshness
 // is judged against the newest sample in the store rather than wall time.
 // A normally stopped store then still shows the last poll as current.
-func dumpNewest(ctx context.Context, store storage.Store, series []model.Series) (time.Time, error) {
+func dumpNewest(ctx context.Context, store storage.Store, series []model.Series) (time.Time, []dumpLatest, error) {
+	found := make([]dumpLatest, len(series))
 	var newest time.Time
-	for _, item := range series {
+	for i, item := range series {
 		sample, ok, err := store.LatestSample(ctx, item, time.Time{})
 		if err != nil {
-			return time.Time{}, err
+			return time.Time{}, nil, err
 		}
+		found[i] = dumpLatest{sample: sample, ok: ok}
 		if ok && sample.Time.After(newest) {
 			newest = sample.Time
 		}
 	}
-	return newest, nil
+	return newest, found, nil
 }
 
 func dumpSNMPOK(ctx context.Context, store storage.Store, key, iface string, now time.Time, window time.Duration) (bool, float64, error) {

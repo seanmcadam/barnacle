@@ -8,8 +8,6 @@
 package main
 
 import (
-	"errors"
-	"fmt"
 	"log"
 	"path/filepath"
 
@@ -17,7 +15,6 @@ import (
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
 	"github.com/seanmcadam/barnacle/internal/keystore/fs"
-	gossh "golang.org/x/crypto/ssh"
 )
 
 // openRuntimeKeys opens the file keystore unless the config is inline.
@@ -33,30 +30,12 @@ func openRuntimeKeys(cfg config.Config, path string, logger *log.Logger) (keysto
 		}
 		ks = store
 	}
-	slots := ssh.NewSlots()
-	for _, target := range cfg.Targets {
-		if target.SSH == nil {
-			continue
-		}
-		pem, err := privatePEM(cfg, ks, target.SSH.KeyID)
-		var signer gossh.Signer
-		if err == nil {
-			signer, err = gossh.ParsePrivateKey(pem)
-			if err != nil {
-				return nil, nil, fmt.Errorf("ssh key %s: %w", target.SSH.KeyID, err)
-			}
-		} else if !errors.Is(err, keystore.ErrNotFound) {
-			return nil, nil, err
-		} else if logger != nil {
-			logger.Printf("ssh key %s not loaded", target.SSH.KeyID)
-		}
-		slots.Put(ssh.Slot{
-			Target: target.ScheduleName(),
-			KeyID:  target.SSH.KeyID,
-			Signer: signer,
-			Pinned: target.SSH.HostKey,
-		})
+	prepared, err := prepareSlots(cfg, ks, logger)
+	if err != nil {
+		return nil, nil, err
 	}
+	slots := ssh.NewSlots()
+	publishSlots(slots, prepared)
 	return ks, slots, nil
 }
 

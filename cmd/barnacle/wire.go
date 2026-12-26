@@ -173,21 +173,9 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 	return interval, cols, policies, n, nil
 }
 
-// joined runs one target's checks in order. The first part is the root
-// gate. planCollectors puts ping there. When that part reports the device
-// unavailable (Success false), later parts are not called. A skipped part
-// writes no sample, problem, or alert. The poll keeps the gate result, so
-// up/down follows the ping, and a check with no path does not time out or
-// add a failure. The scheduler name stays the device name.
-//
-// When the gate succeeds, including a reachable burst with partial loss,
-// the remaining parts run in the order they were joined: SNMP, then SSH,
-// then SMART. A unit with ping omitted or true is pinged. There is no
-// opt-out for a target that blocks ICMP, so a failed ping skips its later
-// SNMP and SSH checks. HTTP and DNS checks are not parts of this join.
-// They keep their own collectors and still run when ping fails. A unit
-// stored with ping false has no ping part; its SNMP or SSH, if any, run
-// without that gate.
+// joined runs one target's checks in order. Ping is the join gate: a
+// failed ping skips later parts. HTTP and DNS checks are separate
+// collectors and still run when ping fails.
 func joinCollectors(name string, parts ...collect.Collector) collect.Collector {
 	if len(parts) == 1 {
 		return parts[0]
