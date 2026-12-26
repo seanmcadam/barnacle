@@ -39,6 +39,28 @@
   ];
   var strokeFor = ["#1d4ed8", "#0f766e", "#9a3412", "#7c3aed", "#b45309", "#0e7490"];
 
+  // uPlot paints legend markers with the series fill, which is transparent
+  // for most lines. Fill the marker with the stroke so the checkbox matches
+  // its outline. Hidden series stay dimmed by uPlot's .u-off rule.
+  function markerFill(u, i) {
+    var series = u && u.series ? u.series[i] : null;
+    if (!series) {
+      return "rgba(0,0,0,0)";
+    }
+    var stroke = series.stroke;
+    if (typeof stroke === "function") {
+      stroke = stroke(u, i);
+    }
+    if (stroke) {
+      return stroke;
+    }
+    var fill = series.fill;
+    if (typeof fill === "function") {
+      fill = fill(u, i);
+    }
+    return fill || "rgba(0,0,0,0)";
+  }
+
   function showNote(el, text) {
     var parent = el.parentNode;
     var doc = el.ownerDocument || document;
@@ -203,7 +225,7 @@
         scales: {
           x: { time: true, min: start, max: end }
         },
-        legend: { show: true }
+        legend: { show: true, markers: { fill: markerFill } }
       };
       var bands = [];
       Object.keys(mins).forEach(function (key) {

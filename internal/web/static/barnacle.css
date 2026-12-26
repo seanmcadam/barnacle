@@ -344,6 +344,48 @@ ul.series { margin: 0.5rem 0 0; padding-left: 1.1rem; }
 .drawing { min-width: 0; max-width: 100%; }
 .chart .uplot, .chart canvas, .chart .u-legend, .chart .u-wrap { max-width: 100%; }
 .chart .u-legend { overflow-wrap: anywhere; }
+.chart .u-legend .u-marker { border-radius: 0.15rem; }
+.chart .u-legend .u-off .u-marker,
+.chart .u-legend .u-off .u-label,
+.chart .u-legend .u-off .u-value { opacity: 0.3; }
+form.selection input.series-check {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.4rem 0 0;
+  border: 2px solid var(--series-color, #44403c);
+  border-radius: 0.15rem;
+  background: #fff;
+  vertical-align: -0.15em;
+  cursor: pointer;
+}
+form.selection input.series-min,
+form.selection input.series-avg,
+form.selection input.series-max { --series-color: #1d4ed8; }
+form.selection input.series-loss { --series-color: #b45309; }
+form.selection input.series-in { --series-color: #0f766e; }
+form.selection input.series-out { --series-color: #9a3412; }
+form.selection input.series-check:checked {
+  border-color: var(--series-color, #44403c);
+  background-color: var(--series-color, #44403c);
+}
+form.selection input.series-check:checked::after {
+  content: "";
+  position: absolute;
+  left: 0.22em;
+  top: 0.02em;
+  width: 0.22em;
+  height: 0.46em;
+  border: solid #fff;
+  border-width: 0 0.14em 0.14em 0;
+  transform: rotate(45deg);
+}
+form.selection input.series-check:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
 div.drawing, section.graph, section.home-graphs, ul.series, ul.series li { max-width: 100%; overflow-wrap: anywhere; }
 iframe.grafana { width: 100%; height: 220px; border: 0; background: #fff; }
 textarea.key { width: 100%; min-height: 9rem; font-family: ui-monospace, monospace; font-size: 0.8rem; }
