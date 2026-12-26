@@ -252,6 +252,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("POST /device/{name}/disabled", s.targetDisabled)
 	protected.HandleFunc("POST /device/{name}/home-graph", s.targetHomeGraph)
 	protected.HandleFunc("POST /targets/order", s.targetOrder)
+	protected.HandleFunc("POST /home-graphs/order", s.homeGraphOrder)
 	protected.HandleFunc("GET /device/{name}/scan", s.scanPage)
 	protected.HandleFunc("POST /device/{name}/scan", s.scanPost)
 	protected.HandleFunc("POST /device/{name}/scan/apply", s.scanApply)

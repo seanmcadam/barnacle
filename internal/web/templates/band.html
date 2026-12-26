@@ -1,5 +1,5 @@
 {{define "band"}}
-<section class="graph" id="{{if .ID}}{{.ID}}{{else}}{{.Kind}}{{end}}" data-renderer="{{.Renderer}}" data-range="{{.Range}}">
+<section class="graph" id="{{if .ID}}{{.ID}}{{else}}{{.Kind}}{{end}}"{{if .DisableHref}} data-graph="{{.ID}}"{{end}} data-renderer="{{.Renderer}}" data-range="{{.Range}}">
 <div class="region graph-card">
 <div class="graph-info">
 <a class="title" href="{{.Href}}"><h2>{{.Title}}</h2></a>

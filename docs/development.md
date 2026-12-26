@@ -78,7 +78,10 @@ light opens the target page. Each configured SNMP interface on that
 page links to its bandwidth and error graphs. With no `homeGraphs`
 groups, the homepage draws a separate uplink latency graph and a
 separate interface bandwidth graph for each target that has those
-series. Each of those graphs has a Disable checkbox that writes
+series. Drag a graph box to rearrange those graphs; the browser
+posts `POST /home-graphs/order` with a CSRF token, and the new
+order is saved as `homeGraphOrder` in pretty-printed `config.json`.
+Each of those graphs has a Disable checkbox that writes
 `homeUplink` or `homeBandwidth` to pretty-printed `config.json`.
 `/config` has the same enable controls under that target. With groups
 configured, the selected group replaces those graphs.

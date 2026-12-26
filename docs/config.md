@@ -199,7 +199,8 @@ thresholds, and a saved `label`.
 }
 ```
 
-`homeGraphs` may be omitted. `secureCookies` is omitted when false.
+`homeGraphs` may be omitted. `homeGraphOrder` may be omitted.
+`secureCookies` is omitted when false.
 `probe` is omitted when `allowCidrs` is empty. Other top-level fields
 are written on save.
 
@@ -225,6 +226,7 @@ are written on save.
 | `traps` | object | enabled false; listen `":162"` | see [traps](#traps) | Inbound SNMP trap receiver. |
 | `rules` | array | default `[]` | see [rules](#rules) | Log and trap alert rules. None are built in. |
 | `homeGraphs` | object | omitted is valid | see [homeGraphs](#homegraphs) | Homepage graph groups. |
+| `homeGraphOrder` | array of strings | omitted | unique `uplink-<schedule>` or `bandwidth-<schedule>` ids | Homepage latency and bandwidth graph order. Omitted keeps `targets` order, uplink then bandwidth for each target. Dragging a graph on `/` writes this list. Unknown ids are ignored when the page is drawn. A graph missing from the list is drawn after the saved ids. |
 | `probe` | object | omitted | see [probe](#probe) | Optional allow-list for probe, scan, preflight, and install. |
 
 ## keyStore
@@ -540,8 +542,10 @@ a higher number is less severe and does not fire.
 
 An absent block is valid. With no groups, the homepage draws one
 uplink latency graph and one interface bandwidth graph per target
-that has those series and has not turned that graph off. With groups,
-the selected group replaces those graphs.
+that has those series and has not turned that graph off. Those
+boxes follow `homeGraphOrder` when that list is set. Dragging a
+box on `/` rewrites `homeGraphOrder` and leaves every other field
+unchanged. With groups, the selected group replaces those graphs.
 
 Groups are ordered by `order`, then file order for ties. `order` does
 not have to be unique. Empty `selectedGroup` means the first group

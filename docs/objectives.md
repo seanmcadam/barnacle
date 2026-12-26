@@ -17,7 +17,8 @@ Starlink tiles under Barnacle Host and Starlink(s), and the homepage
 graphs (requirement 8.10). Lights follow `targets` order and can be
 rearranged by drag and drop. With no `homeGraphs` groups those graphs
 are one uplink latency graph and one interface bandwidth graph per
-target that has those series. Light colors follow the rules
+target that has those series. Those graph boxes can be rearranged
+by drag and drop. Light colors follow the rules
 settled in O2-3. Detail pages and alerts still use warn and critical
 (8.11).
 
