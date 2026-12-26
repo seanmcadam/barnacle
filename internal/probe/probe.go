@@ -5,13 +5,13 @@
 // it under the terms of the GNU General Public License, version 2, as
 // published by the Free Software Foundation.
 
-// Package probe discovers monitors for one host (requirement 9).
+// Package probe discovers monitors for one host.
 //
-// Run walks the steps in requirement 9.2 and returns suggested monitors
-// as checkboxes. It does not write the config. The caller merges the
-// checked suggestions and saves through internal/config. Network, SNMP,
-// and time sit behind Transport so tests pass a fake. SSH preflight is
-// the same internal/preflight used before a monitor is saved.
+// Run returns suggested monitors as checkboxes. It does not write the
+// config. The caller merges the checked suggestions and saves through
+// internal/config. Network, SNMP, and time sit behind Transport so tests
+// pass a fake. SSH preflight is the same internal/preflight used before
+// a monitor is saved.
 
 package probe
 
@@ -56,18 +56,15 @@ const (
 	maxIfaces = 64
 )
 
-// TCPPorts and UDPPorts are the ports the scan tries. The v0.2.0 list
-// from requirement 9.2 is kept. Alternate web ports used by network
-// devices, appliances, and homelab UIs are added for O3-2.
-//
-// Alternate web ports: 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888,
-// 9000, 9090, 9443. TCP connects run concurrently with a short timeout
-// so closed or filtered ports do not spend the probe budget.
+// tcpPorts and udpPorts are the ports the scan tries. Alternate web
+// ports used by network devices, appliances, and homelab UIs are
+// included. TCP connects run concurrently with a short timeout so
+// closed or filtered ports do not spend the probe budget.
 var (
-	TCPPorts = []int{22, 53, 80, 443, 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888, 9000, 9090, 9100, 9200, 9443}
-	UDPPorts = []int{161, 53}
-	// WebPorts are the HTTP/HTTPS ports probed when TCP reports them open.
-	WebPorts = []int{80, 443, 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888, 9000, 9090, 9443}
+	tcpPorts = []int{22, 53, 80, 443, 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888, 9000, 9090, 9100, 9200, 9443}
+	udpPorts = []int{161, 53}
+	// webPorts are the HTTP/HTTPS ports probed when TCP reports them open.
+	webPorts = []int{80, 443, 3000, 5000, 8000, 8006, 8080, 8081, 8443, 8888, 9000, 9090, 9443}
 )
 
 // ErrLimited is returned when a probe for the same host is requested
@@ -269,13 +266,13 @@ func Run(ctx context.Context, opt Options) (Report, error) {
 		report.step("ping", "no reply", nil)
 	}
 
-	tcp, tcpSteps, tcpDetail := scanTCP(ctx, opt.Transport, opt.Host, TCPPorts)
+	tcp, tcpSteps, tcpDetail := scanTCP(ctx, opt.Transport, opt.Host, tcpPorts)
 	report.Steps = append(report.Steps, tcpSteps...)
 	report.step("tcp", strings.Join(tcpDetail, ","), nil)
 
 	udp := map[int]bool{}
 	var udpDetail []string
-	for _, port := range UDPPorts {
+	for _, port := range udpPorts {
 		open, openErr := opt.Transport.UDPOpen(ctx, opt.Host, port, opt.Config)
 		if openErr != nil {
 			report.step(fmt.Sprintf("udp/%d", port), "", openErr)

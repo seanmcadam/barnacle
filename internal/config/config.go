@@ -7,24 +7,15 @@
 
 // Package config loads, saves, and validates Barnacle's JSON config.
 //
-// The file is pretty-printed (requirement 4.5): two-space indentation from
-// json.MarshalIndent, field order from these struct definitions, and one
-// trailing newline. Open writes the blank default when the file is missing
-// and leaves an existing file untouched (requirement 4.3). An empty
-// storagePath means metric storage is ephemeral (requirement 3.2). An empty
-// notifier is null. An empty auth mode is none. An empty listen address
-// is :8080. An empty graphRenderer is native. An empty retention keeps
-// raw metrics for 90 days and logs, traps, and alerts for 30 days. An
-// empty target display is
-// status, a bingo tile and not a home graph. Each target is one monitored
-// unit. Ping, SNMP, SSH, and the DNS and HTTP checks for that address
-// live on the entry. A v0.2.0 file still has a top-level checks array;
-// Unmarshal folds those checks onto the matching entry and does not
-// rewrite the file. The next Save writes the per-IP shape. Host stats,
-// Starlink, syslog, and the trap listener stay top-level. homeGraphs,
-// when present, is the homepage graph groups. homeGraphOrder, when
-// present, is the homepage latency and bandwidth graph order. This
-// package does not open a store or run a collector.
+// The file is pretty-printed with two-space indentation, field order from
+// these struct definitions, and one trailing newline. Open writes the
+// blank default when the file is missing and leaves an existing file
+// untouched. An empty storagePath means metric storage is ephemeral.
+// Empty notifier, auth, listen, graphRenderer, retention, and target
+// display keep their defaults. Each target is one monitored unit.
+// Unmarshal folds a v0.2.0 top-level checks array onto the matching
+// entry and does not rewrite the file. This package does not open a
+// store or run a collector.
 
 package config
 

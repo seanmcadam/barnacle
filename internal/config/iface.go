@@ -22,7 +22,7 @@ import (
 func IfaceIdent(raw string, index int, used map[string]struct{}) string {
 	name := strings.TrimSpace(raw)
 	if ValidIface(name) != nil {
-		name = SanitizeIface(name)
+		name = sanitizeIface(name)
 	}
 	if name == "" {
 		if index > 0 {
@@ -35,7 +35,7 @@ func IfaceIdent(raw string, index int, used map[string]struct{}) string {
 		name = clipIface(name, MaxIfaceName)
 	}
 	if ValidIface(name) != nil {
-		name = SanitizeIface(name)
+		name = sanitizeIface(name)
 		if name == "" {
 			name = "iface"
 		}
@@ -61,10 +61,10 @@ func IfaceIdent(raw string, index int, used map[string]struct{}) string {
 	}
 }
 
-// SanitizeIface rewrites raw into a ValidIface token. Disallowed
+// sanitizeIface rewrites raw into a ValidIface token. Disallowed
 // characters become '-', runs of '-' collapse, and path segments that
 // would fail ValidIface are replaced. The result may still be empty.
-func SanitizeIface(raw string) string {
+func sanitizeIface(raw string) string {
 	var b strings.Builder
 	for _, r := range raw {
 		if ifaceRune(r) {

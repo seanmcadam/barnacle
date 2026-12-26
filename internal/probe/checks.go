@@ -90,7 +90,7 @@ func (r *Report) deviceChecks(ctx context.Context, opt Options, facts SNMPFacts,
 			if snmpOK {
 				r.DeviceChecks = append(r.DeviceChecks, snmpFamilyCheck(ctx, opt, facts, family, ubiquitiOIDs()))
 			}
-			r.DeviceChecks = append(r.DeviceChecks, webFamilyCheck(ctx, opt, family, hits, ubiquitiPaths(opt.Host, hits)))
+			r.DeviceChecks = append(r.DeviceChecks, webFamilyCheck(ctx, opt, family, hits, nil))
 		case "synology":
 			if snmpOK {
 				r.DeviceChecks = append(r.DeviceChecks, snmpFamilyCheck(ctx, opt, facts, family, synologyOIDs()))
@@ -481,12 +481,6 @@ func synologyPaths(host string, hits []httpHit) []string {
 		return []string{u}
 	}
 	return []string{httpURL("http", host, 5000, "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.DSM.Info")}
-}
-
-func ubiquitiPaths(host string, hits []httpHit) []string {
-	_ = host
-	_ = hits
-	return nil
 }
 
 func proxmoxVersion(body string) string {
