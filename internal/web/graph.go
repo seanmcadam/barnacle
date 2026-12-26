@@ -61,6 +61,7 @@ type graphView struct {
 	Drawing     template.HTML
 	DisableHref string
 	DisableKind string
+	Addr        string
 }
 
 type choiceView struct {
@@ -141,6 +142,7 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 	for _, target := range cfg.Targets {
 		name := target.ScheduleName()
 		href := homeGraphHref(s, target)
+		addr := s.homeGraphAddr(target)
 		if target.HomeUplinkOn() {
 			series := seriesForTarget(uplinkAll, name)
 			if len(series) > 0 {
@@ -148,6 +150,7 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 				graph.ID = "uplink-" + name
 				graph.DisableHref = href + "/home-graph"
 				graph.DisableKind = "uplink"
+				graph.Addr = addr
 				graphs = append(graphs, graph)
 				if len(graph.Series) > 0 {
 					charts = charts || renderer == config.RendererNative
@@ -161,6 +164,7 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 				graph.ID = "bandwidth-" + name
 				graph.DisableHref = href + "/home-graph"
 				graph.DisableKind = "bandwidth"
+				graph.Addr = addr
 				graphs = append(graphs, graph)
 				if len(graph.Series) > 0 {
 					charts = charts || renderer == config.RendererNative
@@ -177,6 +181,16 @@ func homeGraphHref(s *Server, target config.Target) string {
 		href = "/device/" + key
 	}
 	return href
+}
+
+// homeGraphAddr is the address shown under a per-target home graph title.
+// A resolved or canonical IP wins. A hostname that has not resolved yet
+// stays as the configured address, matching the traffic lights.
+func (s *Server) homeGraphAddr(target config.Target) string {
+	if key := s.pageKey(target.Address); key != "" {
+		return key
+	}
+	return strings.TrimSpace(target.Address)
 }
 
 func seriesForTarget(series []seriesView, name string) []seriesView {

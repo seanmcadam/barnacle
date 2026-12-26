@@ -8,6 +8,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,6 +54,45 @@ func TestHomeTargetGraphs(t *testing.T) {
 		}
 		if strings.Index(body, `id="uplink-gw"`) > strings.Index(body, `id="bandwidth-gw"`) || strings.Index(body, `id="bandwidth-gw"`) > strings.Index(body, `id="uplink-pi"`) {
 			t.Fatalf("graph order\n%s", body)
+		}
+		assertGraphAddrBelowTitle(t, gwUp, "gw uplink latency", "192.0.2.1")
+		assertGraphAddrBelowTitle(t, gwBw, "gw interface bandwidth", "192.0.2.1")
+		assertGraphAddrBelowTitle(t, piUp, "pi uplink latency", "192.0.2.2")
+	})
+
+	t.Run("home: each per-target graph shows the target IP below the title", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.target("gateway", "::ffff:192.0.2.1")
+		f.cfg.Targets[0].Display = config.DisplayGraph
+		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkAvg}
+		f.cfg.Targets[0].SNMP = &config.SNMP{
+			Port: 161, Version: "2c", Community: "public", Timeout: "2s", Retries: 1,
+			Interfaces: []config.Interface{{Name: "eth0", Metrics: []string{"in"}}},
+		}
+		body := mustOK(t, f.handler(t), "/")
+		uplink := between(body, `id="uplink-gateway"`, `</section>`)
+		bandwidth := between(body, `id="bandwidth-gateway"`, `</section>`)
+		assertGraphAddrBelowTitle(t, uplink, "gateway uplink latency", "192.0.2.1")
+		assertGraphAddrBelowTitle(t, bandwidth, "gateway interface bandwidth", "192.0.2.1")
+		if strings.Contains(uplink, "::ffff:192.0.2.1") || strings.Contains(bandwidth, "::ffff:192.0.2.1") {
+			t.Fatalf("graph kept a non-canonical address\n%s\n%s", uplink, bandwidth)
+		}
+		detail := mustOK(t, f.handler(t), "/graph/uplink")
+		if strings.Contains(detail, `<p class="addr">`) {
+			t.Fatalf("combined graph page showed a target address\n%s", detail)
+		}
+
+		host := newFixture(t, now)
+		host.resolve = func(context.Context, string) (string, error) {
+			return "198.51.100.8", nil
+		}
+		host.target("gw", "gateway.example")
+		host.cfg.Targets[0].Display = config.DisplayGraph
+		host.cfg.Targets[0].UplinkMetrics = []string{config.UplinkAvg}
+		resolved := mustOK(t, host.handler(t), "/")
+		assertGraphAddrBelowTitle(t, between(resolved, `id="uplink-gw"`, `</section>`), "gw uplink latency", "198.51.100.8")
+		if strings.Contains(between(resolved, `id="uplink-gw"`, `</section>`), "gateway.example") {
+			t.Fatalf("resolved hostname stayed on the graph\n%s", resolved)
 		}
 	})
 
@@ -199,4 +239,16 @@ func TestHomeTargetGraphs(t *testing.T) {
 			t.Fatalf("enabled uplink missing\n%s", home)
 		}
 	})
+}
+
+func assertGraphAddrBelowTitle(t *testing.T, section, title, addr string) {
+	t.Helper()
+	heading := "<h2>" + title + "</h2>"
+	line := `<p class="addr">` + addr + `</p>`
+	titleAt := strings.Index(section, heading)
+	addrAt := strings.Index(section, line)
+	rangeAt := strings.Index(section, `class="ranges"`)
+	if titleAt < 0 || addrAt < 0 || rangeAt < 0 || titleAt > addrAt || addrAt > rangeAt {
+		t.Fatalf("address %q is not below title %q\n%s", addr, title, section)
+	}
 }
