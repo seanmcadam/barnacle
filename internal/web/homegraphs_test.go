@@ -525,16 +525,20 @@ func TestHomeGraphJS(t *testing.T) {
 }
 
 type graphJSResult struct {
-	Drawn   bool        `json:"drawn"`
-	Labels  []string    `json:"labels"`
-	Dashes  [][]float64 `json:"dashes"`
-	Axis    []string    `json:"axis"`
-	Queries []string    `json:"queries"`
-	XMin    float64     `json:"xMin"`
-	XMax    float64     `json:"xMax"`
-	Text    string      `json:"text"`
-	Note    string      `json:"note"`
-	HTML    string      `json:"html"`
+	Drawn              bool        `json:"drawn"`
+	Labels             []string    `json:"labels"`
+	Dashes             [][]float64 `json:"dashes"`
+	Strokes            []string    `json:"strokes"`
+	Fills              []string    `json:"fills"`
+	MarkerFills        []string    `json:"markerFills"`
+	MarkerFillsWrapped []string    `json:"markerFillsWrapped"`
+	Axis               []string    `json:"axis"`
+	Queries            []string    `json:"queries"`
+	XMin               float64     `json:"xMin"`
+	XMax               float64     `json:"xMax"`
+	Text               string      `json:"text"`
+	Note               string      `json:"note"`
+	HTML               string      `json:"html"`
 }
 
 func runGraphJS(t *testing.T, node string, spec chartSpec, mode string) graphJSResult {

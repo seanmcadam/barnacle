@@ -16,6 +16,27 @@ if (!graphPath) {
   process.exit(2);
 }
 
+function markerFills(opts, wrap) {
+  var series = opts.series || [];
+  var fill = opts.legend && opts.legend.markers && opts.legend.markers.fill;
+  if (typeof fill !== "function") {
+    return [];
+  }
+  var view = series;
+  if (wrap) {
+    view = series.map(function (s) {
+      return {
+        stroke: function () { return s.stroke || ""; },
+        fill: function () { return s.fill || ""; },
+      };
+    });
+  }
+  var u = { series: view };
+  return series.map(function (_, i) {
+    return fill(u, i) || "";
+  });
+}
+
 let captured = null;
 global.uPlot = function (opts, data, el) {
   var axis = [];
@@ -27,6 +48,9 @@ global.uPlot = function (opts, data, el) {
     labels: (opts.series || []).map(function (s) { return s.label || ""; }),
     dashes: (opts.series || []).map(function (s) { return s.dash || []; }),
     strokes: (opts.series || []).map(function (s) { return s.stroke || ""; }),
+    fills: (opts.series || []).map(function (s) { return s.fill || ""; }),
+    markerFills: markerFills(opts, false),
+    markerFillsWrapped: markerFills(opts, true),
     axis: axis,
     queries: queries,
     xMin: opts.scales && opts.scales.x ? opts.scales.x.min : null,

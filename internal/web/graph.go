@@ -74,6 +74,7 @@ type boxView struct {
 	Owner string
 	Value string
 	Label string
+	Tone  string
 	On    bool
 }
 
@@ -561,7 +562,7 @@ func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 				on[metric] = true
 			}
 			for _, metric := range []string{config.UplinkMin, config.UplinkAvg, config.UplinkMax, config.UplinkLoss} {
-				ch.Boxes = append(ch.Boxes, boxView{Owner: target.ScheduleName(), Value: metric, Label: metric, On: on[metric]})
+				ch.Boxes = append(ch.Boxes, boxView{Owner: target.ScheduleName(), Value: metric, Label: metric, Tone: metric, On: on[metric]})
 			}
 		}
 		if kind == "bandwidth" && target.SNMP != nil {
@@ -576,6 +577,7 @@ func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 						Owner: target.ScheduleName(),
 						Value: value,
 						Label: iface.DisplayName() + " " + metric,
+						Tone:  metric,
 						On:    on[value],
 					})
 				}
