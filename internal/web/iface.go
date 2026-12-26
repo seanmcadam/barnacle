@@ -24,25 +24,32 @@ import (
 const noRangeSamples = "No samples in this range."
 
 type ifaceView struct {
-	Title      string
-	Status     []StatusItem
-	User       string
-	Nav        string
-	Label      string
-	Addr       string
-	Iface      string
-	Tone       string
-	State      string
-	Detail     string
-	TargetHref string
-	ScanHref   string
-	Self       string
-	Range      string
-	Skip       string
-	IfaceState string
-	Empty      string
-	Bandwidth  template.HTML
-	Errors     template.HTML
+	Title           string
+	Status          []StatusItem
+	User            string
+	Nav             string
+	Label           string
+	Addr            string
+	Iface           string
+	Tone            string
+	State           string
+	Detail          string
+	TargetHref      string
+	ScanHref        string
+	Self            string
+	Range           string
+	Skip            string
+	IfaceState      string
+	Empty           string
+	Bandwidth       template.HTML
+	Errors          template.HTML
+	BandwidthEmpty  string
+	ErrorsEmpty     string
+	BandwidthRange  string
+	ErrorsRange     string
+	Ranges          []rangeChoice
+	BandwidthRanges []rangeChoice
+	ErrorsRanges    []rangeChoice
 }
 
 func (s *Server) ifacePage(w http.ResponseWriter, r *http.Request) {
@@ -213,23 +220,32 @@ func (s *Server) loadIface(r *http.Request, target config.Target, iface string) 
 	if ref == "" {
 		ref = target.ScheduleName()
 	}
-	span := pageRange(r)
+	global := pageRange(r)
 	self := interfaceHref(ref, iface)
+	ids := []string{"bandwidth", "errors"}
+	overrides := graphOverrides(r, ids, global)
+	bwSpan := graphRange(r, "bandwidth", global)
+	errSpan := graphRange(r, "errors", global)
 	scanKey, _ := s.scanIdentity(target)
 	shown := configuredIfaceDisplay(target, iface)
 	view := ifaceView{
-		Title:      page.Label + " " + shown,
-		Label:      page.Label,
-		Addr:       page.Addr,
-		Iface:      shown,
-		Tone:       page.Tone,
-		State:      page.State,
-		Detail:     page.Detail,
-		TargetHref: targetHref(ref),
-		ScanHref:   scanHref(scanRef(scanKey, target)),
-		Self:       self,
-		Range:      span,
-		Skip:       page.InterfaceNote,
+		Title:           page.Label + " " + shown,
+		Label:           page.Label,
+		Addr:            page.Addr,
+		Iface:           shown,
+		Tone:            page.Tone,
+		State:           page.State,
+		Detail:          page.Detail,
+		TargetHref:      targetHref(ref),
+		ScanHref:        scanHref(scanRef(scanKey, target)),
+		Self:            self,
+		Range:           global,
+		Skip:            page.InterfaceNote,
+		BandwidthRange:  bwSpan,
+		ErrorsRange:     errSpan,
+		Ranges:          globalRangeChoices(self, "", global),
+		BandwidthRanges: graphRangeChoices(self, "", global, "bandwidth", bwSpan, overrides),
+		ErrorsRanges:    graphRangeChoices(self, "", global, "errors", errSpan, overrides),
 	}
 	if view.Skip == "" && key != "" {
 		state, err := s.linkState(r.Context(), model.LinkTarget(key, iface))
@@ -238,18 +254,32 @@ func (s *Server) loadIface(r *http.Request, target config.Target, iface string) 
 		}
 		view.IfaceState = state
 	}
-	window, _ := rangeWindow(span)
 	now := s.now()
-	has, err := s.ifaceHasSamples(r.Context(), key, iface, now.Add(-window), now.Add(time.Second))
+	end := now.Add(time.Second)
+	bwWindow, _ := rangeWindow(bwSpan)
+	errWindow, _ := rangeWindow(errSpan)
+	bwHas, err := s.ifaceHasSamples(r.Context(), key, iface, now.Add(-bwWindow), end)
 	if err != nil {
 		return ifaceView{}, err
 	}
-	if !has {
+	errHas, err := s.ifaceHasSamples(r.Context(), key, iface, now.Add(-errWindow), end)
+	if err != nil {
+		return ifaceView{}, err
+	}
+	if !bwHas && !errHas {
 		view.Empty = noRangeSamples
 		return view, nil
 	}
-	view.Bandwidth = ifaceDrawing("bandwidth", span, "octets/s", ifaceBandwidthSeries(key, iface))
-	view.Errors = ifaceDrawing("errors", span, "errors/s", ifaceErrorSeries(key, iface))
+	if bwHas {
+		view.Bandwidth = ifaceDrawing("bandwidth", bwSpan, "octets/s", ifaceBandwidthSeries(key, iface))
+	} else {
+		view.BandwidthEmpty = noRangeSamples
+	}
+	if errHas {
+		view.Errors = ifaceDrawing("errors", errSpan, "errors/s", ifaceErrorSeries(key, iface))
+	} else {
+		view.ErrorsEmpty = noRangeSamples
+	}
 	return view, nil
 }
 

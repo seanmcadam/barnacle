@@ -5,12 +5,8 @@
 <a class="title" href="{{.Href}}"><h2>{{.Title}}</h2></a>
 {{if .Addr}}<p class="addr">{{.Addr}}</p>{{end}}
 <nav class="ranges" aria-label="Time range">
-<a href="{{.Self}}?range=6h"{{if eq .Range "6h"}} class="on" aria-current="true"{{end}}>6h</a>
-<a href="{{.Self}}?range=1d"{{if eq .Range "1d"}} class="on" aria-current="true"{{end}}>1d</a>
-<a href="{{.Self}}?range=7d"{{if eq .Range "7d"}} class="on" aria-current="true"{{end}}>7d</a>
-<a href="{{.Self}}?range=30d"{{if eq .Range "30d"}} class="on" aria-current="true"{{end}}>30d</a>
-<a href="{{.Self}}?range=1y"{{if eq .Range "1y"}} class="on" aria-current="true"{{end}}>1y</a>
-</nav>
+{{range .Ranges}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Span}}</a>
+{{end}}</nav>
 {{template "toggle" .}}
 {{if .DisableHref}}
 <form class="disable-check home-graph-disable" method="post" action="{{.DisableHref}}">

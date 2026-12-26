@@ -89,6 +89,10 @@ func TestHomeGraphs(t *testing.T) {
 		if strings.Count(body, `data-range="7d"`) != 2 {
 			t.Fatalf("ranges\n%s", body)
 		}
+		global := between(body, `id="home-ranges"`, `</nav>`)
+		if !strings.Contains(global, `href="/?range=7d" aria-current="true" class="on"`) && !strings.Contains(global, `href="/?range=7d" class="on" aria-current="true"`) {
+			t.Fatalf("global 7d\n%s", global)
+		}
 		for _, id := range []string{"uplink-gw", "bandwidth-router"} {
 			section := between(body, `id="`+id+`"`, `</section>`)
 			if strings.Contains(section, `<p class="range">`) {
@@ -114,7 +118,7 @@ func TestHomeGraphs(t *testing.T) {
 			if !strings.Contains(section, `href="/?range=6h" class="on" aria-current="true"`) {
 				t.Fatalf("%s 6h range\n%s", id, section)
 			}
-			if !strings.Contains(section, `href="/?range=6h"`) {
+			if !strings.Contains(section, ">6h<") {
 				t.Fatalf("%s missing 6h choice\n%s", id, section)
 			}
 		}
@@ -123,8 +127,8 @@ func TestHomeGraphs(t *testing.T) {
 			t.Fatal("default range is not 1d")
 		}
 		uplink := between(home, `id="uplink-gw"`, `</section>`)
-		sixAt := strings.Index(uplink, `href="/?range=6h"`)
-		dayAt := strings.Index(uplink, `href="/?range=1d"`)
+		sixAt := strings.Index(uplink, ">6h<")
+		dayAt := strings.Index(uplink, ">1d<")
 		if sixAt < 0 || dayAt < 0 || sixAt > dayAt {
 			t.Fatalf("6h is not first\n%s", uplink)
 		}

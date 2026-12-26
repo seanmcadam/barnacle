@@ -12,7 +12,6 @@ import (
 	"html"
 	"html/template"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -69,12 +68,14 @@ type homeSeriesLegend struct {
 }
 
 type homeGraphPanel struct {
+	ID       string
 	Title    string
 	Range    string
 	Empty    string
 	UnitNote string
 	Series   []homeSeriesLegend
 	Drawings []template.HTML
+	Ranges   []rangeChoice
 }
 
 type homeGroupPage struct {
@@ -92,32 +93,41 @@ func homeGroupsConfigured(cfg config.Config) bool {
 }
 
 func (s *Server) loadHomeGroups(r *http.Request, cfg config.Config) (homeGroupPage, error) {
-	span := pageRange(r)
+	global := pageRange(r)
 	groups := orderedHomeGroups(cfg.HomeGraphs.Groups)
 	selected, note := pickHomeGroup(r, cfg.HomeGraphs, groups)
 	page := homeGroupPage{
 		Note:     note,
-		Range:    span,
+		Range:    global,
 		Selected: selected.ID,
-		Ranges:   homeRangeChoices(selected.ID, span),
+		Ranges:   homeRangeChoices(selected.ID, global),
 	}
 	for _, group := range groups {
 		page.Choices = append(page.Choices, homeGroupChoice{
 			ID:    group.ID,
 			Title: group.Title,
-			Href:  homeHref(group.ID, span),
+			Href:  homeHref(group.ID, global),
 			On:    group.ID == selected.ID,
 		})
 	}
-	window, _ := rangeWindow(span)
+	ids := make([]string, len(selected.Graphs))
+	for i := range selected.Graphs {
+		ids[i] = homeGraphID(i)
+	}
+	overrides := graphOverrides(r, ids, global)
 	now := s.now()
-	start := now.Add(-window)
 	end := now.Add(time.Second)
-	for _, graph := range selected.Graphs {
+	for i, graph := range selected.Graphs {
+		id := ids[i]
+		span := graphRange(r, id, global)
+		window, _ := rangeWindow(span)
+		start := now.Add(-window)
 		panel, charts, err := s.homeGraphPanel(r.Context(), cfg, graph, span, start, end)
 		if err != nil {
 			return homeGroupPage{}, err
 		}
+		panel.ID = id
+		panel.Ranges = graphRangeChoices("/", selected.ID, global, id, span, overrides)
 		if charts {
 			page.Charts = true
 		}
@@ -170,25 +180,14 @@ func defaultHomeGroup(graphs *config.HomeGraphs, groups []config.HomeGraphGroup)
 }
 
 func homeHref(group, span string) string {
-	q := url.Values{}
-	if group != "" {
-		q.Set("group", group)
-	}
-	if span == "" {
-		span = "1d"
-	}
-	q.Set("range", span)
-	return "/?" + q.Encode()
+	return rangeHref("/", group, span, nil)
 }
 
 func homeRangeChoices(group, span string) []homeRangeChoice {
-	out := make([]homeRangeChoice, 0, 5)
-	for _, choice := range []string{"6h", "1d", "7d", "30d", "1y"} {
-		out = append(out, homeRangeChoice{
-			Span: choice,
-			Href: homeHref(group, choice),
-			On:   choice == span,
-		})
+	choices := globalRangeChoices("/", group, span)
+	out := make([]homeRangeChoice, 0, len(choices))
+	for _, choice := range choices {
+		out = append(out, homeRangeChoice{Span: choice.Span, Href: choice.Href, On: choice.On})
 	}
 	return out
 }

@@ -27,15 +27,18 @@
 <nav class="groups" id="home-groups" aria-label="Graph groups">
 {{range .Groups}}<a href="{{.Href}}"{{if .On}} aria-current="page" class="on"{{end}}>{{.Title}}</a>
 {{end}}</nav>
-<nav class="ranges" id="home-ranges" aria-label="Time range">
+<nav class="ranges" id="home-ranges" aria-label="All graphs time range">
 {{range .GroupRanges}}<a href="{{.Href}}"{{if .On}} aria-current="true" class="on"{{end}}>{{.Span}}</a>
 {{end}}</nav>
 {{range $i, $graph := .HomeGraphs}}
-<section class="graph" id="home-graph-{{$i}}" data-renderer="native" data-range="{{$graph.Range}}">
+<section class="graph" id="{{if $graph.ID}}{{$graph.ID}}{{else}}home-graph-{{$i}}{{end}}" data-renderer="native" data-range="{{$graph.Range}}">
 <div class="region graph-card">
 <div class="graph-info">
 <h2>{{$graph.Title}}</h2>
 {{if $graph.UnitNote}}<p class="note-line">{{$graph.UnitNote}}</p>{{end}}
+<nav class="ranges" aria-label="Time range">
+{{range $graph.Ranges}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Span}}</a>
+{{end}}</nav>
 </div>
 <div class="graph-plot">
 {{if $graph.Empty}}
@@ -50,6 +53,11 @@
 {{end}}
 </section>
 {{- else}}
+{{- if .TargetGraphs}}
+<nav class="ranges home-ranges" id="home-ranges" aria-label="All graphs time range">
+{{range .HomeRanges}}<a href="{{.Href}}"{{if .On}} aria-current="true" class="on"{{end}}>{{.Span}}</a>
+{{end}}</nav>
+{{end}}
 {{range .TargetGraphs}}
 {{template "band" .}}
 {{end}}

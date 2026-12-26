@@ -335,6 +335,7 @@ div.region.graph-card {
 }
 .graph-plot p.empty { margin: 0.35rem 0 0; }
 nav.ranges { margin: 0.25rem 0; }
+nav.home-ranges { padding: 0.75rem 1rem 0; }
 p.unit { margin: 0.15rem 0 0.4rem; color: #57534e; font-size: 0.85rem; }
 p.range { margin: 0.15rem 0 0.75rem; color: #57534e; }
 main.page h1 { overflow-wrap: anywhere; }
