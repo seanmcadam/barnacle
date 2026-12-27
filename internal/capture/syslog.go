@@ -61,8 +61,30 @@ func SyslogFromLogsHTML(page []byte) ([]byte, error) {
 		host = "-"
 	}
 	pri := fac*8 + sev
-	stamp := time.Now().UTC().Format(time.RFC3339)
+	stamp, err := syslogStamp(cells[0])
+	if err != nil {
+		return nil, err
+	}
 	return []byte(fmt.Sprintf("<%d>1 %s %s - - - - %s", pri, stamp, host, msg)), nil
+}
+
+// syslogStamp turns the logs-page clock into an RFC 5424 timestamp.
+// The page format has no zone, so the rebuilt stamp is UTC. Capture
+// goldens stay stable because the stamp comes from the stored row.
+func syslogStamp(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006 01 02 (Mon) 15:04:05",
+		"2006 01 02 (Mon) 3:04:05 PM",
+	} {
+		when, err := time.Parse(layout, raw)
+		if err == nil {
+			return when.UTC().Format(time.RFC3339), nil
+		}
+	}
+	return "", fmt.Errorf("capture: syslog time %q", raw)
 }
 
 func tableCells(row string) []string {

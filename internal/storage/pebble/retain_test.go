@@ -232,3 +232,66 @@ func TestRetainIndependentHorizons(t *testing.T) {
 		t.Fatalf("trap index after retain = %+v", bySource)
 	}
 }
+
+func TestRetainKeepsLogAndTrapViewsAligned(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenFS(vfs.NewMem(), "barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	n := logIndexDeleteBatch + 8
+	logs := make([]model.LogEvent, 0, n+1)
+	traps := make([]model.TrapEvent, 0, n+1)
+	for i := 0; i < n; i++ {
+		when := base.Add(time.Duration(i) * time.Second)
+		logs = append(logs, model.LogEvent{
+			Time: when, Host: "pi", Severity: 3, Message: fmt.Sprintf("old-%d", i),
+		})
+		traps = append(traps, model.TrapEvent{
+			Time: when, Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: fmt.Sprintf("old-%d", i),
+		})
+	}
+	keep := base.Add(time.Duration(n+5) * time.Second)
+	logs = append(logs, model.LogEvent{Time: keep, Host: "pi", Severity: 3, Message: "keep"})
+	traps = append(traps, model.TrapEvent{Time: keep, Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.4", Name: "keep"})
+	if err := db.AppendLogs(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AppendTraps(ctx, traps); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Retain(ctx, keep, keep); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := db.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queried, err := db.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || len(queried) != 1 || listed[0].Message != "keep" || queried[0].Message != "keep" {
+		t.Fatalf("logs list=%+v query=%+v", listed, queried)
+	}
+	var scanned []model.TrapEvent
+	if err := db.ScanTraps(ctx, time.Time{}, time.Time{}, func(trap model.TrapEvent) error {
+		scanned = append(scanned, trap)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bySource, err := db.QueryTrapsBySource(ctx, "10.0.0.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scanned) != 1 || len(bySource) != 1 || scanned[0].Name != "keep" || bySource[0].Name != "keep" {
+		t.Fatalf("traps scan=%+v source=%+v", scanned, bySource)
+	}
+}

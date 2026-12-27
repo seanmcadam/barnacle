@@ -157,15 +157,22 @@ func TestWriteProfileAndSmart(t *testing.T) {
 
 func TestSyslogFromLogsHTML(t *testing.T) {
 	page := []byte(`<table id="syslog"><tbody>
-<tr><td>t</td><td>mint</td><td>user</td><td>notice</td><td>barnacle-capture</td></tr>
+<tr><td>2026 12 12 (Sat) 13:59:01</td><td>mint</td><td>user</td><td>notice</td><td>barnacle-capture</td></tr>
 </tbody></table>`)
 	got, err := SyslogFromLogsHTML(page)
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(got)
-	if !strings.HasPrefix(text, "<13>1 ") || !strings.Contains(text, " mint ") || !strings.HasSuffix(text, "barnacle-capture") {
+	if text != "<13>1 2026-12-12T13:59:01Z mint - - - - barnacle-capture" {
 		t.Fatalf("%s", text)
+	}
+	again, err := SyslogFromLogsHTML(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != text {
+		t.Fatalf("second capture %s", again)
 	}
 	empty := []byte(`<table id="syslog"><tbody><tr><td colspan="5">No syslog messages.</td></tr></tbody></table>`)
 	if _, err := SyslogFromLogsHTML(empty); err == nil {
@@ -180,11 +187,12 @@ func TestSyslogFromLogsHTMLErrors(t *testing.T) {
 	}{
 		{name: "no table", page: `<html></html>`},
 		{name: "no row", page: `<table id="syslog"><tbody></tbody></table>`},
-		{name: "truncated row", page: `<table id="syslog"><tbody><tr><td>t</td>`},
-		{name: "short row", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td></tr></tbody></table>`},
-		{name: "bad facility", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td><td>nope</td><td>notice</td><td>msg</td></tr></tbody></table>`},
-		{name: "bad severity", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td><td>user</td><td>nope</td><td>msg</td></tr></tbody></table>`},
-		{name: "empty message", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td><td>user</td><td>notice</td><td>   </td></tr></tbody></table>`},
+		{name: "truncated row", page: `<table id="syslog"><tbody><tr><td>2026 12 12 (Sat) 13:59:01</td>`},
+		{name: "short row", page: `<table id="syslog"><tbody><tr><td>2026 12 12 (Sat) 13:59:01</td><td>mint</td></tr></tbody></table>`},
+		{name: "bad facility", page: `<table id="syslog"><tbody><tr><td>2026 12 12 (Sat) 13:59:01</td><td>mint</td><td>nope</td><td>notice</td><td>msg</td></tr></tbody></table>`},
+		{name: "bad severity", page: `<table id="syslog"><tbody><tr><td>2026 12 12 (Sat) 13:59:01</td><td>mint</td><td>user</td><td>nope</td><td>msg</td></tr></tbody></table>`},
+		{name: "empty message", page: `<table id="syslog"><tbody><tr><td>2026 12 12 (Sat) 13:59:01</td><td>mint</td><td>user</td><td>notice</td><td>   </td></tr></tbody></table>`},
+		{name: "bad time", page: `<table id="syslog"><tbody><tr><td>t</td><td>mint</td><td>user</td><td>notice</td><td>msg</td></tr></tbody></table>`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,11 +201,11 @@ func TestSyslogFromLogsHTMLErrors(t *testing.T) {
 			}
 		})
 	}
-	got, err := SyslogFromLogsHTML([]byte(`<table id="syslog"><tbody><tr><td>t</td><td></td><td>user</td><td>notice</td><td>barnacle-capture</td></tr></tbody></table>`))
+	got, err := SyslogFromLogsHTML([]byte(`<table id="syslog"><tbody><tr><td>2026 12 12 (Sat) 1:59:01 PM</td><td></td><td>user</td><td>notice</td><td>barnacle-capture</td></tr></tbody></table>`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(got), " - ") {
+	if string(got) != "<13>1 2026-12-12T13:59:01Z - - - - - barnacle-capture" {
 		t.Fatalf("empty host was not rewritten: %s", got)
 	}
 	if (SecretError{Why: "password"}).Error() != "capture: refused to write: password" {

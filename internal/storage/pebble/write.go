@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
@@ -204,6 +205,9 @@ func rollupOf(points []point, start, width int64) (min, max, sum float64, count 
 		if p.t < start || p.t-start >= width {
 			continue
 		}
+		if math.IsNaN(p.v) {
+			continue
+		}
 		if first || p.v < min {
 			min = p.v
 		}
@@ -235,12 +239,21 @@ func (d *DB) Retain(ctx context.Context, samplesHorizon, eventsHorizon time.Time
 	if err := d.usable(); err != nil {
 		return err
 	}
-	// Index keys are not ordered by time, so expired entries are deleted
-	// in bounded batches before the primary log prefix is removed.
-	if err := d.deleteLogIndex(eventsHorizon.UnixNano()); err != nil {
+	eh := eventsHorizon.UnixNano()
+	// Primary log and trap keys are deleted with their index rows in the
+	// same batch so QueryLogs and QueryTrapsBySource cannot lose events
+	// that ListLogs and ScanTraps still return.
+	if err := d.deleteExpiredLogs(eh); err != nil {
 		return err
 	}
-	if err := d.deleteTrapIndex(eventsHorizon.UnixNano()); err != nil {
+	if err := d.deleteExpiredTraps(eh); err != nil {
+		return err
+	}
+	// Drop index rows whose primary event is already gone.
+	if err := d.deleteLogIndex(eh); err != nil {
+		return err
+	}
+	if err := d.deleteTrapIndex(eh); err != nil {
 		return err
 	}
 	b := d.pdb.NewBatch()
@@ -248,12 +261,9 @@ func (d *DB) Retain(ctx context.Context, samplesHorizon, eventsHorizon time.Time
 		_ = b.Close()
 		return err
 	}
-	eh := eventsHorizon.UnixNano()
-	for _, kind := range []byte{prefixLog, prefixAlert, prefixTrap} {
-		if err := deleteTimePrefix(b, kind, eh); err != nil {
-			_ = b.Close()
-			return err
-		}
+	if err := deleteTimePrefix(b, prefixAlert, eh); err != nil {
+		_ = b.Close()
+		return err
 	}
 	if err := d.deleteOutages(b, samplesHorizon.UnixNano()); err != nil {
 		_ = b.Close()
@@ -418,6 +428,100 @@ func (d *DB) seriesIDs() ([]uint64, error) {
 
 // logIndexDeleteBatch is how many expired index keys one delete pass holds.
 const logIndexDeleteBatch = 256
+
+func (d *DB) deleteExpiredLogs(h int64) error {
+	return d.deleteExpiredIndexed(prefixLog, h, func(k, v []byte) ([]byte, error) {
+		ts, seq, err := parseTimeSeq(prefixLog, k)
+		if err != nil {
+			return nil, err
+		}
+		event, err := decodeLog(v, instant(ts))
+		if err != nil {
+			return nil, err
+		}
+		sev, err := fitInt32(event.Severity)
+		if err != nil {
+			return nil, err
+		}
+		return logIndexKey(event.Host, sev, ts, seq)
+	})
+}
+
+func (d *DB) deleteExpiredTraps(h int64) error {
+	return d.deleteExpiredIndexed(prefixTrap, h, func(k, v []byte) ([]byte, error) {
+		ts, seq, err := parseTimeSeq(prefixTrap, k)
+		if err != nil {
+			return nil, err
+		}
+		trap, err := decodeTrap(v, instant(ts))
+		if err != nil {
+			return nil, err
+		}
+		return trapIndexKey(canonicalIPOrKeep(trap.Source), ts, seq)
+	})
+}
+
+// deleteExpiredIndexed removes primary keys strictly before h together
+// with the matching index key. Each batch is synced before the next
+// page, so a crash leaves both views of an event or neither.
+func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte) ([]byte, error)) error {
+	lower := []byte{kind}
+	upper := keyTimeSeq(kind, h, 0)
+	if bytes.Compare(lower, upper) >= 0 {
+		return nil
+	}
+	for {
+		iter, err := d.pdb.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
+		if err != nil {
+			return fmt.Errorf("storage: iter: %w", err)
+		}
+		type pair struct {
+			primary []byte
+			index   []byte
+		}
+		var doomed []pair
+		for valid := iter.First(); valid; valid = iter.Next() {
+			primary := append([]byte(nil), iter.Key()...)
+			value := append([]byte(nil), iter.Value()...)
+			index, err := indexKey(primary, value)
+			if err != nil {
+				_ = iter.Close()
+				return err
+			}
+			doomed = append(doomed, pair{primary: primary, index: index})
+			if len(doomed) == logIndexDeleteBatch {
+				break
+			}
+		}
+		if err := iter.Error(); err != nil {
+			_ = iter.Close()
+			return fmt.Errorf("storage: iter: %w", err)
+		}
+		if err := iter.Close(); err != nil {
+			return fmt.Errorf("storage: iter: %w", err)
+		}
+		if len(doomed) == 0 {
+			return nil
+		}
+		b := d.pdb.NewBatch()
+		for _, item := range doomed {
+			if err := b.Delete(item.primary, nil); err != nil {
+				_ = b.Close()
+				return err
+			}
+			if err := b.Delete(item.index, nil); err != nil {
+				_ = b.Close()
+				return err
+			}
+		}
+		if err := d.apply(b, true); err != nil {
+			return err
+		}
+		if len(doomed) < logIndexDeleteBatch {
+			return nil
+		}
+	}
+}
 
 func (d *DB) deleteLogIndex(h int64) error {
 	return d.deleteExpiredIndex(prefixLogIdx, h, func(key []byte) (int64, error) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/seanmcadam/barnacle/internal/model"
 	"github.com/seanmcadam/barnacle/internal/notify/recording"
@@ -113,6 +114,31 @@ func TestMatchLogFacilityAndClip(t *testing.T) {
 	}
 	if len(got[0].Message) != 200 {
 		t.Fatalf("clipped length %d", len(got[0].Message))
+	}
+}
+
+func TestClipKeepsValidUTF8(t *testing.T) {
+	rules, err := Compile([]RuleSpec{{Name: "disk", Message: "disk"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	event := model.LogEvent{
+		Time: when, Host: "pi", Severity: 3,
+		Message: "disk" + strings.Repeat("a", 195) + "€ leftover",
+	}
+	got := MatchLog(rules, event)
+	if len(got) != 1 {
+		t.Fatalf("alerts %+v", got)
+	}
+	if !utf8.ValidString(got[0].Message) {
+		t.Fatalf("clipped message is invalid UTF-8: %q", got[0].Message)
+	}
+	if len(got[0].Message) > 200 {
+		t.Fatalf("clipped length %d", len(got[0].Message))
+	}
+	if strings.Contains(got[0].Message, "leftover") {
+		t.Fatalf("clip kept the tail: %q", got[0].Message)
 	}
 }
 

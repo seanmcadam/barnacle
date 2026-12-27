@@ -36,6 +36,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 		{"store: the oldest sample is the earliest point in the series", testEarliestSample},
 		{"store: a 5-minute bucket stores that bucket's min, avg, and max", testRollup5m},
 		{"store: a 1-hour bucket stores that bucket's min, avg, and max", testRollup1h},
+		{"store: a NaN sample does not poison rollup min, avg, or max", testRollupSkipsNaN},
 		{"store: DeleteRange removes samples older than the horizon and keeps newer ones", testDeleteRange},
 		{"store: Retain keeps metrics and events on independent horizons", testRetain},
 		{"store: a log is fetched by host and severity", testLogs},
@@ -295,6 +296,48 @@ func testRollup1h(t *testing.T, s storage.Store) {
 	}
 	assertRollup(t, got[0], at(17, 0, 0), at(18, 0, 0), 5, 10, 15, 2)
 	assertRollup(t, got[1], at(18, 0, 0), at(19, 0, 0), 100, 100, 100, 1)
+}
+
+func testRollupSkipsNaN(t *testing.T, s storage.Store) {
+	ctx := context.Background()
+	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	if err := s.AppendSamples(ctx, []model.Sample{
+		{Series: series, Time: at(17, 16, 5), Value: 10},
+		{Series: series, Time: at(17, 17, 0), Value: math.NaN()},
+		{Series: series, Time: at(17, 18, 0), Value: 30},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.QueryRollup(ctx, series, at(17, 15, 0), at(17, 20, 0), storage.Rollup5m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("buckets = %+v", got)
+	}
+	assertRollup(t, got[0], at(17, 15, 0), at(17, 20, 0), 10, 20, 30, 2)
+	hour, err := s.QueryRollup(ctx, series, at(17, 0, 0), at(18, 0, 0), storage.Rollup1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hour) != 1 {
+		t.Fatalf("hour buckets = %+v", hour)
+	}
+	assertRollup(t, hour[0], at(17, 0, 0), at(18, 0, 0), 10, 20, 30, 2)
+
+	onlyNaN := model.Series{Name: "loss", Labels: []model.Label{{Name: "host", Value: "pi"}}}
+	if err := s.AppendSamples(ctx, []model.Sample{
+		{Series: onlyNaN, Time: at(17, 16, 5), Value: math.NaN()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := s.QueryRollup(ctx, onlyNaN, at(17, 15, 0), at(17, 20, 0), storage.Rollup5m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("NaN-only bucket = %+v", empty)
+	}
 }
 
 func testDeleteRange(t *testing.T, s storage.Store) {
