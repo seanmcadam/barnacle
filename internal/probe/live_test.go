@@ -25,7 +25,7 @@ import (
 func TestLiveHTTPClosesIdleConnections(t *testing.T) {
 	var idle, closed atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, "<html><title>ok</title>hello</html>")
+		_, _ = w.Write([]byte("<html><title>ok</title>hello</html>"))
 	}))
 	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		switch state {
