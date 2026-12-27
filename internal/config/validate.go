@@ -257,7 +257,10 @@ func (c Config) validateLoad() error {
 		var amb *HomeGraphAmbiguousError
 		var missing *HomeGraphCheckError
 		if errors.As(err, &amb) || errors.As(err, &missing) {
-			return c.HomeGraphs.validate(c.Targets, false)
+			if err := c.HomeGraphs.validate(c.Targets, false); err != nil {
+				return err
+			}
+			return validHomeGraphOrder(c.HomeGraphOrder)
 		}
 		return err
 	}

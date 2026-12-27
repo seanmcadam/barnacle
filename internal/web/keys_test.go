@@ -498,6 +498,34 @@ func diskListed(t *testing.T, path, id string) bool {
 	return listed(id, cfg.KeyStore.Keys)
 }
 
+func TestSnapshotKeysIgnoresInvalidFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "keys")
+	store, err := fs.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mat, err := keystore.Generate("edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put("edge", mat.PrivatePEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "not a valid id!"), []byte("stray"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := snapshotKeys(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap) != 1 {
+		t.Fatalf("snapshot %d", len(snap))
+	}
+	if _, ok := snap["edge"]; !ok {
+		t.Fatalf("snapshot %#v", snap)
+	}
+}
+
 func listed(id string, keys []config.KeyRef) bool {
 	for _, key := range keys {
 		if key.ID == id {

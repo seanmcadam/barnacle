@@ -186,6 +186,7 @@ func (a *Authenticator) Login(w http.ResponseWriter, r *http.Request, name, pass
 	}
 	now := a.clock.Now()
 	a.mu.Lock()
+	a.dropExpiredLocked(now)
 	a.sessions[token] = session{user: name, exp: now.Add(a.ttl)}
 	a.mu.Unlock()
 	http.SetCookie(w, a.sessionCookie(r, token, int(a.ttl.Seconds())))
@@ -202,7 +203,7 @@ func (a *Authenticator) Logout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, a.sessionCookie(r, "", -1))
 }
 
-// User reports the signed-in username. An expired session is deleted.
+// User reports the signed-in username. Expired sessions are deleted.
 func (a *Authenticator) User(r *http.Request) (string, bool) {
 	c, err := r.Cookie(auth.SessionCookie)
 	if err != nil || c.Value == "" {
@@ -211,15 +212,20 @@ func (a *Authenticator) User(r *http.Request) (string, bool) {
 	now := a.clock.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.dropExpiredLocked(now)
 	s, ok := a.sessions[c.Value]
 	if !ok {
 		return "", false
 	}
-	if !now.Before(s.exp) {
-		delete(a.sessions, c.Value)
-		return "", false
-	}
 	return s.user, true
+}
+
+func (a *Authenticator) dropExpiredLocked(now time.Time) {
+	for token, sess := range a.sessions {
+		if !now.Before(sess.exp) {
+			delete(a.sessions, token)
+		}
+	}
 }
 
 func (a *Authenticator) match(name, password string) bool {

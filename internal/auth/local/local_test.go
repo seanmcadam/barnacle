@@ -183,6 +183,32 @@ func TestSecureCookiesOption(t *testing.T) {
 	}
 }
 
+func TestAbandonedSessionsExpire(t *testing.T) {
+	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
+	hash := hashPassword(t, "secret")
+	clk := clock.NewFake(now)
+	a := newAuth(t, hash, clk, time.Hour)
+	for i := 0; i < 5; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		if err := a.Login(rec, req, "ada", "secret"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(a.sessions) != 5 {
+		t.Fatalf("sessions %d", len(a.sessions))
+	}
+	clk.Advance(time.Hour + time.Second)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/login", nil)
+	if err := a.Login(rec, req, "ada", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.sessions) != 1 {
+		t.Fatalf("expired sessions remained: %d", len(a.sessions))
+	}
+}
+
 func TestLogout(t *testing.T) {
 	hash := hashPassword(t, "secret")
 	a := newAuth(t, hash, clock.NewFake(time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)), time.Hour)

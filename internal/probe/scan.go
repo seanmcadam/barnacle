@@ -149,7 +149,7 @@ func httpOK(facts HTTPFacts, err error) bool {
 }
 
 func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) (SNMPFacts, bool) {
-	ports := snmpPorts(opt.Host, opt.Config, portOpen)
+	ports := snmpPorts(ctx, opt.Host, opt.Config, portOpen)
 	if len(ports) == 0 {
 		r.step("snmp", "port closed", nil)
 		return SNMPFacts{}, false
@@ -187,7 +187,7 @@ func (r *Report) snmp(ctx context.Context, opt Options, portOpen bool) (SNMPFact
 }
 
 func (r *Report) ssh(ctx context.Context, opt Options, open bool) string {
-	user, port, keyID := sshLogin(opt, r.Device)
+	user, port, keyID := sshLogin(ctx, opt, r.Device)
 	if !open && port != config.DefaultSSHPort {
 		opened, err := opt.Transport.TCPOpen(ctx, opt.Host, port)
 		if err != nil {
@@ -391,14 +391,14 @@ func starlinkScanHost(opt Options) bool {
 	return err == nil && got == want
 }
 
-func snmpPorts(host string, cfg config.Config, portOpen bool) []int {
+func snmpPorts(ctx context.Context, host string, cfg config.Config, portOpen bool) []int {
 	var ports []int
 	if portOpen {
 		ports = append(ports, config.DefaultSNMPPort)
 	}
 	seen := map[int]bool{config.DefaultSNMPPort: portOpen}
 	for _, target := range cfg.Targets {
-		if target.SNMP == nil || !hostMatchesTarget(host, target) {
+		if target.SNMP == nil || !hostMatchesTarget(ctx, host, target) {
 			continue
 		}
 		port := target.SNMP.Port
@@ -422,20 +422,20 @@ func sameHost(a, b string) bool {
 // target. Canonical IP spellings of the same address match. A scan
 // locked to the canonical IP also matches a target whose address is a
 // hostname that resolves to that IP, so the saved SNMP port is used.
-func hostMatchesTarget(host string, target config.Target) bool {
+func hostMatchesTarget(ctx context.Context, host string, target config.Target) bool {
 	if sameHost(target.Address, host) {
 		return true
 	}
-	want := targetIdentity(host)
-	got := targetIdentity(target.Address)
+	want := targetIdentity(ctx, host)
+	got := targetIdentity(ctx, target.Address)
 	return want != "" && want == got
 }
 
-func targetIdentity(address string) string {
+func targetIdentity(ctx context.Context, address string) string {
 	if ip := collect.LiteralIdentity(address); ip != "" {
 		return ip
 	}
-	ip, err := collect.ResolveIdentity(context.Background(), address, nil)
+	ip, err := collect.ResolveIdentity(ctx, address, nil)
 	if err != nil {
 		return ""
 	}

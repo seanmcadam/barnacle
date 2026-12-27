@@ -111,6 +111,9 @@ func (s *FS) List() ([]string, error) {
 		if entry.IsDir() || strings.HasPrefix(name, ".") {
 			continue
 		}
+		if err := config.ValidKeyID(name); err != nil {
+			continue
+		}
 		ids = append(ids, name)
 	}
 	sort.Strings(ids)

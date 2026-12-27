@@ -121,7 +121,7 @@ func (l Live) SNMP(ctx context.Context, host string, port int, cfg config.Config
 		dialer = snmp.GoSNMP{}
 	}
 	var last error
-	for _, cred := range snmpCredsFor(host, cfg) {
+	for _, cred := range snmpCredsFor(ctx, host, cfg) {
 		if err := ctx.Err(); err != nil {
 			if last == nil {
 				last = err
@@ -320,7 +320,7 @@ type snmpCred struct {
 // with v3; otherwise a trap community is tried with v2c. An empty config
 // tries the community public. Secrets stay in this list and are not
 // copied into HTML.
-func snmpCredsFor(host string, cfg config.Config) []snmpCred {
+func snmpCredsFor(ctx context.Context, host string, cfg config.Config) []snmpCred {
 	var matchV2, matchV3, v2c, v3 []snmpCred
 	seen := map[string]bool{}
 	add := func(list *[]snmpCred, cred snmpCred) {
@@ -336,7 +336,7 @@ func snmpCredsFor(host string, cfg config.Config) []snmpCred {
 			continue
 		}
 		cred := credFrom(target.SNMP)
-		matched := host != "" && hostMatchesTarget(host, target)
+		matched := host != "" && hostMatchesTarget(ctx, host, target)
 		if cred.version == config.SNMPV3 {
 			if matched {
 				add(&matchV3, cred)

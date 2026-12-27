@@ -154,6 +154,9 @@ func Run(ctx context.Context, runner ssh.Runner, req Request) (Report, error) {
 	}
 	res, err := runner.Run(phaseCtx, dial, commands)
 	cancel()
+	if ctx.Err() != nil {
+		return Report{}, ctx.Err()
+	}
 	if errors.Is(err, ssh.ErrHostKey) {
 		return Report{
 			Pin: req.Pinned,

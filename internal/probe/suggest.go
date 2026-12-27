@@ -8,6 +8,7 @@
 package probe
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strings"
@@ -95,7 +96,7 @@ func snmpSuggestion(device, host string, facts SNMPFacts) Suggestion {
 // the scanned host keeps its saved user, port, and key. A reverse-DNS
 // name match is the fallback. A new host uses the barnacle account on
 // port 22 and the key the caller supplied.
-func sshLogin(opt Options, device string) (user string, port int, keyID string) {
+func sshLogin(ctx context.Context, opt Options, device string) (user string, port int, keyID string) {
 	user = "barnacle"
 	port = config.DefaultSSHPort
 	keyID = opt.KeyID
@@ -105,7 +106,7 @@ func sshLogin(opt Options, device string) (user string, port int, keyID string) 
 		if target.SSH == nil {
 			continue
 		}
-		if addressed == nil && hostMatchesTarget(opt.Host, target) {
+		if addressed == nil && hostMatchesTarget(ctx, opt.Host, target) {
 			addressed = target.SSH
 		}
 		if named == nil && target.Name == device {
