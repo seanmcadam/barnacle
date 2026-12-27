@@ -177,12 +177,17 @@ func (Live) HTTP(ctx context.Context, rawURL string) (HTTPFacts, error) {
 	if err != nil {
 		return HTTPFacts{}, err
 	}
+	transport := &http.Transport{
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Timeout: 2 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+		Transport: transport,
 	}
 	res, err := client.Do(req)
 	if err != nil {
@@ -495,8 +500,11 @@ func walkNames(ctx context.Context, client snmp.Client, oid string) ([]string, [
 	var indexes []int
 	for _, v := range walk {
 		if v.OK && v.Text != "" {
+			index, ok := oidIndex(v.OID, oid)
+			if !ok {
+				continue
+			}
 			names = append(names, v.Text)
-			index, _ := oidIndex(v.OID, oid)
 			indexes = append(indexes, index)
 			if len(names) >= maxIfaces {
 				break
