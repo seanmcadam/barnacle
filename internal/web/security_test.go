@@ -176,8 +176,8 @@ func TestFormBodyLimit(t *testing.T) {
 func TestCSRFConstantTimeRejectsMismatch(t *testing.T) {
 	h, _ := editorHandler(t, config.Default())
 	token := csrfOf(t, editorGet(t, h, "/"))
-	res := postFormCookie(t, h, "/graph/renderer", token, url.Values{
-		"csrf": {"ffffffffffffffffffffffffffffffff"}, "renderer": {"native"}, "next": {"/"},
+	res := postFormCookie(t, h, "/graph/uplink/selection", token, url.Values{
+		"csrf": {"ffffffffffffffffffffffffffffffff"}, "mode.gw": {config.DisplayGraph},
 	})
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatalf("status %d", res.StatusCode)
@@ -197,26 +197,6 @@ func TestSecureCookiesConfig(t *testing.T) {
 	}
 	if csrf == nil || !csrf.Secure {
 		t.Fatalf("csrf cookie %+v", csrf)
-	}
-}
-
-func TestGrafanaRedirectNotFollowed(t *testing.T) {
-	followed := false
-	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		followed = true
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(dst.Close)
-	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, dst.URL+"/api/health", http.StatusFound)
-	}))
-	t.Cleanup(src.Close)
-	err := httpReachable(context.Background(), src.URL)
-	if err == nil {
-		t.Fatal("redirecting grafana health check succeeded")
-	}
-	if followed {
-		t.Fatal("grafana health check followed a redirect")
 	}
 }
 

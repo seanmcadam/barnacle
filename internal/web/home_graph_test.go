@@ -128,7 +128,7 @@ func TestHomeTargetGraphs(t *testing.T) {
 		f.cfg.Targets[0].Display = config.DisplayGraph
 		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkAvg}
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		denied := postFormCookie(t, h, "/device/192.0.2.1/home-graph", token, url.Values{
 			"csrf": {"ffffffffffffffffffffffffffffffff"}, "kind": {"uplink"}, "disabled": {"1"}, "next": {"/"},

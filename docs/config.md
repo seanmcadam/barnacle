@@ -88,8 +88,10 @@ is rejected. The top-level value `null`, an array, or an empty file is
 rejected.
 
 Unknown fields are rejected at every object, including nested objects.
-A `v0.2.0` top-level `checks` array is the one extra field the decoder
-accepts; see [Older v0.2.0 layout](#older-v020-layout).
+A `v0.2.0` top-level `checks` array is accepted and folded onto the
+matching targets; see [Older v0.2.0 layout](#older-v020-layout).
+Older files may still contain top-level `graphRenderer` and `grafana`
+keys. Those keys load without error and the next save drops them.
 
 Comments and trailing commas are rejected. Duplicate keys in one
 object are accepted; the last value wins.
@@ -150,7 +152,7 @@ user names are 1 to 128 characters from `A–Z`, `a–z`, `0–9`, `-`,
 Key ids use the same alphabet, 1 to 128 characters, and must not be
 `.` or `..` or start with `.`.
 
-Home graph group ids, Grafana dashboard UIDs, and SNMP and trap user
+Home graph group ids and SNMP and trap user
 names use that same alphabet with the length limits listed on those
 fields.
 
@@ -188,8 +190,6 @@ set.
   "interval": "30s",
   "retention": { "metrics": "90d", "events": "30d" },
   "ping": { "count": 5, "period": "200ms", "timeout": "500ms" },
-  "graphRenderer": "native",
-  "grafana": { "url": "", "orgId": 1, "dashboardUid": "barnacle", "allowEmbedding": false },
   "host": { "enabled": false, "proc": "/proc", "sys": "/sys", "disks": ["/"], "skipNet": false },
   "targets": [],
   "starlink": [],
@@ -218,8 +218,6 @@ are written on save.
 | `interval` | string | default `"30s"` | Go duration from 1s through 24h | Scheduler poll period. |
 | `retention` | object | metrics `"90d"`, events `"30d"` | see [retention](#retention) | How long samples and events stay. |
 | `ping` | object | count 5, period `"200ms"`, timeout `"500ms"` | see [ping](#ping) | fping burst used for every pinged target. |
-| `graphRenderer` | string | default `"native"` | `"native"` or `"grafana"` | Chart renderer. |
-| `grafana` | object | orgId 1, dashboardUid `"barnacle"` | see [grafana](#grafana) | Grafana d-solo embed target. |
 | `host` | object | disabled; proc `/proc`; sys `/sys`; disks `["/"]` | see [host](#host) | Local host stats. |
 | `targets` | array | default `[]` | see [targets](#targets) | One monitored unit per entry. |
 | `starlink` | array | default `[]` | see [starlink](#starlink) | Dish gRPC collectors. |
@@ -276,18 +274,6 @@ are written on save.
 | `count` | integer | default `5` (`0` is treated as omitted) | 1–100 | Probes in one fping burst. |
 | `period` | string | default `"200ms"` | Go duration from 1ms through 1m | Gap between probes in one burst. |
 | `timeout` | string | default `"500ms"` | Go duration from 1ms through 1m | Per-probe fping timeout. |
-
-## grafana
-
-Embedding is configured only when `url` is set and `allowEmbedding` is
-true. Grafana is not part of the Barnacle image.
-
-| Field | Type | Required or default | Allowed values and limits | Meaning |
-| --- | --- | --- | --- | --- |
-| `url` | string | default `""` | empty, or `http`/`https` URL whose host is a literal IP or RFC 1123 hostname, no userinfo, query, or fragment, at most 256 bytes | Grafana base URL. |
-| `orgId` | integer | default `1` (`0` is treated as omitted) | 1–10000 | Grafana organization. |
-| `dashboardUid` | string | default `"barnacle"` | token, at most 64 characters | Dashboard UID. |
-| `allowEmbedding` | boolean | default `false` | `true` or `false` | Whether Barnacle may embed d-solo panels. |
 
 ## host
 
@@ -800,13 +786,6 @@ The local user hash is bcrypt of the placeholder password
     "count": 5,
     "period": "200ms",
     "timeout": "500ms"
-  },
-  "graphRenderer": "native",
-  "grafana": {
-    "url": "",
-    "orgId": 1,
-    "dashboardUid": "barnacle",
-    "allowEmbedding": false
   },
   "host": {
     "enabled": true,

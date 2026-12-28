@@ -12,8 +12,6 @@ import (
 	"html"
 	"strings"
 	"testing"
-
-	"github.com/seanmcadam/barnacle/internal/config"
 )
 
 func TestDrawingHelpers(t *testing.T) {
@@ -25,7 +23,7 @@ func TestDrawingHelpers(t *testing.T) {
 	}}
 
 	t.Run("native graph marshals once and escapes data-chart", func(t *testing.T) {
-		got := string(draw("uplink", "Uplink", "1d", config.RendererNative, config.Grafana{}, series))
+		got := string(draw("uplink", "1d", series))
 		if !strings.Contains(got, `class="drawing"`) || !strings.Contains(got, "data-chart") {
 			t.Fatalf("drawing %s", got)
 		}
@@ -86,7 +84,7 @@ func TestDrawingHelpers(t *testing.T) {
 	})
 
 	t.Run("empty series stay empty for graph and home", func(t *testing.T) {
-		if draw("uplink", "Uplink", "1d", config.RendererNative, config.Grafana{}, nil) != "" {
+		if draw("uplink", "1d", nil) != "" {
 			t.Fatal("empty graph drawing")
 		}
 		if homeDrawing("1d", "ms", nil) != "" {

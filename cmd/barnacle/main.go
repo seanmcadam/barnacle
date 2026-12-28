@@ -271,7 +271,6 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	}
 	logger.Printf("clock %s", text)
 	logger.Printf("notifier %s", cfg.Notifier)
-	logger.Printf("renderer %s", cfg.GraphRenderer)
 	logger.Printf("interval %s", cfg.Interval)
 	logger.Printf("retention metrics %s events %s", cfg.Retention.Metrics, cfg.Retention.Events)
 	logger.Printf("targets %d checks %d host %t", len(cfg.Targets), len(cfg.Checks()), cfg.Host.Enabled)

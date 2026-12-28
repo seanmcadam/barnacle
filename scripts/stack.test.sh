@@ -61,19 +61,17 @@ fi
 DEV_DIR=$(mktemp -d)
 trap 'rm -rf "$DEV_DIR"' EXIT
 
-unset BARNACLE_DEV_GRAFANA BARNACLE_DEV_HOST_STATS BARNACLE_LISTEN \
-  BARNACLE_DEV_BIND BARNACLE_DEV_PORT BARNACLE_DEV_GRAFANA_PORT || true
+unset BARNACLE_DEV_HOST_STATS BARNACLE_LISTEN \
+  BARNACLE_DEV_BIND BARNACLE_DEV_PORT || true
 
 plan() {
   env \
     BARNACLE_DEV_DIR="$DEV_DIR" \
     BARNACLE_DEV_PLAN=1 \
-    BARNACLE_DEV_GRAFANA="${BARNACLE_DEV_GRAFANA-}" \
     BARNACLE_DEV_HOST_STATS="${BARNACLE_DEV_HOST_STATS-}" \
     BARNACLE_LISTEN="${BARNACLE_LISTEN-}" \
     BARNACLE_DEV_BIND="${BARNACLE_DEV_BIND-}" \
     BARNACLE_DEV_PORT="${BARNACLE_DEV_PORT-}" \
-    BARNACLE_DEV_GRAFANA_PORT="${BARNACLE_DEV_GRAFANA_PORT-}" \
     "$DEV" "$@"
 }
 
@@ -108,38 +106,35 @@ EOF
 }
 
 reset
-eq "$(plan up)" "plan up grafana=0 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "plain up"
-eq "$(field GRAFANA)" "0" "saved grafana"
+eq "$(plan up)" "plan up host_stats=0 port=8080 bind=127.0.0.1 listen=config" "plain up"
 eq "$(field HOST_STATS)" "0" "saved host"
 eq "$(field LISTEN_OVERRIDE)" "" "no listen pin"
 
-eq "$(plan up --grafana --host-stats)" "plan up grafana=1 host_stats=1 port=8080 bind=127.0.0.1 listen=config" "flags on"
-eq "$(field GRAFANA)" "1" "grafana saved on"
+eq "$(plan up --host-stats)" "plan up host_stats=1 port=8080 bind=127.0.0.1 listen=config" "flags on"
 eq "$(field HOST_STATS)" "1" "host saved on"
-eq "$(plan restart)" "plan restart grafana=1 host_stats=1 port=8080 bind=127.0.0.1" "restart keeps switches"
-eq "$(plan up)" "plan up grafana=0 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "plain up clears switches"
-eq "$(plan restart)" "plan restart grafana=0 host_stats=0 port=8080 bind=127.0.0.1" "restart follows the new up"
+eq "$(plan restart)" "plan restart host_stats=1 port=8080 bind=127.0.0.1" "restart keeps switches"
+eq "$(plan up)" "plan up host_stats=0 port=8080 bind=127.0.0.1 listen=config" "plain up clears switches"
+eq "$(plan restart)" "plan restart host_stats=0 port=8080 bind=127.0.0.1" "restart follows the new up"
 
-eq "$(plan up --grafana --host-stats --port 9090)" "plan up grafana=1 host_stats=1 port=9090 bind=127.0.0.1 listen=file:127.0.0.1:9090" "port flag"
-eq "$(plan up --grafana-port 3001)" "plan up grafana=0 host_stats=0 port=9090 bind=127.0.0.1 listen=config" "port remembered, switches off"
+eq "$(plan up --host-stats --port 9090)" "plan up host_stats=1 port=9090 bind=127.0.0.1 listen=file:127.0.0.1:9090" "port flag"
+eq "$(plan up)" "plan up host_stats=0 port=9090 bind=127.0.0.1 listen=config" "port remembered, switches off"
 eq "$(field PORT)" "9090" "port stayed"
-eq "$(field GRAFANA_PORT)" "3001" "grafana port stayed"
 
 down=$(plan down)
 case $down in
-  "plan down grafana=0 host_stats=0"*) ;;
+  "plan down host_stats=0"*) ;;
   *) fail "down plan: $down" ;;
 esac
 printf '%s\n' "$down" | grep -F -q "stopped" || fail "down did not report stopped"
 if [ -e "$DEV_DIR/stack.env" ]; then
   fail "down left stack.env"
 fi
-eq "$(plan up)" "plan up grafana=0 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "up after down is a fresh stack"
+eq "$(plan up)" "plan up host_stats=0 port=8080 bind=127.0.0.1 listen=config" "up after down is a fresh stack"
 
-eq "$(plan up --grafana --host-stats)" "plan up grafana=1 host_stats=1 port=8080 bind=127.0.0.1 listen=config" "enable again"
+eq "$(plan up --host-stats)" "plan up host_stats=1 port=8080 bind=127.0.0.1 listen=config" "enable again"
 down=$(plan down)
 case $down in
-  "plan down grafana=1 host_stats=1"*) ;;
+  "plan down host_stats=1"*) ;;
   *) fail "down did not see the enabled stack: $down" ;;
 esac
 if [ -e "$DEV_DIR/stack.env" ]; then
@@ -147,25 +142,23 @@ if [ -e "$DEV_DIR/stack.env" ]; then
 fi
 
 reset
-eq "$(BARNACLE_DEV_GRAFANA=1 BARNACLE_DEV_HOST_STATS=1 plan up)" "plan up grafana=1 host_stats=1 port=8080 bind=127.0.0.1 listen=config" "env on"
-eq "$(BARNACLE_DEV_GRAFANA=0 BARNACLE_DEV_HOST_STATS=0 plan up)" "plan up grafana=0 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "env off"
-eq "$(BARNACLE_DEV_GRAFANA=0 plan up --grafana)" "plan up grafana=1 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "flag beats env off"
-eq "$(BARNACLE_DEV_GRAFANA=1 BARNACLE_DEV_HOST_STATS=1 plan up --no-grafana --no-host-stats)" "plan up grafana=0 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "no flags beat env on"
-eq "$(plan up --grafana --no-grafana --host-stats --no-host-stats)" "plan up grafana=0 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "last off flag wins"
-eq "$(plan up --no-grafana --grafana --no-host-stats --host-stats)" "plan up grafana=1 host_stats=1 port=8080 bind=127.0.0.1 listen=config" "last on flag wins"
-eq "$(plan up)" "plan up grafana=0 host_stats=0 port=8080 bind=127.0.0.1 listen=config" "clear before restart env check"
-eq "$(BARNACLE_DEV_GRAFANA=1 BARNACLE_DEV_HOST_STATS=1 plan restart)" "plan restart grafana=0 host_stats=0 port=8080 bind=127.0.0.1" "restart ignores toggle env"
+eq "$(BARNACLE_DEV_HOST_STATS=1 plan up)" "plan up host_stats=1 port=8080 bind=127.0.0.1 listen=config" "env on"
+eq "$(BARNACLE_DEV_HOST_STATS=0 plan up)" "plan up host_stats=0 port=8080 bind=127.0.0.1 listen=config" "env off"
+eq "$(BARNACLE_DEV_HOST_STATS=0 plan up --host-stats)" "plan up host_stats=1 port=8080 bind=127.0.0.1 listen=config" "flag beats env off"
+eq "$(BARNACLE_DEV_HOST_STATS=1 plan up --no-host-stats)" "plan up host_stats=0 port=8080 bind=127.0.0.1 listen=config" "no flags beat env on"
+eq "$(plan up --host-stats --no-host-stats)" "plan up host_stats=0 port=8080 bind=127.0.0.1 listen=config" "last off flag wins"
+eq "$(plan up --no-host-stats --host-stats)" "plan up host_stats=1 port=8080 bind=127.0.0.1 listen=config" "last on flag wins"
+eq "$(plan up)" "plan up host_stats=0 port=8080 bind=127.0.0.1 listen=config" "clear before restart env check"
+eq "$(BARNACLE_DEV_HOST_STATS=1 plan restart)" "plan restart host_stats=0 port=8080 bind=127.0.0.1" "restart ignores toggle env"
 
 must_fail plan up --no-such
 must_fail plan up --port
 must_fail plan up --bind
-must_fail env BARNACLE_DEV_GRAFANA=yes BARNACLE_DEV_DIR="$DEV_DIR" BARNACLE_DEV_PLAN=1 "$DEV" up
-must_fail env BARNACLE_DEV_GRAFANA=yes BARNACLE_DEV_DIR="$DEV_DIR" BARNACLE_DEV_PLAN=1 "$DEV" restart
 must_fail env BARNACLE_DEV_HOST_STATS=2 BARNACLE_DEV_DIR="$DEV_DIR" BARNACLE_DEV_PLAN=1 "$DEV" status
 
 reset
 write_listen ":8080"
-eq "$(plan up --bind 127.0.0.1 --port 9090)" "plan up grafana=0 host_stats=0 port=9090 bind=127.0.0.1 listen=file:127.0.0.1:9090" "flag listen"
+eq "$(plan up --bind 127.0.0.1 --port 9090)" "plan up host_stats=0 port=9090 bind=127.0.0.1 listen=file:127.0.0.1:9090" "flag listen"
 eq "$(field LISTEN_OVERRIDE)" "" "flag does not pin env"
 eq "$(awk -F '"' '$2 == "listen" { print $4; exit }' "$DEV_DIR/config/config.json")" "127.0.0.1:9090" "listen rewritten"
 if ! grep -F -q '"storagePath": "/data"' "$DEV_DIR/config/config.json"; then
@@ -177,29 +170,29 @@ fi
 eq "$(first "$(plan status)")" "http://127.0.0.1:9090/" "status uses rewritten listen"
 
 write_listen ":8080"
-eq "$(BARNACLE_DEV_PORT=9092 plan up)" "plan up grafana=0 host_stats=0 port=9092 bind=127.0.0.1 listen=env:127.0.0.1:9092" "port env pin"
+eq "$(BARNACLE_DEV_PORT=9092 plan up)" "plan up host_stats=0 port=9092 bind=127.0.0.1 listen=env:127.0.0.1:9092" "port env pin"
 eq "$(awk -F '"' '$2 == "listen" { print $4; exit }' "$DEV_DIR/config/config.json")" ":8080" "env pin leaves the file"
 eq "$(field LISTEN_OVERRIDE)" "127.0.0.1:9092" "pin saved"
 eq "$(first "$(plan status)")" "http://127.0.0.1:9092/" "status uses the pin"
-eq "$(plan up)" "plan up grafana=0 host_stats=0 port=9092 bind=127.0.0.1 listen=config" "next up drops the pin"
+eq "$(plan up)" "plan up host_stats=0 port=9092 bind=127.0.0.1 listen=config" "next up drops the pin"
 eq "$(field LISTEN_OVERRIDE)" "" "pin cleared"
 eq "$(first "$(plan status)")" "http://127.0.0.1:8080/" "status falls back to saved listen"
 
 write_listen ":9095"
 eq "$(first "$(plan status)")" "http://127.0.0.1:9095/" "status uses saved :9095"
-eq "$(BARNACLE_LISTEN=127.0.0.1:9093 plan up)" "plan up grafana=0 host_stats=0 port=9092 bind=127.0.0.1 listen=env:127.0.0.1:9093" "BARNACLE_LISTEN pin"
+eq "$(BARNACLE_LISTEN=127.0.0.1:9093 plan up)" "plan up host_stats=0 port=9092 bind=127.0.0.1 listen=env:127.0.0.1:9093" "BARNACLE_LISTEN pin"
 eq "$(awk -F '"' '$2 == "listen" { print $4; exit }' "$DEV_DIR/config/config.json")" ":9095" "BARNACLE_LISTEN leaves the file"
-eq "$(BARNACLE_LISTEN=127.0.0.1:9093 plan up --port 9094)" "plan up grafana=0 host_stats=0 port=9094 bind=127.0.0.1 listen=file:127.0.0.1:9094" "flag beats BARNACLE_LISTEN"
+eq "$(BARNACLE_LISTEN=127.0.0.1:9093 plan up --port 9094)" "plan up host_stats=0 port=9094 bind=127.0.0.1 listen=file:127.0.0.1:9094" "flag beats BARNACLE_LISTEN"
 eq "$(field LISTEN_OVERRIDE)" "" "flag cleared the pin"
 eq "$(awk -F '"' '$2 == "listen" { print $4; exit }' "$DEV_DIR/config/config.json")" "127.0.0.1:9094" "flag wrote the file"
-eq "$(BARNACLE_DEV_BIND=127.0.0.2 BARNACLE_DEV_PORT=9096 plan up)" "plan up grafana=0 host_stats=0 port=9096 bind=127.0.0.2 listen=env:127.0.0.2:9096" "bind and port env"
+eq "$(BARNACLE_DEV_BIND=127.0.0.2 BARNACLE_DEV_PORT=9096 plan up)" "plan up host_stats=0 port=9096 bind=127.0.0.2 listen=env:127.0.0.2:9096" "bind and port env"
 
 write_listen ":8080"
-eq "$(plan up --bind 0.0.0.0)" "plan up grafana=0 host_stats=0 port=9096 bind=0.0.0.0 listen=file:0.0.0.0:9096" "all interfaces"
+eq "$(plan up --bind 0.0.0.0)" "plan up host_stats=0 port=9096 bind=0.0.0.0 listen=file:0.0.0.0:9096" "all interfaces"
 eq "$(first "$(plan status)")" "http://127.0.0.1:9096/" "printed URL stays on localhost"
 
 printf '%s\n' keep > "$DEV_DIR/keep"
-plan up --grafana >/dev/null
+plan up --host-stats >/dev/null
 plan down >/dev/null
 if [ ! -f "$DEV_DIR/keep" ]; then
   fail "down removed a file in the dev directory"

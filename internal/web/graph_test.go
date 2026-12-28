@@ -8,9 +8,7 @@
 package web
 
 import (
-	"context"
 	"html"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,10 +20,6 @@ import (
 
 	"github.com/seanmcadam/barnacle/internal/config"
 )
-
-type readyProbe struct{ err error }
-
-func (p readyProbe) Reachable(context.Context, string) error { return p.err }
 
 func TestHomeGraphs(t *testing.T) {
 	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
@@ -144,16 +138,6 @@ func TestGraphRangeWindow(t *testing.T) {
 		if pageRangeValue("6h") != "6h" || pageRangeValue("1d") != "1d" || pageRangeValue("2h") != "1d" {
 			t.Fatalf("pageRangeValue 6h=%s 1d=%s 2h=%s", pageRangeValue("6h"), pageRangeValue("1d"), pageRangeValue("2h"))
 		}
-		if panelID("bandwidth", "6h") != 9 || panelID("uplink", "6h") != 10 {
-			t.Fatalf("6h panels bandwidth=%d uplink=%d", panelID("bandwidth", "6h"), panelID("uplink", "6h"))
-		}
-		if panelID("bandwidth", "1d") != 1 || panelID("uplink", "1d") != 5 {
-			t.Fatalf("1d panels moved bandwidth=%d uplink=%d", panelID("bandwidth", "1d"), panelID("uplink", "1d"))
-		}
-		solo := grafanaSolo(config.Grafana{URL: "http://grafana.example:3000", OrgID: 1, DashboardUID: "barnacle"}, "bandwidth", "6h")
-		if !strings.Contains(solo, "from=now-6h") || !strings.Contains(solo, "panelId=9") {
-			t.Fatalf("grafana 6h %s", solo)
-		}
 		spec := chartSpecOf("uplink", "6h", []seriesView{{Legend: "gw", Query: `ping_rtt_avg_ms{target="192.0.2.1"}`}})
 		if spec.Range != "6h" || spec.Span != int64((6*time.Hour)/time.Second) || spec.Step != int64(time.Minute/time.Second) {
 			t.Fatalf("6h spec %+v", spec)
@@ -161,8 +145,8 @@ func TestGraphRangeWindow(t *testing.T) {
 	})
 }
 
-func TestRenderers(t *testing.T) {
-	t.Run("renderer: native and grafana receive the same series list", func(t *testing.T) {
+func TestNativeCharts(t *testing.T) {
+	t.Run("native: graph drawing carries the series list", func(t *testing.T) {
 		series := []seriesView{{
 			Legend:    "router eth0 in",
 			Target:    "router",
@@ -178,136 +162,18 @@ func TestRenderers(t *testing.T) {
 			Role:      "out",
 			Query:     `if_out_octets_per_second{interface="eth0",target="router"}`,
 		}}
-		g := config.Grafana{URL: "http://grafana.example:3000", OrgID: 1, DashboardUID: "barnacle"}
-		native := string(draw("bandwidth", "Interface bandwidth", "1d", config.RendererNative, g, series))
-		grafana := string(draw("bandwidth", "Interface bandwidth", "1d", config.RendererGrafana, g, series))
-		if attr(native, "data-series") == "" || attr(native, "data-series") != attr(grafana, "data-series") {
-			t.Fatalf("series\nnative %s\ngrafana %s", native, grafana)
+		native := string(draw("bandwidth", "1d", series))
+		if attr(native, "data-series") == "" {
+			t.Fatalf("series\n%s", native)
 		}
 		for _, item := range series {
 			esc := html.EscapeString(item.Query)
-			if !strings.Contains(native, esc) || !strings.Contains(grafana, esc) {
+			if !strings.Contains(native, esc) {
 				t.Fatalf("missing %s", item.Query)
 			}
 		}
-		if !strings.Contains(native, "data-chart") || !strings.Contains(grafana, "/d-solo/") || !strings.Contains(grafana, "panelId=1") {
-			t.Fatalf("drawings\n%s\n%s", native, grafana)
-		}
-	})
-}
-
-func TestRendererSession(t *testing.T) {
-	now := time.Date(2026, 12, 10, 17, 16, 5, 0, time.UTC)
-
-	t.Run("home: the session toggle renders grafana while the saved graphRenderer stays native", func(t *testing.T) {
-		f := graphFixture(t, now)
-		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
-		res := postForm(t, h, "/graph/renderer", url.Values{"renderer": {"grafana"}, "next": {"/"}})
-		if res.StatusCode != http.StatusSeeOther {
-			t.Fatalf("status %d", res.StatusCode)
-		}
-		cookie := res.Cookies()
-		if len(cookie) != 1 || cookie[0].Name != rendererCookie || cookie[0].Value != "grafana" {
-			t.Fatalf("cookie %+v", cookie)
-		}
-		kept, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(kept), `"graphRenderer": "native"`) {
-			t.Fatalf("config rewritten\n%s", kept)
-		}
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.AddCookie(cookie[0])
-		body := mustOKReq(t, h, req)
-		if !strings.Contains(body, `data-renderer="grafana"`) || !strings.Contains(body, "/d-solo/") {
-			t.Fatalf("home did not render grafana\n%s", between(body, `id="uplink-gw"`, `</section>`))
-		}
-		detail := httptest.NewRequest(http.MethodGet, "/graph/uplink", nil)
-		detail.AddCookie(cookie[0])
-		page := mustOKReq(t, h, detail)
-		if !strings.Contains(page, `data-renderer="grafana"`) {
-			t.Fatal("detail renderer differs")
-		}
-	})
-
-	t.Run("home: save-as-default writes the session choice into graphRenderer", func(t *testing.T) {
-		f := graphFixture(t, now)
-		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
-		token := csrfFromGET(t, h, "/")
-		req := httptest.NewRequest(http.MethodPost, "/graph/renderer", strings.NewReader(url.Values{"save": {"1"}, "next": {"/"}, "csrf": {token}}.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.AddCookie(&http.Cookie{Name: rendererCookie, Value: "grafana"})
-		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
-		res := do(t, h, req)
-		defer func() { _ = res.Body.Close() }()
-		if res.StatusCode != http.StatusSeeOther {
-			t.Fatalf("status %d", res.StatusCode)
-		}
-		kept, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(kept), `"graphRenderer": "grafana"`) {
-			t.Fatalf("config =\n%s", kept)
-		}
-	})
-
-	t.Run("home: save-as-default with no renderer cookie keeps a saved grafana graphRenderer", func(t *testing.T) {
-		f := graphFixture(t, now)
-		f.cfg.GraphRenderer = config.RendererGrafana
-		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
-		res := postForm(t, h, "/graph/renderer", url.Values{"save": {"1"}, "next": {"/"}})
-		defer func() { _ = res.Body.Close() }()
-		if res.StatusCode != http.StatusSeeOther {
-			t.Fatalf("status %d", res.StatusCode)
-		}
-		kept, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		loaded, err := config.Unmarshal(kept)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if loaded.GraphRenderer != config.RendererGrafana {
-			t.Fatalf("graphRenderer = %q\n%s", loaded.GraphRenderer, kept)
-		}
-	})
-
-	t.Run("detail: the graph detail page uses the same session renderer as the home page", func(t *testing.T) {
-		f := graphFixture(t, now)
-		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{})
-		home := httptest.NewRequest(http.MethodGet, "/", nil)
-		home.AddCookie(&http.Cookie{Name: rendererCookie, Value: "grafana"})
-		detail := httptest.NewRequest(http.MethodGet, "/graph/bandwidth", nil)
-		detail.AddCookie(&http.Cookie{Name: rendererCookie, Value: "grafana"})
-		if attr(mustOKReq(t, h, home), "data-renderer") != attr(mustOKReq(t, h, detail), "data-renderer") {
-			t.Fatal("renderers differ")
-		}
-	})
-
-	t.Run("home: Grafana unreachable falls back to native and the status bar carries a short note", func(t *testing.T) {
-		f := graphFixture(t, now)
-		f.cfg.GraphRenderer = config.RendererGrafana
-		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{err: errStatus("down")})
-		body := mustOK(t, h, "/")
-		if !strings.Contains(body, `data-renderer="native"`) || !strings.Contains(statusList(body), "grafana unreachable") {
-			t.Fatalf("fallback\n%s", statusList(body))
-		}
-	})
-
-	t.Run("home: embedding not configured falls back the same way", func(t *testing.T) {
-		f := graphFixture(t, now)
-		f.cfg.GraphRenderer = config.RendererGrafana
-		f.cfg.Grafana.AllowEmbedding = false
-		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{})
-		body := mustOK(t, h, "/")
-		if !strings.Contains(body, `data-renderer="native"`) || !strings.Contains(statusList(body), "grafana embedding off") {
-			t.Fatalf("fallback\n%s", statusList(body))
+		if !strings.Contains(native, "data-chart") {
+			t.Fatalf("drawing\n%s", native)
 		}
 	})
 }
@@ -317,7 +183,7 @@ func TestSaveSelection(t *testing.T) {
 	f := newFixture(t, now)
 	f.target("gw", "192.0.2.1")
 	path := saveConfig(t, f.cfg)
-	h := f.handlerAt(t, path, readyProbe{})
+	h := f.handlerAt(t, path)
 	form := url.Values{}
 	form.Set("mode.gw", "graph")
 	form.Add("pick.gw", "avg")
@@ -400,7 +266,7 @@ func TestGraphUncheckedSelection(t *testing.T) {
 		f.cfg.Targets[1].Display = config.DisplayStatus
 		f.cfg.Targets[1].UplinkMetrics = []string{config.UplinkMin}
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
+		h := f.handlerAt(t, path)
 		form := url.Values{}
 		form.Set("mode.gw", config.DisplayStatus)
 		res := postForm(t, h, "/graph/uplink/selection", form)
@@ -426,7 +292,7 @@ func TestGraphUncheckedSelection(t *testing.T) {
 			Interfaces: []config.Interface{{Name: "eth0", Metrics: []string{"in"}}},
 		}
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
+		h := f.handlerAt(t, path)
 		form := url.Values{}
 		form.Set("mode.gw", config.DisplayGraph)
 		res := postForm(t, h, "/graph/uplink/selection", form)
@@ -454,7 +320,7 @@ func TestGraphUncheckedSelection(t *testing.T) {
 		f.cfg.Targets[0].Display = config.DisplayGraph
 		f.cfg.Targets[0].UplinkMetrics = []string{config.UplinkMin, config.UplinkMax}
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
+		h := f.handlerAt(t, path)
 		form := url.Values{}
 		form.Set("mode.gw", config.DisplayStatus)
 		res := postForm(t, h, "/graph/uplink/selection", form)
@@ -481,7 +347,7 @@ func TestGraphUncheckedSelection(t *testing.T) {
 			Interfaces: []config.Interface{{Name: "GigabitEthernet1/0/1", Metrics: []string{"in", "out"}}},
 		}
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
+		h := f.handlerAt(t, path)
 		page := mustOK(t, h, "/graph/bandwidth")
 		if !strings.Contains(page, `value="GigabitEthernet1/0/1/in"`) || !strings.Contains(page, `value="GigabitEthernet1/0/1/out"`) {
 			t.Fatalf("picks\n%s", page)
@@ -504,8 +370,6 @@ func TestGraphUncheckedSelection(t *testing.T) {
 func graphFixture(t *testing.T, now time.Time) *fixture {
 	t.Helper()
 	f := newFixture(t, now)
-	f.cfg.GraphRenderer = config.RendererNative
-	f.cfg.Grafana = config.Grafana{URL: "http://grafana.example:3000", OrgID: 1, DashboardUID: "barnacle", AllowEmbedding: true}
 	f.target("gw", "192.0.2.1")
 	f.cfg.Targets[0].Display = config.DisplayGraph
 	f.cfg.Targets[0].UplinkMetrics = []string{"avg"}
@@ -519,7 +383,7 @@ func graphFixture(t *testing.T, now time.Time) *fixture {
 	return f
 }
 
-func (f *fixture) handlerAt(t *testing.T, path string, probe Reachability) http.Handler {
+func (f *fixture) handlerAt(t *testing.T, path string) http.Handler {
 	t.Helper()
 	loc := time.UTC
 	srv, err := New(Options{
@@ -532,7 +396,6 @@ func (f *fixture) handlerAt(t *testing.T, path string, probe Reachability) http.
 		Login:      f.login,
 		Extra:      f.extra,
 		ConfigPath: path,
-		Probe:      probe,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -575,20 +438,6 @@ func cloneValues(form url.Values) url.Values {
 		out[key] = append([]string(nil), values...)
 	}
 	return out
-}
-
-func mustOKReq(t *testing.T, h http.Handler, req *http.Request) string {
-	t.Helper()
-	res := do(t, h, req)
-	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("%s: %d\n%s", req.URL.Path, res.StatusCode, body)
-	}
-	return string(body)
 }
 
 func attr(body, name string) string {

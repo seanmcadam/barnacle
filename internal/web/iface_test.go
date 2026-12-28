@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -59,8 +58,8 @@ func TestInterfacePage(t *testing.T) {
 		if !strings.Contains(body, `data-renderer="native"`) || !strings.Contains(body, "/static/graph.js") || !strings.Contains(body, "data-chart") {
 			t.Fatalf("native renderer missing\n%s", body)
 		}
-		if strings.Contains(body, "/d-solo/") || strings.Contains(body, `action="/graph/renderer"`) {
-			t.Fatalf("grafana or renderer toggle on interface page\n%s", body)
+		if strings.Contains(body, `action="/graph/renderer"`) {
+			t.Fatalf("renderer toggle on interface page\n%s", body)
 		}
 		spec := ifaceChart(t, body, "bandwidth")
 		if spec.YLabel != "octets/s" || spec.SpanGaps == nil || *spec.SpanGaps {
@@ -78,20 +77,6 @@ func TestInterfacePage(t *testing.T) {
 		}
 		if !strings.Contains(raw, "2048") {
 			t.Fatalf("query_range missed the stored sample\n%s", raw)
-		}
-	})
-
-	t.Run("graph: a saved grafana renderer still draws native charts", func(t *testing.T) {
-		f, _ := ifaceFixture(t, now, "eth0")
-		f.cfg.GraphRenderer = config.RendererGrafana
-		f.cfg.Grafana = config.Grafana{URL: "http://grafana.example:3000", OrgID: 1, DashboardUID: "barnacle", AllowEmbedding: true}
-		f.cfg.Targets[0].SNMP.Community = "public"
-		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{})
-		req := httptest.NewRequest(http.MethodGet, "/device/192.0.2.20/interface/eth0", nil)
-		req.AddCookie(&http.Cookie{Name: rendererCookie, Value: "grafana"})
-		body := mustOKReq(t, h, req)
-		if !strings.Contains(body, `data-renderer="native"`) || strings.Contains(body, "/d-solo/") {
-			t.Fatalf("interface page followed grafana\n%s", body)
 		}
 	})
 

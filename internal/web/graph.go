@@ -8,13 +8,8 @@
 package web
 
 import (
-	"context"
-	"html"
 	"html/template"
-	"io"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,14 +17,6 @@ import (
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/model"
 )
-
-const rendererCookie = "barnacle_renderer"
-
-// Reachability reports whether a Grafana base URL answers.
-// A nil Probe uses an HTTP GET of {url}/api/health.
-type Reachability interface {
-	Reachable(ctx context.Context, baseURL string) error
-}
 
 type seriesView struct {
 	Legend    string
@@ -53,8 +40,6 @@ type graphView struct {
 	Self        string
 	Range       string
 	Renderer    string
-	Other       string
-	OtherLabel  string
 	Next        string
 	CSRF        string
 	Series      []seriesView
@@ -100,37 +85,27 @@ type chartSeries struct {
 	Dash   []int  `json:"dash,omitempty"`
 }
 
-type grafanaCache struct {
-	until time.Time
-	err   error
-	url   string
-}
-
-func (s *Server) oneBand(r *http.Request, kind, title, href, self, span, renderer string, cfg config.Config, series []seriesView) graphView {
-	choice := sessionOrDefault(r, cfg.GraphRenderer)
+func (s *Server) oneBand(kind, title, href, self, span string, series []seriesView) graphView {
 	return graphView{
-		Kind:       kind,
-		ID:         kind,
-		Title:      title,
-		Href:       href,
-		Self:       self,
-		Range:      span,
-		Renderer:   renderer,
-		Other:      otherRenderer(choice),
-		OtherLabel: otherLabel(choice),
-		Next:       self + "?range=" + span,
-		Series:     series,
-		Drawing:    draw(kind, title, span, renderer, cfg.Grafana, series),
-		Ranges:     simpleRangeChoices(self, span),
+		Kind:     kind,
+		ID:       kind,
+		Title:    title,
+		Href:     href,
+		Self:     self,
+		Range:    span,
+		Renderer: "native",
+		Next:     self + "?range=" + span,
+		Series:   series,
+		Drawing:  draw(kind, span, series),
+		Ranges:   simpleRangeChoices(self, span),
 	}
 }
 
 // homeTargetGraphs draws one uplink latency graph and one interface
 // bandwidth graph per target that has those series. A target whose
 // homeUplink or homeBandwidth flag is false is omitted.
-func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []graphView, note string, charts bool) {
+func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []graphView, charts bool) {
 	global := pageRange(r)
-	renderer, note := s.effective(r, cfg)
 	uplinkAll := uplinkSeries(cfg, s.targetKey)
 	bandwidthAll := bandwidthSeries(cfg, s.targetKey)
 	for _, target := range cfg.Targets {
@@ -142,14 +117,14 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 			if len(series) > 0 {
 				id := "uplink-" + name
 				span := graphRange(r, id, global)
-				graph := s.oneBand(r, "uplink", name+" uplink latency", "/graph/uplink", "/", span, renderer, cfg, series)
+				graph := s.oneBand("uplink", name+" uplink latency", "/graph/uplink", "/", span, series)
 				graph.ID = id
 				graph.DisableHref = href + "/home-graph"
 				graph.DisableKind = "uplink"
 				graph.Addr = addr
 				graphs = append(graphs, graph)
 				if len(graph.Series) > 0 {
-					charts = charts || renderer == config.RendererNative
+					charts = true
 				}
 			}
 		}
@@ -158,14 +133,14 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 			if len(series) > 0 {
 				id := "bandwidth-" + name
 				span := graphRange(r, id, global)
-				graph := s.oneBand(r, "bandwidth", name+" interface bandwidth", "/graph/bandwidth", "/", span, renderer, cfg, series)
+				graph := s.oneBand("bandwidth", name+" interface bandwidth", "/graph/bandwidth", "/", span, series)
 				graph.ID = id
 				graph.DisableHref = href + "/home-graph"
 				graph.DisableKind = "bandwidth"
 				graph.Addr = addr
 				graphs = append(graphs, graph)
 				if len(graph.Series) > 0 {
-					charts = charts || renderer == config.RendererNative
+					charts = true
 				}
 			}
 		}
@@ -181,7 +156,7 @@ func (s *Server) homeTargetGraphs(r *http.Request, cfg config.Config) (graphs []
 		graphs[i].Ranges = graphRangeChoices("/", "", global, graphs[i].ID, graphs[i].Range, overrides)
 		graphs[i].Next = next
 	}
-	return graphs, note, charts
+	return graphs, charts
 }
 
 func homeGraphHref(s *Server, target config.Target) string {
@@ -212,28 +187,21 @@ func seriesForTarget(series []seriesView, name string) []seriesView {
 	return out
 }
 
-func (s *Server) bandForRequest(r *http.Request, cfg config.Config, kind, title string, series []seriesView) graphView {
+func (s *Server) bandForRequest(r *http.Request, kind, title string, series []seriesView) graphView {
 	span := pageRange(r)
-	renderer, _ := s.effective(r, cfg)
 	self := "/graph/" + kind
-	return s.oneBand(r, kind, title, self, self, span, renderer, cfg, series)
+	return s.oneBand(kind, title, self, self, span, series)
 }
 
-func draw(kind, title, span, renderer string, grafana config.Grafana, series []seriesView) template.HTML {
+func draw(kind, span string, series []seriesView) template.HTML {
 	if len(series) == 0 {
 		return ""
 	}
-	var inner string
-	if renderer == config.RendererGrafana {
-		inner = `<iframe class="grafana" title="` + html.EscapeString(title) + `" src="` + html.EscapeString(grafanaSolo(grafana, kind, span)) + `"></iframe>`
-	} else {
-		raw, err := marshalChart(chartSpecOf(kind, span, series))
-		if err != nil {
-			raw = []byte("{}")
-		}
-		inner = chartInner(raw)
+	raw, err := marshalChart(chartSpecOf(kind, span, series))
+	if err != nil {
+		raw = []byte("{}")
 	}
-	return drawingWrap(series, inner)
+	return drawingWrap(series, chartInner(raw))
 }
 
 func seriesKey(series []seriesView) string {
@@ -389,163 +357,6 @@ func rangeWindow(span string) (time.Duration, time.Duration) {
 	}
 }
 
-func panelID(kind, span string) int {
-	base := 1
-	if kind == "uplink" {
-		base = 5
-	}
-	switch span {
-	case "6h":
-		if kind == "uplink" {
-			return 10
-		}
-		return 9
-	case "7d":
-		return base + 1
-	case "30d":
-		return base + 2
-	case "1y":
-		return base + 3
-	default:
-		return base
-	}
-}
-
-func grafanaSolo(g config.Grafana, kind, span string) string {
-	u, err := url.Parse(strings.TrimRight(g.URL, "/") + "/d-solo/" + url.PathEscape(g.DashboardUID) + "/barnacle")
-	if err != nil {
-		return ""
-	}
-	from := "now-1d"
-	switch span {
-	case "6h":
-		from = "now-6h"
-	case "7d":
-		from = "now-7d"
-	case "30d":
-		from = "now-30d"
-	case "1y":
-		from = "now-1y"
-	}
-	q := u.Query()
-	q.Set("orgId", strconv.Itoa(g.OrgID))
-	q.Set("panelId", strconv.Itoa(panelID(kind, span)))
-	q.Set("from", from)
-	q.Set("to", "now")
-	q.Set("theme", "light")
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
-func (s *Server) effective(r *http.Request, cfg config.Config) (string, string) {
-	choice := sessionOrDefault(r, cfg.GraphRenderer)
-	if choice != config.RendererGrafana {
-		return config.RendererNative, ""
-	}
-	if cfg.Grafana.URL == "" || !cfg.Grafana.AllowEmbedding {
-		return config.RendererNative, "grafana embedding off"
-	}
-	if err := s.grafanaReady(r.Context(), cfg.Grafana.URL); err != nil {
-		return config.RendererNative, "grafana unreachable"
-	}
-	return config.RendererGrafana, ""
-}
-
-func sessionOrDefault(r *http.Request, saved string) string {
-	if c := sessionRenderer(r); c != "" {
-		return c
-	}
-	if saved == config.RendererGrafana {
-		return config.RendererGrafana
-	}
-	return config.RendererNative
-}
-
-func sessionRenderer(r *http.Request) string {
-	if r == nil {
-		return ""
-	}
-	c, err := r.Cookie(rendererCookie)
-	if err != nil {
-		return ""
-	}
-	switch c.Value {
-	case config.RendererNative, config.RendererGrafana:
-		return c.Value
-	default:
-		return ""
-	}
-}
-
-func otherRenderer(choice string) string {
-	if choice == config.RendererGrafana {
-		return config.RendererNative
-	}
-	return config.RendererGrafana
-}
-
-func otherLabel(choice string) string {
-	if choice == config.RendererGrafana {
-		return "Native"
-	}
-	return "Grafana"
-}
-
-func (s *Server) grafanaReady(ctx context.Context, raw string) error {
-	now := s.now()
-	s.mu.Lock()
-	if s.reach.url == raw && now.Before(s.reach.until) {
-		err := s.reach.err
-		s.mu.Unlock()
-		return err
-	}
-	s.mu.Unlock()
-	var err error
-	if s.probe == nil {
-		err = httpReachable(ctx, raw)
-	} else {
-		err = s.probe.Reachable(ctx, raw)
-	}
-	s.mu.Lock()
-	s.reach = grafanaCache{until: now.Add(30 * time.Second), err: err, url: raw}
-	s.mu.Unlock()
-	return err
-}
-
-var grafanaHTTP = &http.Client{
-	Timeout: 750 * time.Millisecond,
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
-}
-
-func httpReachable(ctx context.Context, raw string) error {
-	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(raw, "/")+"/api/health", nil)
-	if err != nil {
-		return err
-	}
-	res, err := grafanaHTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	if _, err := io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16)); err != nil {
-		return err
-	}
-	if res.StatusCode >= 300 {
-		return errStatus(res.Status)
-	}
-	return nil
-}
-
-type statusError string
-
-func (e statusError) Error() string { return string(e) }
-
-func errStatus(status string) error { return statusError("grafana: " + status) }
-
 func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 	var out []choiceView
 	for _, target := range cfg.Targets {
@@ -586,53 +397,6 @@ func (s *Server) choices(kind string, cfg config.Config) []choiceView {
 		out = append(out, ch)
 	}
 	return out
-}
-
-func (s *Server) postRenderer(w http.ResponseWriter, r *http.Request) {
-	if err := s.parseBoundedForm(w, r); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
-		return
-	}
-	if err := checkWriteCSRF(r); err != nil {
-		http.Error(w, err.Error(), http.StatusForbidden)
-		return
-	}
-	next := safeNext(r.PostFormValue("next"))
-	if r.PostFormValue("save") == "1" {
-		choice := sessionRenderer(r)
-		if choice == "" {
-			choice = r.PostFormValue("renderer")
-		}
-		// Save as default posts no renderer. With no session cookie either,
-		// keep the graphRenderer already stored in the loaded config.
-		if choice != "" && choice != config.RendererGrafana {
-			choice = config.RendererNative
-		}
-		if err := s.updateConfig(func(cfg *config.Config) error {
-			if choice != "" {
-				cfg.GraphRenderer = choice
-			}
-			return nil
-		}); err != nil {
-			s.fail(w, "renderer", err)
-			return
-		}
-		http.Redirect(w, r, next, http.StatusSeeOther)
-		return
-	}
-	choice := r.PostFormValue("renderer")
-	if choice != config.RendererGrafana {
-		choice = config.RendererNative
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     rendererCookie,
-		Value:    choice,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   s.cookieSecure(r),
-	})
-	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 func (s *Server) postSelection(w http.ResponseWriter, r *http.Request) {

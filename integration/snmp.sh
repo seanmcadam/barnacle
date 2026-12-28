@@ -1,6 +1,5 @@
 #!/bin/sh
-# SNMP poll plus Grafana provisioning. Barnacle polls snmpd. query_range
-# returns a bandwidth point. Grafana loads the datasource and dashboard.
+# SNMP poll. Barnacle polls snmpd. query_range returns a bandwidth point.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -45,7 +44,7 @@ own_ci_dir "$CI_CONFIG_DIR"
 compose up -d
 
 cleanup() {
-  compose logs barnacle snmp grafana || true
+  compose logs barnacle snmp || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   remove_ci_dir "$CI_CONFIG_DIR"
 }
@@ -173,34 +172,6 @@ for metric in if_in_octets_per_second if_out_octets_per_second if_in_errors_per_
     exit 1
   fi
 done
-
-gaddr="$(compose port grafana 3000 | tr -d '[:space:]')"
-gready=0
-i=0
-sources=""
-search=""
-while [ "$i" -lt 90 ]; do
-  if curl -fsS "http://${gaddr}/api/health" >/dev/null 2>&1; then
-    sources="$(curl -fsS -u admin:admin "http://${gaddr}/api/datasources" || true)"
-    search="$(curl -fsS -u admin:admin "http://${gaddr}/api/search?query=Barnacle" || true)"
-    if printf '%s' "$sources" | grep -q 'prometheus' \
-      && printf '%s' "$sources" | grep -q 'http://barnacle:8080' \
-      && printf '%s' "$search" | grep -q 'barnacle'; then
-      gready=1
-      break
-    fi
-  fi
-  i=$((i + 1))
-  sleep 1
-done
-if [ "$gready" != 1 ]; then
-  echo "grafana provisioning did not load" >&2
-  printf 'datasources %s\n' "$sources" >&2
-  printf 'search %s\n' "$search" >&2
-  exit 1
-fi
-printf '%s\n' "$sources"
-printf '%s\n' "$search"
 
 ok=0
 i=0

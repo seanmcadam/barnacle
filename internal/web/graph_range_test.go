@@ -9,8 +9,6 @@ package web
 
 import (
 	"html"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -105,22 +103,6 @@ func TestHomeIndependentRanges(t *testing.T) {
 		body := mustOK(t, f.handler(t), "/?range=7d&r.uplink-gw=2h")
 		if attrAfter(body, `id="uplink-gw"`, "data-range") != "7d" {
 			t.Fatalf("bad override kept\n%s", body)
-		}
-	})
-
-	t.Run("home: grafana iframes follow each graph's own range", func(t *testing.T) {
-		f := graphFixture(t, now)
-		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{})
-		req := httptest.NewRequest(http.MethodGet, "/?range=1d&r.uplink-gw=6h", nil)
-		req.AddCookie(&http.Cookie{Name: rendererCookie, Value: "grafana"})
-		body := mustOKReq(t, h, req)
-		uplink := between(body, `id="uplink-gw"`, `</section>`)
-		bandwidth := between(body, `id="bandwidth-router"`, `</section>`)
-		if !strings.Contains(uplink, "from=now-6h") || !strings.Contains(uplink, `data-range="6h"`) {
-			t.Fatalf("grafana uplink\n%s", uplink)
-		}
-		if !strings.Contains(bandwidth, "from=now-1d") || !strings.Contains(bandwidth, `data-range="1d"`) {
-			t.Fatalf("grafana bandwidth\n%s", bandwidth)
 		}
 	})
 }

@@ -12,9 +12,6 @@
 # covers 514 and 162. Config, keys, and the metric store are bind mounts
 # from BARNACLE_DEV_DIR, which scripts/dev.sh chowns to 10001.
 #
-# The grafana profile is optional. Its datasource file is written by
-# scripts/dev.sh into the dev directory. Dashboards come from deploy/grafana.
-
 name: barnacle-dev
 
 services:
@@ -45,33 +42,6 @@ services:
       # /config/config.json.
       - ${BARNACLE_DEV_DIR}/configs:/configs
       - ${BARNACLE_DEV_DIR}/data:/data
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "1m"
-        max-file: "2"
-
-  grafana:
-    profiles: ["grafana"]
-    image: grafana/grafana:11.4.0
-    network_mode: host
-    environment:
-      GF_SERVER_HTTP_ADDR: 127.0.0.1
-      GF_SERVER_HTTP_PORT: ${BARNACLE_DEV_GRAFANA_PORT:-3000}
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-      GF_SECURITY_ALLOW_EMBEDDING: "true"
-      GF_AUTH_BASIC_ENABLED: "true"
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_USERS_ALLOW_SIGN_UP: "false"
-    volumes:
-      - ${BARNACLE_DEV_DIR}/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
-      - ./deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    depends_on:
-      - barnacle
     restart: unless-stopped
     logging:
       driver: json-file

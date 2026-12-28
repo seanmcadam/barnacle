@@ -3,7 +3,7 @@
 # 192.0.2.1 is the blackhole and does not. The home page listens on 8080
 # inside the container. The host port is ephemeral.
 #
-# The snmp profile adds snmpd and Grafana. The ping job does not enable it.
+# The snmp profile adds snmpd. The ping job does not enable it.
 # web serves HTTPS with a 30-day certificate. DNS looks up its name
 # through the compose resolver.
 
@@ -54,24 +54,6 @@ services:
     volumes:
       - ./sshd-probe.sh:/sshd-probe.sh:ro
     command: ["/bin/sh", "/sshd-probe.sh"]
-  grafana:
-    profiles: ["snmp"]
-    image: grafana/grafana:11.4.0
-    environment:
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-      GF_SECURITY_ALLOW_EMBEDDING: "true"
-      GF_AUTH_BASIC_ENABLED: "true"
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_USERS_ALLOW_SIGN_UP: "false"
-    volumes:
-      - ../deploy/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ../deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports:
-      - "127.0.0.1::3000"
-    depends_on:
-      - barnacle
 
 volumes:
   integ-data:

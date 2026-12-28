@@ -23,13 +23,6 @@
     "period": "50ms",
     "timeout": "200ms"
   },
-  "graphRenderer": "native",
-  "grafana": {
-    "url": "",
-    "orgId": 1,
-    "dashboardUid": "barnacle",
-    "allowEmbedding": false
-  },
   "targets": [
     {
       "name": "pc",

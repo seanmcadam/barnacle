@@ -43,34 +43,6 @@ func TestWriteCSRFAuthNone(t *testing.T) {
 		}
 	})
 
-	t.Run("csrf: POST /graph/renderer without a token is refused and a valid token is accepted", func(t *testing.T) {
-		h, path := csrfFixture(t, now)
-		denied := postFormRaw(t, h, "/graph/renderer", url.Values{"renderer": {"grafana"}, "next": {"/"}})
-		if denied.StatusCode != http.StatusForbidden {
-			t.Fatalf("missing token status %d", denied.StatusCode)
-		}
-		_ = denied.Body.Close()
-		token := csrfFromGET(t, h, "/")
-		bad := postFormCookie(t, h, "/graph/renderer", token, url.Values{
-			"csrf": {"ffffffffffffffffffffffffffffffff"}, "renderer": {"grafana"}, "next": {"/"},
-		})
-		if bad.StatusCode != http.StatusForbidden {
-			t.Fatalf("bad token status %d", bad.StatusCode)
-		}
-		_ = bad.Body.Close()
-		ok := postFormCookie(t, h, "/graph/renderer", token, url.Values{
-			"csrf": {token}, "renderer": {"grafana"}, "next": {"/"},
-		})
-		if ok.StatusCode != http.StatusSeeOther {
-			t.Fatalf("valid token status %d", ok.StatusCode)
-		}
-		_ = ok.Body.Close()
-		kept := mustConfig(t, readFile(t, path))
-		if kept.GraphRenderer != config.RendererNative && kept.GraphRenderer != "" {
-			t.Fatalf("session toggle wrote %q", kept.GraphRenderer)
-		}
-	})
-
 	t.Run("csrf: POST /graph/uplink/selection requires a matching token", func(t *testing.T) {
 		h, path := csrfFixture(t, now)
 		form := url.Values{"mode.gw": {config.DisplayGraph}, "pick.gw": {config.UplinkAvg}}
@@ -242,7 +214,7 @@ func csrfFixture(t *testing.T, now time.Time) (http.Handler, string) {
 	f := newFixture(t, now)
 	f.target("gw", "192.0.2.1")
 	path := saveConfig(t, f.cfg)
-	return f.handlerAt(t, path, readyProbe{}), path
+	return f.handlerAt(t, path), path
 }
 
 func csrfKeyFixture(t *testing.T, now time.Time) (http.Handler, string, keystore.KeyStore) {

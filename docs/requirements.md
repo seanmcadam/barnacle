@@ -82,8 +82,8 @@ the on-disk VFS. The schema is:
 - a schema marker `v0.3.0-checks` written when the store is created; a
   directory whose marker is missing or different is refused
 - a Prometheus HTTP API subset (`query`, `query_range`, `labels`,
-  `label/<name>/values`, `series`, and `status/buildinfo`) so Grafana's
-  built-in Prometheus data source can read Barnacle
+  `label/<name>/values`, `series`, and `status/buildinfo`) so the native
+  charts and optional external scrapers can read Barnacle
 
 With ephemeral storage, samples, logs, and outage history are gone after
 a restart (10.6). Config and SSH private keys are not stored here (4.6,
@@ -306,10 +306,10 @@ loss, high latency, high bandwidth, unreachable links, and the other
 alert conditions in these requirements. Thresholds are per target, in
 the config. Each metric has a warn level and a critical level (8.11).
 
-**8.4** Grafana dashboards, including MRTG-style traffic graphs for 6 hours,
-1 day, 7 days, 30 days, and 1 year. Inbound traffic is a filled area, outbound
-is a line, and the legend shows max, avg, and current. The graphs are
-drawn in Grafana. MRTG is dropped.
+**8.4** Traffic graphs for 6 hours, 1 day, 7 days, 30 days, and 1 year.
+Inbound traffic is a filled area, outbound is a line, and the legend
+shows max, avg, and current. The native uPlot charts draw those graphs.
+MRTG is dropped.
 
 **8.5** The page shows the current date and time. The date form is
 `yyyy mm dd (Day)`, for example `2026 12 10 (Thu) 17:16:05`. The day is
@@ -456,9 +456,8 @@ every check fails.
 The detail page and alerts keep the warn and critical levels in 8.11.
 Those levels are not collapsed into the three light colors.
 
-How those graphs are drawn is 8.12. With no graph groups, the page
-order is the same for both renderers. Configured homepage graph
-groups use the native renderer only.
+How those graphs are drawn is 8.12. Configured homepage graph
+groups use the same native charts.
 
 ```text
 +--------------------------------------------------------------------------------+
@@ -487,10 +486,9 @@ groups use the native renderer only.
 +--------------------------------------------------------------------------------+
 ```
 
-The `..` on the status bar is reserved space for a later status item,
-including the fallback note in 8.12. The date and version stay plain
-text. With no graph groups, each graph header also carries the session
-renderer toggle (8.12) and a Disable checkbox. Each light, each graph
+The `..` on the status bar is reserved space for a later status item.
+The date and version stay plain text. With no graph groups, each graph
+header also carries a Disable checkbox. Each light, each graph
 title, and each remaining tile is a link to a detail page. The diagram
 above is the page with no graph groups. With groups configured, the
 selected group replaces the per-target uplink and interface graphs.
@@ -556,7 +554,7 @@ outbound errors (`if_in_errors_per_second`,
 time range is 6h, 1d, 7d, 30d, or 1y, default 1d. One page-level
 picker sets both charts. Each chart also has its own picker, which
 changes only that chart. The native renderer
-reads `/api/v1/query_range`. Grafana is not used on this page. The
+reads `/api/v1/query_range`. The
 header shows the same light and reason as the target page, and the
 page links back to that target. When SNMP is not skipped, the page
 also shows that interface's state with the same rule as the target
@@ -580,35 +578,17 @@ target over its latency warn bound is yellow, including when latency
 is critical, and a down target is red. Recovery clears the level when
 the sample is back inside the warn bound.
 
-**8.12** Home graphs and graph detail pages have two renderers behind
-one `Renderer` interface. Both draw the same series from the same
-store. The series are the ones chosen in 8.6 and 8.7. Homepage graph
-groups (8.10) use the native renderer only.
+**8.12** Home graphs and graph detail pages draw native uPlot charts
+from the same store. The series are the ones chosen in 8.6 and 8.7.
+Homepage graph groups (8.10) use the same charts.
 
-- `native` draws the charts in Barnacle's own page (for example
-  uPlot) by reading Barnacle's Prometheus API subset (3.5). The
-  legend lists each series. Each legend marker is a checkbox filled
-  with that series' stroke color, so a hidden series stays readable.
-  A chart whose queries all fail says it could not load. If some
-  queries fail, the others still draw and the failed series are named
-  in text. Successful empty results say there are no samples.
-- `grafana` embeds Grafana `d-solo` panels. That needs a Grafana
-  instance with `allow_embedding`, and anonymous or proxied auth.
-  Grafana's deep-dive dashboards (8.4) stay in addition to these
-  panels.
-
-The JSON config has a `graphRenderer` field, `native` or `grafana`.
-The default is `native`. The field is saved and restored with the rest
-of the config (4.2, 4.5).
-
-The home page and the graph detail pages have a toggle. It switches
-the renderer for the current browser session and leaves the saved
-default alone. A separate action saves the current choice as the new
-default.
-
-If `grafana` is selected and Grafana is unreachable, or embedding is
-not configured, the graphs fall back to `native`. The status bar shows
-a short note on the same line (8.10).
+The charts are drawn in Barnacle's own page by reading Barnacle's
+Prometheus API subset (3.5). The legend lists each series. Each
+legend marker is a checkbox filled with that series' stroke color, so
+a hidden series stays readable. A chart whose queries all fail says it
+could not load. If some queries fail, the others still draw and the
+failed series are named in text. Successful empty results say there
+are no samples.
 
 ## 9. Probe tool
 

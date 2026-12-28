@@ -2,7 +2,6 @@
 {{template "header" .}}
 <main class="page">
 <p class="back"><a href="/">Home</a></p>
-{{if .Note}}<p class="note">{{.Note}}</p>{{end}}
 {{template "band" .Band}}
 <form class="selection" method="post" action="/graph/{{.Band.Kind}}/selection">
 <input type="hidden" name="csrf" value="{{.CSRF}}">

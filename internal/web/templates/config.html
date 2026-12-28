@@ -33,16 +33,6 @@
 <label>Notifier
 <select name="notifier"><option value="null" {{if eq .Config.Notifier "null"}}selected{{end}}>null</option></select>
 </label>
-<label>Graph renderer
-<select name="graphRenderer">
-<option value="native" {{if eq .Config.GraphRenderer "native"}}selected{{end}}>native</option>
-<option value="grafana" {{if eq .Config.GraphRenderer "grafana"}}selected{{end}}>grafana</option>
-</select>
-</label>
-<label>Grafana URL <input name="grafanaUrl" value="{{.Config.Grafana.URL}}"></label>
-<label>Grafana org <input name="grafanaOrg" value="{{.Config.Grafana.OrgID}}" inputmode="numeric"></label>
-<label>Dashboard <input name="grafanaDashboard" value="{{.Config.Grafana.DashboardUID}}"></label>
-<label><input type="checkbox" name="grafanaEmbed" value="1" {{if .Config.Grafana.AllowEmbedding}}checked{{end}}> Allow embedding</label>
 <label>Ping count <input name="pingCount" value="{{.Config.Ping.Count}}" inputmode="numeric"></label>
 <label>Ping period <input name="pingPeriod" value="{{.Config.Ping.Period}}"></label>
 <label>Ping timeout <input name="pingTimeout" value="{{.Config.Ping.Timeout}}"></label>

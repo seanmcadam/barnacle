@@ -78,7 +78,7 @@ func TestDisableTarget(t *testing.T) {
 		f := newFixture(t, now)
 		f.target("nas", "192.0.2.12")
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		denied := postFormCookie(t, h, "/device/192.0.2.12/disabled", token, url.Values{
 			"csrf": {"ffffffffffffffffffffffffffffffff"}, "disabled": {"1"}, "next": {"/"},

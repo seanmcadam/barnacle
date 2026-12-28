@@ -325,9 +325,8 @@ div.region.graph-card {
 .graph-info h2 { margin: 0 0 0.35rem; }
 .graph-info .addr { margin: -0.2rem 0 0.35rem; color: #57534e; font-size: 0.75rem; overflow-wrap: anywhere; }
 .graph-info nav.ranges { margin: 0.15rem 0 0.4rem; }
-.graph-info form.renderer { display: inline-block; margin: 0.15rem 0.35rem 0.15rem 0; }
 .graph-info form.home-graph-disable { display: block; margin: 0.35rem 0 0; }
-.graph-plot .drawing, .graph-plot .chart, .graph-plot iframe.grafana {
+.graph-plot .drawing, .graph-plot .chart {
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -338,7 +337,6 @@ nav.home-ranges { padding: 0.75rem 1rem 0; }
 p.unit { margin: 0.15rem 0 0.4rem; color: #57534e; font-size: 0.85rem; }
 p.range { margin: 0.15rem 0 0.75rem; color: #57534e; }
 main.page h1 { overflow-wrap: anywhere; }
-form.renderer { display: inline; margin-right: 0.5rem; }
 .chart { width: 100%; max-width: 100%; min-width: 0; min-height: 180px; overflow: hidden; }
 .drawing { min-width: 0; max-width: 100%; }
 .chart .uplot, .chart canvas, .chart .u-legend, .chart .u-wrap { max-width: 100%; }
@@ -386,7 +384,6 @@ form.selection input.series-check:focus-visible {
   outline-offset: 2px;
 }
 div.drawing, section.graph, section.home-graphs { max-width: 100%; overflow-wrap: anywhere; }
-iframe.grafana { width: 100%; height: 220px; border: 0; background: #fff; }
 textarea.key { width: 100%; min-height: 9rem; font-family: ui-monospace, monospace; font-size: 0.8rem; }
 table.keys { width: 100%; }
 table.keys td.line { width: 48%; }

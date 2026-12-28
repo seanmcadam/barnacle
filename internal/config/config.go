@@ -11,11 +11,12 @@
 // these struct definitions, and one trailing newline. Open writes the
 // blank default when the file is missing and leaves an existing file
 // untouched. An empty storagePath means metric storage is ephemeral.
-// Empty notifier, auth, listen, graphRenderer, retention, and target
+// Empty notifier, auth, listen, retention, and target
 // display keep their defaults. Each target is one monitored unit.
 // Unmarshal folds a v0.2.0 top-level checks array onto the matching
-// entry and does not rewrite the file. This package does not open a
-// store or run a collector.
+// entry and does not rewrite the file. Legacy graphRenderer and grafana
+// keys load and are dropped on the next save. This package does not open
+// a store or run a collector.
 
 package config
 
@@ -80,11 +81,6 @@ const (
 	// DefaultUpAfter is M, consecutive successes before a target is up.
 	DefaultUpAfter = 2
 
-	// RendererNative draws charts in the page. It is the default.
-	RendererNative = "native"
-	// RendererGrafana embeds Grafana d-solo panels.
-	RendererGrafana = "grafana"
-
 	// DisplayStatus is a bingo tile and not a home graph. It is the default.
 	DisplayStatus = "status"
 	// DisplayGraph draws the target's saved metrics on the matching home graph.
@@ -104,10 +100,6 @@ const (
 	// IfaceOut is outbound octets per second on the bandwidth graph.
 	IfaceOut = "out"
 
-	// DefaultGrafanaOrg is the Grafana organization when orgId is empty.
-	DefaultGrafanaOrg = 1
-	// DefaultDashboardUID is the provisioned traffic dashboard.
-	DefaultDashboardUID = "barnacle"
 	// DefaultSNMPPort is the agent port when port is empty.
 	DefaultSNMPPort = 161
 	// SNMPV2c is community SNMP.
@@ -195,10 +187,6 @@ type Config struct {
 	Retention Retention `json:"retention"`
 	// Ping is the fping burst used for every target.
 	Ping Ping `json:"ping"`
-	// GraphRenderer is native or grafana. Empty means native.
-	GraphRenderer string `json:"graphRenderer"`
-	// Grafana is the d-solo embed target. It is not part of the Barnacle image.
-	Grafana Grafana `json:"grafana"`
 	// Host is the machine Barnacle is running on. Disabled until the
 	// operator turns it on. Inside a container, proc and sys point at the
 	// host bind mounts when those mounts are enabled.
@@ -288,15 +276,6 @@ type Rule struct {
 	Facility *int   `json:"facility,omitempty"`
 	OID      string `json:"oid,omitempty"`
 	Message  string `json:"message,omitempty"`
-}
-
-// Grafana is where d-solo panels are loaded from.
-// URL empty, or AllowEmbedding false, means embedding is not configured.
-type Grafana struct {
-	URL            string `json:"url"`
-	OrgID          int    `json:"orgId"`
-	DashboardUID   string `json:"dashboardUid"`
-	AllowEmbedding bool   `json:"allowEmbedding"`
 }
 
 // AuthConfig selects none or local users (requirement 2.5).
@@ -674,11 +653,6 @@ func Default() Config {
 			Period:  DefaultPingPeriod,
 			Timeout: DefaultPingTimeout,
 		},
-		GraphRenderer: RendererNative,
-		Grafana: Grafana{
-			OrgID:        DefaultGrafanaOrg,
-			DashboardUID: DefaultDashboardUID,
-		},
 		Host: Host{
 			Proc:  DefaultProcPath,
 			Sys:   DefaultSysPath,
@@ -910,7 +884,8 @@ func MarshalBundle(b Bundle) ([]byte, error) {
 
 // Unmarshal decodes pretty or compact JSON.
 // Unknown fields are rejected. A v0.2.0 top-level checks array is folded
-// onto the per-IP targets. The result is normalized the same way Default is.
+// onto the per-IP targets. Legacy graphRenderer and grafana keys load and
+// are dropped. The result is normalized the same way Default is.
 // Unmarshal does not write the file.
 func Unmarshal(data []byte) (Config, error) {
 	cfg, err := decodeConfig(data)
@@ -1185,15 +1160,6 @@ func (c *Config) prepare() {
 	}
 	if c.Ping.Timeout == "" {
 		c.Ping.Timeout = DefaultPingTimeout
-	}
-	if c.GraphRenderer == "" {
-		c.GraphRenderer = RendererNative
-	}
-	if c.Grafana.OrgID == 0 {
-		c.Grafana.OrgID = DefaultGrafanaOrg
-	}
-	if c.Grafana.DashboardUID == "" {
-		c.Grafana.DashboardUID = DefaultDashboardUID
 	}
 	if c.Targets == nil {
 		c.Targets = []Target{}
