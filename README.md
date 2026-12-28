@@ -56,8 +56,7 @@ configured SNMP interface on that page opens
 `/device/<canonical-ip>/interface/<name>`, which graphs stored
 bandwidth and errors for 6h, 1d, 7d, 30d, or 1y. The web UI shows an
 interface `label` when one is set; URLs and series still use `name`.
-`graphRenderer` is `native` unless it is `grafana`. A new device is
-a Status target until `display` is `graph`.
+A new device is a Status target until `display` is `graph`.
 `barnacle version` prints the version and exits. `barnacle check`
 loads the config and exits. The file format is [docs/config.md](docs/config.md).
 `barnacle dump` prints devices, outages,
@@ -149,24 +148,16 @@ are octets per second from `ifHCInOctets` and `ifHCOutOctets`, plus
 does not send them anywhere. `auth` defaults to `none`. `listen`
 defaults to `:8080`. `BARNACLE_LISTEN` overrides that address. Open
 `http://127.0.0.1:8080/` for the status bar, the traffic lights, and
-the graphs. Grafana can use `http://127.0.0.1:8080` as a Prometheus data
-source (`/api/v1/query`, `/api/v1/query_range`, `/api/v1/labels`,
-`/api/v1/label/{name}/values`, `/api/v1/series`, and
-`/api/v1/status/buildinfo`).
-The native charts read that same API. `deploy/grafana` provisions a
-traffic dashboard for 6 hours, 1 day, 7 days, 30 days, and 1 year. Its data
-source sets `timeInterval` to `30s`, the default poll interval, for
-ranges shorter than a day. The one-day panel is answered from
-5-minute rollups regardless of that step. Set `auth.mode` to
+the graphs. The native uPlot charts read `/api/v1/query`,
+`/api/v1/query_range`, `/api/v1/labels`, `/api/v1/label/{name}/values`,
+`/api/v1/series`, and `/api/v1/status/buildinfo`. An external scraper
+can use the same Prometheus-compatible API. Set `auth.mode` to
 `local` and add bcrypt `passwordHash` values before exposing the port
 beyond localhost. Pages with no session redirect to `/login`. Requests
 under `/api/`, including the Prometheus API, do not: they return
 `401 Unauthorized` and `WWW-Authenticate: Basic` unless the caller
 sends the session cookie or HTTP Basic credentials for a configured
-user. Point Grafana's Prometheus data source at Basic auth with that
-user and password (`basicAuth`, `basicAuthUser`, and
-`secureJsonData.basicAuthPassword` in the provisioning file). The API
-is not left open when `auth.mode` is `local`. `docker stop` sends
+user. The API is not left open when `auth.mode` is `local`. `docker stop` sends
 SIGTERM; the
 HTTP server shuts down, the scheduler stops, the store closes, the
 process logs `stopping`, and exits.

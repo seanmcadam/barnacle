@@ -39,21 +39,6 @@ func applyGeneral(cfg *config.Config, v url.Values) error {
 	if notifier := strings.TrimSpace(v.Get("notifier")); notifier != "" {
 		cfg.Notifier = notifier
 	}
-	if renderer := strings.TrimSpace(v.Get("graphRenderer")); renderer != "" {
-		cfg.GraphRenderer = renderer
-	}
-	cfg.Grafana.URL = strings.TrimSpace(v.Get("grafanaUrl"))
-	if org := strings.TrimSpace(v.Get("grafanaOrg")); org != "" {
-		n, err := parseFormInt("grafana.orgId", org)
-		if err != nil {
-			return err
-		}
-		cfg.Grafana.OrgID = n
-	}
-	if uid := strings.TrimSpace(v.Get("grafanaDashboard")); uid != "" {
-		cfg.Grafana.DashboardUID = uid
-	}
-	cfg.Grafana.AllowEmbedding = flagOn(v.Get("grafanaEmbed"))
 	if raw := strings.TrimSpace(v.Get("pingCount")); raw != "" {
 		n, err := parseFormInt("ping count", raw)
 		if err != nil {

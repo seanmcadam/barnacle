@@ -79,7 +79,7 @@ func TestConfigSectionMenu(t *testing.T) {
 		res := postFormCookie(t, h, "/config/general", token, url.Values{
 			"csrf": {token}, "section": {configSectionGeneral},
 			"timezone": {"UTC"}, "clock": {"24"}, "listen": {":8080"},
-			"interval": {"45s"}, "notifier": {"null"}, "graphRenderer": {"native"},
+			"interval": {"45s"}, "notifier": {"null"},
 			"retentionMetrics": {"90d"}, "retentionEvents": {"90d"},
 			"pingCount": {"3"}, "pingPeriod": {"1s"}, "pingTimeout": {"1s"},
 		})

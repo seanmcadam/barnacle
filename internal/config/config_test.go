@@ -401,9 +401,6 @@ func TestIntegrationConfig(t *testing.T) {
 	if cfg.Notifier != NotifierNull || cfg.Auth.Mode != AuthNone || cfg.Listen != DefaultListen || cfg.Interval != "1s" || len(cfg.Targets) != 5 {
 		t.Fatalf("config = %+v", cfg)
 	}
-	if cfg.GraphRenderer != RendererNative {
-		t.Fatalf("renderer = %q", cfg.GraphRenderer)
-	}
 	if cfg.Targets[0].Name != "up" || cfg.Targets[0].Address != "answer" || cfg.Targets[0].DownAfter != 5 {
 		t.Fatalf("up = %+v", cfg.Targets[0])
 	}
@@ -617,47 +614,39 @@ func TestAuthAndListen(t *testing.T) {
 }
 
 func TestGraphConfig(t *testing.T) {
-	t.Run("renderer: a missing graphRenderer field loads as native", func(t *testing.T) {
-		cfg, err := Unmarshal([]byte("{}\n"))
+	t.Run("legacy: graphRenderer and grafana keys load and drop on save", func(t *testing.T) {
+		raw := []byte(`{
+  "graphRenderer": "grafana",
+  "grafana": {
+    "url": "http://grafana.example:3000",
+    "orgId": 1,
+    "dashboardUid": "barnacle",
+    "allowEmbedding": true
+  }
+}
+`)
+		cfg, err := Unmarshal(raw)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.GraphRenderer != RendererNative {
-			t.Fatalf("renderer = %q", cfg.GraphRenderer)
+		data, err := Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if cfg.Grafana.OrgID != DefaultGrafanaOrg || cfg.Grafana.DashboardUID != DefaultDashboardUID || cfg.Grafana.AllowEmbedding {
-			t.Fatalf("grafana = %+v", cfg.Grafana)
+		assertPretty(t, data)
+		if bytes.Contains(data, []byte(`"graphRenderer"`)) || bytes.Contains(data, []byte(`"grafana"`)) {
+			t.Fatalf("legacy keys survived save\n%s", data)
 		}
-	})
-
-	t.Run("renderer: graphRenderer native and grafana round-trip through pretty JSON", func(t *testing.T) {
-		for _, renderer := range []string{RendererNative, RendererGrafana} {
-			cfg := Default()
-			cfg.GraphRenderer = renderer
-			cfg.Grafana.URL = "http://grafana.example:3000"
-			cfg.Grafana.AllowEmbedding = renderer == RendererGrafana
-			data, err := Marshal(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertPretty(t, data)
-			loaded, err := Unmarshal(data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			again, err := Marshal(loaded)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(data, again) {
-				t.Fatalf("resave changed bytes\n%s\n%s", data, again)
-			}
-			if loaded.GraphRenderer != renderer || loaded.Grafana.URL != cfg.Grafana.URL {
-				t.Fatalf("loaded = %+v", loaded.Grafana)
-			}
+		loaded, err := Unmarshal(data)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if _, err := Unmarshal([]byte("{\"graphRenderer\":\"svg\"}\n")); err == nil {
-			t.Fatal("bad renderer was accepted")
+		again, err := Marshal(loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(data, again) {
+			t.Fatalf("resave changed bytes\n%s\n%s", data, again)
 		}
 	})
 

@@ -29,7 +29,6 @@ func TestUISanity(t *testing.T) {
 			path string
 			form url.Values
 		}{
-			{"/config/general", url.Values{"csrf": {token}, "section": {"general"}, "grafanaOrg": {"-1"}, "pingCount": {"5"}}},
 			{"/config/general", url.Values{"csrf": {token}, "section": {"general"}, "pingCount": {"-3"}}},
 			{"/config/target", url.Values{"csrf": {token}, "section": {"targets"}, "name": {"gw"}, "address": {"192.0.2.1"}, "downAfter": {"-1"}}},
 			{"/config/target", url.Values{"csrf": {token}, "section": {"targets"}, "name": {"gw"}, "address": {"192.0.2.1"}, "upAfter": {"-2"}}},

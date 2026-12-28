@@ -12,7 +12,7 @@
 // colors come from alerts already stored by the scheduler. Auth is the
 // Authenticator passed in, so this package does not import a concrete
 // backend. Home graphs draw the series chosen in config. native reads the
-// Prometheus API in the page. grafana emits d-solo URLs.
+// Prometheus API in the page.
 package web
 
 import (
@@ -25,8 +25,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -80,10 +78,8 @@ type Options struct {
 	Login      auth.Login
 	Log        *log.Logger
 	Extra      []StatusItem
-	// ConfigPath is where save-as-default and graph selection write pretty JSON.
+	// ConfigPath is where graph selection writes pretty JSON.
 	ConfigPath string
-	// Probe checks Grafana. Nil uses an HTTP GET of {url}/api/health.
-	Probe Reachability
 	// Keys is the private-key store. Nil disables key routes.
 	// Inline mode reads the private key from the config instead.
 	Keys keystore.KeyStore
@@ -120,7 +116,6 @@ type Server struct {
 	log        *log.Logger
 	extra      []StatusItem
 	path       string
-	probe      Reachability
 	keys       keystore.KeyStore
 	sshSlots   *ssh.Slots
 	runner     ssh.Runner
@@ -140,7 +135,6 @@ type Server struct {
 	resolving  map[string]struct{}
 	mu         sync.RWMutex
 	saveMu     sync.Mutex
-	reach      grafanaCache
 	tmpl       *template.Template
 	static     http.Handler
 	handler    http.Handler
@@ -177,7 +171,6 @@ func New(opt Options) (*Server, error) {
 		log:        opt.Log,
 		extra:      append([]StatusItem(nil), opt.Extra...),
 		path:       opt.ConfigPath,
-		probe:      opt.Probe,
 		keys:       opt.Keys,
 		sshSlots:   opt.SSH,
 		runner:     opt.Runner,
@@ -262,7 +255,6 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /status", s.status)
 	protected.HandleFunc("GET /logs", s.logs)
 	protected.HandleFunc("GET /graph/{kind}", s.graph)
-	protected.HandleFunc("POST /graph/renderer", s.postRenderer)
 	protected.HandleFunc("POST /graph/{kind}/selection", s.postSelection)
 	protected.HandleFunc("GET /api/v1/query", s.promQuery)
 	protected.HandleFunc("GET /api/v1/query_range", s.promQueryRange)
@@ -343,19 +335,7 @@ func (s *Server) routes() http.Handler {
 }
 
 func (s *Server) csp() string {
-	frame := "'none'"
-	if origin := grafanaOrigin(s.config().Grafana.URL); origin != "" {
-		frame = origin
-	}
-	return "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'; frame-src " + frame
-}
-
-func grafanaOrigin(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(u.Host, " ;") {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
+	return "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'; frame-src 'none'"
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, data any) {

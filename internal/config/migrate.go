@@ -15,13 +15,17 @@ import (
 	"github.com/seanmcadam/barnacle/internal/netutil"
 )
 
-// legacyConfig is the on-disk document plus the v0.2.0 top-level checks
-// array. Nested target checks decode through Config. The extra Checks
+// legacyConfig is the on-disk document plus keys that older files still
+// carry. Nested target checks decode through Config. The extra Checks
 // field catches only the top-level array. A current file has no top-level
-// checks, so that field stays empty.
+// checks, so that field stays empty. graphRenderer and grafana are
+// accepted and dropped: Unmarshal uses DisallowUnknownFields, and a save
+// writes Config without those keys.
 type legacyConfig struct {
 	Config
-	Checks []Check `json:"checks"`
+	Checks        []Check         `json:"checks"`
+	GraphRenderer json.RawMessage `json:"graphRenderer"`
+	Grafana       json.RawMessage `json:"grafana"`
 }
 
 type legacyBundle struct {

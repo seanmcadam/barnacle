@@ -126,7 +126,6 @@ type graphPage struct {
 	Band    graphView
 	Choices []choiceView
 	Charts  bool
-	Note    string
 	CSRF    string
 }
 
@@ -244,16 +243,14 @@ func (s *Server) graph(w http.ResponseWriter, r *http.Request) {
 	} else {
 		series = bandwidthSeries(cfg, s.targetKey)
 	}
-	_, note := s.effective(r, cfg)
-	band := s.bandForRequest(r, cfg, kind, title, series)
+	band := s.bandForRequest(r, kind, title, series)
 	token := s.csrfToken(w, r)
 	band.CSRF = token
 	s.render(w, r, "graph", graphPage{
 		Title:   title,
 		Band:    band,
 		Choices: s.choices(kind, cfg),
-		Charts:  band.Renderer == "native" && len(series) > 0,
-		Note:    note,
+		Charts:  len(series) > 0,
 		CSRF:    token,
 	})
 }

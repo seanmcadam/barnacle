@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-11
+- Later: embedded Grafana support was removed on 2026-12-28. Native
+  uPlot charts and the Prometheus HTTP API remain.
 
 ## Context
 
@@ -306,3 +308,7 @@ nightly runs. This record does not add the workflow.
 - Full MIB loading, notification backends, and local `smartctl` on the
   Pi wait on the open decisions. They have no package behavior until
   then.
+- Embedded Grafana (`graphRenderer`, `grafana`, d-solo iframes, and
+  `deploy/grafana` provisioning) was removed after this record. The
+  Prometheus query subset stays for the native charts and for optional
+  external scrapers.

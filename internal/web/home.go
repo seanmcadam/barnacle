@@ -139,7 +139,6 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		Tiles:  tiles,
 		User:   s.user(r),
 	}
-	note := ""
 	if homeGroupsConfigured(cfg) {
 		groups, err := s.loadHomeGroups(r, cfg)
 		if err != nil {
@@ -154,13 +153,12 @@ func (s *Server) loadHome(r *http.Request) (homeView, error) {
 		view.GroupRanges = groups.Ranges
 		view.Charts = groups.Charts
 	} else {
-		graphs, chartsNote, charts := s.homeTargetGraphs(r, cfg)
-		note = chartsNote
+		graphs, charts := s.homeTargetGraphs(r, cfg)
 		view.TargetGraphs = graphs
 		view.HomeRanges = globalRangeChoices("/", "", pageRange(r))
 		view.Charts = charts
 	}
-	items, err := s.statusItems(now, collectorsOK, openAlertCount(latest), note)
+	items, err := s.statusItems(now, collectorsOK, openAlertCount(latest))
 	if err != nil {
 		return homeView{}, err
 	}
@@ -185,8 +183,7 @@ func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, note := s.effective(r, s.config())
-	return s.statusItems(now, fresh, openAlertCount(latestAlerts(alerts)), note)
+	return s.statusItems(now, fresh, openAlertCount(latestAlerts(alerts)))
 }
 
 func (s *Server) collectorsFresh(ctx context.Context, now time.Time) (bool, error) {
@@ -301,7 +298,7 @@ func upstreamTile(name string, now, since time.Time) tileView {
 	}
 }
 
-func (s *Server) statusItems(now time.Time, collectorsOK bool, alerts int, note string) ([]StatusItem, error) {
+func (s *Server) statusItems(now time.Time, collectorsOK bool, alerts int) ([]StatusItem, error) {
 	cfg := s.config()
 	clockText, err := timefmt.Format(now, s.location(), cfg.Clock)
 	if err != nil {
@@ -325,9 +322,6 @@ func (s *Server) statusItems(now time.Time, collectorsOK bool, alerts int, note 
 		items = append(items, StatusItem{Class: "status-config", Text: "config not persistent", Href: "/status"})
 	}
 	items = append(items, s.extra...)
-	if note != "" {
-		items = append(items, StatusItem{Class: "status-grafana", Text: note, Href: "/status"})
-	}
 	for i := range items {
 		if items[i].Class == "status-clock" {
 			items[i].Href = ""

@@ -19,7 +19,7 @@ ${XDG_DATA_HOME:-$HOME/.local/share}/barnacle-dev/
   config/keys/          key store, mounted at /config/keys
   data/                 metric store when storagePath is /data
   configs/<name>.json   named configs, mounted at /configs
-  stack.env             port, bind, listen pin, Grafana, host mounts
+  stack.env             port, bind, listen pin, host mounts
 ```
 
 `BARNACLE_DEV_DIR` moves that directory. `local/` inside the checkout is
@@ -294,31 +294,20 @@ Containers are removed. `stack.env` is removed, so the next `up` starts
 from the default port, bind, and switches. The dev directory, including
 config and metrics, is kept.
 
-## Grafana and host stats
+## Host stats
 
 ```bash
-scripts/dev.sh up --grafana
 scripts/dev.sh up --host-stats
-scripts/dev.sh up --no-grafana --no-host-stats
+scripts/dev.sh up --no-host-stats
 scripts/dev.sh config new workstation --host --ping 192.0.2.1=gateway
 ```
 
-`scripts/dev.sh up` without those flags turns Grafana and the host
-mounts off, including when an earlier `up` had turned them on.
-`--no-grafana` and `--no-host-stats` do that when
-`BARNACLE_DEV_GRAFANA` or `BARNACLE_DEV_HOST_STATS` is still `1`. When
-both an on flag and its `--no-` form are present, the last one wins.
-`down` forgets the choice, so the next `up` starts with both off.
-
-Grafana listens on `http://127.0.0.1:3000/` (anonymous viewer, or
-`admin` / `admin`). It uses the provisioned Barnacle dashboard. The
-datasource URL is the dev UI, and its `timeInterval` is `30s`, the
-default poll interval. To embed panels in Barnacle, set
-`graphRenderer` to `grafana` and `grafana.url` to `http://127.0.0.1:3000`
-in the config, with `allowEmbedding` true. With `auth.mode` set to
-`local`, give that datasource HTTP Basic credentials for a configured
-user. The Prometheus API answers 401, not a redirect to `/login`, when
-those credentials are missing.
+`scripts/dev.sh up` without those flags turns the host mounts off,
+including when an earlier `up` had turned them on.
+`--no-host-stats` does that when `BARNACLE_DEV_HOST_STATS` is still
+`1`. When both an on flag and its `--no-` form are present, the last
+one wins. `down` forgets the choice, so the next `up` starts with the
+mounts off.
 
 `--host-stats` adds `compose.dev.host.yaml`, which bind-mounts the
 host's `/proc` and `/sys` read-only at `/host/proc` and `/host/sys`.
@@ -332,8 +321,6 @@ those paths. `--host` writes those fields.
 | `BARNACLE_DEV_DIR` | `$XDG_DATA_HOME/barnacle-dev` or `~/.local/share/barnacle-dev` |
 | `BARNACLE_DEV_PORT` | `8080`; set, it pins `BARNACLE_LISTEN` |
 | `BARNACLE_DEV_BIND` | `127.0.0.1`; set, it pins `BARNACLE_LISTEN` |
-| `BARNACLE_DEV_GRAFANA` | unset off; `1` on; `0` off |
-| `BARNACLE_DEV_GRAFANA_PORT` | `3000` |
 | `BARNACLE_DEV_HOST_STATS` | unset off; `1` on; `0` off |
 | `BARNACLE_DEV_IMAGE` | `barnacle:dev` |
 | `BARNACLE_DEV_PROJECT` | `barnacle-dev` |
@@ -341,14 +328,14 @@ those paths. `--host` writes those fields.
 | `BARNACLE_LISTEN` | unset; set, it pins the process listen address |
 | `BARNACLE_DEBUG` | unset; `1` or `true` logs each dropped alert from the null notifier |
 
-`up` records the port, bind address, any listen pin, Grafana port, and
-the Grafana and host-stat switches in `stack.env`. `restart`, `logs`,
-and `status` read that file so they follow the stack that is up.
-`down` deletes it. Flags on `up` win over the environment.
+`up` records the port, bind address, any listen pin, and the host-stat
+switch in `stack.env`. `restart`, `logs`, and `status` read that file
+so they follow the stack that is up. `down` deletes it. Flags on `up`
+win over the environment.
 
-Grafana and the host mounts are decided by each `up`. They are off
-unless this invocation asks for them. `restart` does not turn them on
-or off by itself.
+The host mounts are decided by each `up`. They are off unless this
+invocation asks for them. `restart` does not turn them on or off by
+itself.
 
 The process binds `listen` from the active config. `--bind` and
 `--port` rewrite that field. `BARNACLE_DEV_BIND`, `BARNACLE_DEV_PORT`,

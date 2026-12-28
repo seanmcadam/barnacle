@@ -187,7 +187,6 @@ func TestFromAndRuleHostAndServers(t *testing.T) {
 	cfg := Default()
 	cfg.KeyStore.Keys = []KeyRef{{ID: "edge", From: "192.0.2.10,192.0.2.0/24,*.example.com"}}
 	cfg.Rules = []Rule{{Name: "nas", Host: "nas.local", Message: "disk"}}
-	cfg.Grafana.URL = "https://grafana.local:3000"
 	cfg.Targets = []Target{{Name: "gw", Address: "192.0.2.1"}}
 	cfg.SetCheck(Check{Name: "resolver", Kind: KindDNS, Server: "192.0.2.53:53", Query: "example.com"})
 	cfg.SetCheck(Check{Name: "site", Kind: KindHTTP, URL: "https://switch250/"})
@@ -209,11 +208,6 @@ func TestFromAndRuleHostAndServers(t *testing.T) {
 	badRule.Rules = []Rule{{Name: "nas", Host: "999.1.1.1", Message: "disk"}}
 	if err := badRule.Validate(); err == nil {
 		t.Fatal("rule host 999.1.1.1 accepted")
-	}
-	badURL := Default()
-	badURL.Grafana.URL = "http://999.1.1.1"
-	if err := badURL.Validate(); err == nil {
-		t.Fatal("grafana url host accepted")
 	}
 }
 

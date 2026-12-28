@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -101,7 +100,7 @@ func TestHomeGraphGroups(t *testing.T) {
 	t.Run("home: changing the group follows the accepted selection rule", func(t *testing.T) {
 		f := homeGraphFixture(t, now)
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, readyProbe{})
+		h := f.handlerAt(t, path)
 		before, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -143,8 +142,8 @@ func TestHomeGraphGroups(t *testing.T) {
 		if !strings.Contains(body, `data-renderer="native"`) || !strings.Contains(body, "/static/graph.js") || !strings.Contains(body, "data-chart") {
 			t.Fatalf("native renderer missing\n%s", body)
 		}
-		if strings.Contains(body, "/d-solo/") || strings.Contains(body, `action="/graph/renderer"`) {
-			t.Fatalf("grafana or renderer toggle on group graphs\n%s", body)
+		if strings.Contains(body, `action="/graph/renderer"`) {
+			t.Fatalf("renderer toggle on group graphs\n%s", body)
 		}
 		spec := homeChart(t, body, "home-graph-0")
 		if spec.YLabel != "ms" || spec.Dashes != true {
@@ -353,19 +352,6 @@ func TestHomeGraphGroups(t *testing.T) {
 		bad := mustOK(t, f.handler(t), "/?group=interfaces&range=2h")
 		if !strings.Contains(bad, `data-range="1d"`) || strings.Contains(bad, `data-range="2h"`) {
 			t.Fatalf("bad range kept\n%s", bad)
-		}
-	})
-
-	t.Run("home: a saved grafana renderer still draws native group charts", func(t *testing.T) {
-		f := homeGraphFixture(t, now)
-		f.cfg.GraphRenderer = config.RendererGrafana
-		f.cfg.Grafana = config.Grafana{URL: "http://grafana.example:3000", OrgID: 1, DashboardUID: "barnacle", AllowEmbedding: true}
-		h := f.handlerAt(t, saveConfig(t, f.cfg), readyProbe{})
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.AddCookie(&http.Cookie{Name: rendererCookie, Value: "grafana"})
-		body := mustOKReq(t, h, req)
-		if !strings.Contains(body, `data-renderer="native"`) || strings.Contains(body, "/d-solo/") {
-			t.Fatalf("group graphs followed grafana\n%s", body)
 		}
 	})
 

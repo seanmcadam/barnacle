@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -217,12 +216,6 @@ func (c Config) validate() error {
 		if _, ok := seenTarget[HostName]; ok {
 			return fmt.Errorf("config: duplicate target %q", HostName)
 		}
-	}
-	if err := validRenderer(c.GraphRenderer); err != nil {
-		return err
-	}
-	if err := validGrafana(c.Grafana); err != nil {
-		return err
 	}
 	if err := c.Syslog.validate(); err != nil {
 		return err
@@ -469,15 +462,6 @@ func validAddress(address string) error {
 	return nil
 }
 
-func validRenderer(name string) error {
-	switch name {
-	case RendererNative, RendererGrafana:
-		return nil
-	default:
-		return fmt.Errorf("config: graphRenderer %q", name)
-	}
-}
-
 func validDisplay(name string) error {
 	switch name {
 	case DisplayStatus, DisplayGraph:
@@ -499,28 +483,6 @@ func validUplinkMetrics(metrics []string) error {
 			return fmt.Errorf("config: duplicate uplink metric %q", metric)
 		}
 		seen[metric] = struct{}{}
-	}
-	return nil
-}
-
-func validGrafana(g Grafana) error {
-	if g.URL != "" {
-		u, err := url.Parse(g.URL)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return fmt.Errorf("config: grafana.url %q", g.URL)
-		}
-		if len(g.URL) > 256 {
-			return fmt.Errorf("config: grafana.url %q", g.URL)
-		}
-		if err := validURLHost(u); err != nil {
-			return fmt.Errorf("config: grafana.url %q", g.URL)
-		}
-	}
-	if g.OrgID < 1 || g.OrgID > 10000 {
-		return fmt.Errorf("config: grafana.orgId %d", g.OrgID)
-	}
-	if err := validToken("grafana.dashboardUid", g.DashboardUID, 64); err != nil {
-		return err
 	}
 	return nil
 }

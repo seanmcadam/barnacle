@@ -132,7 +132,7 @@ rm -f "$canon"
 
 docker compose -p "$BARNACLE_DEV_PROJECT" \
   -f "$ROOT/compose.dev.yaml" -f "$ROOT/compose.dev.host.yaml" \
-  --profile grafana --project-directory "$ROOT" config >/dev/null
+  --project-directory "$ROOT" config >/dev/null
 
 printf '%s\n' '192.0.2.10=fromprompt' '' | "$DEV" config new prompted --interactive >/dev/null
 if ! grep -F -q '"name": "fromprompt"' "$TMP/configs/prompted.json"; then

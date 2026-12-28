@@ -10,8 +10,7 @@
 # are received on the workstation. Stop host rsyslog if it already owns 514.
 #
 # Usage: scripts/dev.sh <command> [args]
-#   up [--port N] [--bind ADDR] [--grafana] [--no-grafana] [--grafana-port N]
-#      [--host-stats] [--no-host-stats] [--no-build]
+#   up [--port N] [--bind ADDR] [--host-stats] [--no-host-stats] [--no-build]
 #   down | restart | logs [compose logs args] | status
 #   config new|list|save|restore|export|import|check ...
 
@@ -48,8 +47,6 @@ ACTIVE=$DEV_DIR/config/config.json
 
 PORT=8080
 BIND=127.0.0.1
-GRAFANA=0
-GRAFANA_PORT=3000
 HOST_STATS=0
 # Set for this up when BARNACLE_DEV_BIND, BARNACLE_DEV_PORT, or
 # BARNACLE_LISTEN pins the socket. --bind and --port update the config
@@ -61,7 +58,6 @@ BIND_FROM_ENV=0
 PORT_FROM_ENV=0
 USER_BARNACLE_LISTEN=${BARNACLE_LISTEN-}
 URL=
-GRAFANA_URL=
 
 usage() {
   cat <<'EOF'
@@ -71,16 +67,15 @@ Run this checkout on the workstation so the web UI can be reviewed against
 LAN devices. State lives in $BARNACLE_DEV_DIR
 (default: ${XDG_DATA_HOME:-$HOME/.local/share}/barnacle-dev).
 
-  up [--port N] [--bind ADDR] [--grafana] [--no-grafana] [--grafana-port N]
-     [--host-stats] [--no-host-stats] [--no-build]
+  up [--port N] [--bind ADDR] [--host-stats] [--no-host-stats] [--no-build]
       Build the image from this tree and start it. A new dev directory
       listens on 127.0.0.1:8080. After that, the saved listen address is
       what the process binds. --bind and --port write that address into
-      the active config. Grafana and the host mounts stay off unless
-      this up turns them on. Prints the URL.
+      the active config. Host mounts stay off unless this up turns them
+      on. Prints the URL.
   down
       Stop and remove the dev containers. Forget the saved port, bind,
-      Grafana, and host-stat choices. Config and metrics stay on disk.
+      and host-stat choices. Config and metrics stay on disk.
   restart
       Restart the running containers and print the URL.
   logs [args]
@@ -116,9 +111,6 @@ Environment:
   BARNACLE_DEV_DIR          state directory
   BARNACLE_DEV_PORT         web port (default 8080)
   BARNACLE_DEV_BIND         web bind address (default 127.0.0.1)
-  BARNACLE_DEV_GRAFANA=1    same as up --grafana
-  BARNACLE_DEV_GRAFANA=0    Grafana off for this up
-  BARNACLE_DEV_GRAFANA_PORT Grafana port (default 3000)
   BARNACLE_DEV_HOST_STATS=1 same as up --host-stats
   BARNACLE_DEV_HOST_STATS=0 host mounts off for this up
   BARNACLE_DEV_IMAGE        image tag (default barnacle:dev)
@@ -127,8 +119,8 @@ Environment:
   BARNACLE_LISTEN           pin the process listen address for this up
 
 Flags on up win over the environment. When both an on flag and its
---no- form are passed, the last one wins. A later up without --grafana
-or --host-stats turns those off. down removes stack.env.
+--no- form are passed, the last one wins. A later up without
+--host-stats turns those mounts off. down removes stack.env.
 
 The container uses the host network and runs as barnacle (UID/GID 10001).
 File capabilities plus NET_RAW and NET_BIND_SERVICE let fping send ICMP
@@ -235,12 +227,6 @@ read_stack() {
       BIND=*)
         BIND=${line#BIND=}
         ;;
-      GRAFANA=*)
-        GRAFANA=${line#GRAFANA=}
-        ;;
-      GRAFANA_PORT=*)
-        GRAFANA_PORT=${line#GRAFANA_PORT=}
-        ;;
       HOST_STATS=*)
         HOST_STATS=${line#HOST_STATS=}
         ;;
@@ -260,32 +246,21 @@ apply_env_overrides() {
     BIND=$BARNACLE_DEV_BIND
     BIND_FROM_ENV=1
   fi
-  if [ -n "${BARNACLE_DEV_GRAFANA_PORT:-}" ]; then
-    GRAFANA_PORT=$BARNACLE_DEV_GRAFANA_PORT
-  fi
   reject_bad_toggle_env
 }
 
 # 0 and 1 are the only accepted values. An empty variable means unset.
 reject_bad_toggle_env() {
-  case ${BARNACLE_DEV_GRAFANA-} in
-    ""|0|1) ;;
-    *) die "bad BARNACLE_DEV_GRAFANA ${BARNACLE_DEV_GRAFANA} (want 0 or 1)" ;;
-  esac
   case ${BARNACLE_DEV_HOST_STATS-} in
     ""|0|1) ;;
     *) die "bad BARNACLE_DEV_HOST_STATS ${BARNACLE_DEV_HOST_STATS} (want 0 or 1)" ;;
   esac
 }
 
-# Grafana and host mounts are chosen by this up. A previous stack.env
+# Host mounts are chosen by this up. A previous stack.env
 # does not leave them on. 0 and 1 are accepted. Anything else is an error.
 apply_toggle_env() {
   reject_bad_toggle_env
-  case ${BARNACLE_DEV_GRAFANA-} in
-    1) GRAFANA=1 ;;
-    0) GRAFANA=0 ;;
-  esac
   case ${BARNACLE_DEV_HOST_STATS-} in
     1) HOST_STATS=1 ;;
     0) HOST_STATS=0 ;;
@@ -409,18 +384,13 @@ print_up_plan() {
       shown="env:${override}"
     fi
   fi
-  printf 'plan up grafana=%s host_stats=%s port=%s bind=%s listen=%s\n' \
-    "$GRAFANA" "$HOST_STATS" "$PORT" "$BIND" "$shown"
+  printf 'plan up host_stats=%s port=%s bind=%s listen=%s\n' \
+    "$HOST_STATS" "$PORT" "$BIND" "$shown"
 }
 
 validate_stack() {
   valid_port "$PORT" || die "bad port ${PORT}"
   valid_bind "$BIND" || die "bad bind address ${BIND}"
-  valid_port "$GRAFANA_PORT" || die "bad grafana port ${GRAFANA_PORT}"
-  case $GRAFANA in
-    0|1) ;;
-    *) die "bad GRAFANA ${GRAFANA} (want 0 or 1)" ;;
-  esac
   case $HOST_STATS in
     0|1) ;;
     *) die "bad HOST_STATS ${HOST_STATS} (want 0 or 1)" ;;
@@ -435,8 +405,6 @@ write_stack() {
 PORT=$PORT
 BIND=$BIND
 LISTEN_OVERRIDE=$LISTEN_OVERRIDE
-GRAFANA=$GRAFANA
-GRAFANA_PORT=$GRAFANA_PORT
 HOST_STATS=$HOST_STATS
 EOF
   chmod 600 "$tmp"
@@ -451,15 +419,11 @@ set_url() {
     host=127.0.0.1
   fi
   URL="http://${host}:${LISTEN_PORT}/"
-  GRAFANA_URL="http://127.0.0.1:${GRAFANA_PORT}/"
 }
 
 print_urls() {
   set_url
   echo "$URL"
-  if [ "$GRAFANA" = 1 ]; then
-    echo "grafana ${GRAFANA_URL} (anonymous viewer, admin/admin)"
-  fi
   echo "config ${ACTIVE}"
   echo "dir ${DEV_DIR}"
 }
@@ -468,8 +432,7 @@ ensure_dirs() {
   mkdir -p \
     "$DEV_DIR/config/keys" \
     "$DEV_DIR/data" \
-    "$DEV_DIR/configs" \
-    "$DEV_DIR/grafana/provisioning/datasources"
+    "$DEV_DIR/configs"
   chmod 700 "$DEV_DIR" "$DEV_DIR/config" "$DEV_DIR/config/keys" "$DEV_DIR/configs" "$DEV_DIR/data" || true
 }
 
@@ -515,9 +478,8 @@ export_compose_env() {
   validate_stack
   BARNACLE_DEV_BIND=$BIND
   BARNACLE_DEV_PORT=$PORT
-  BARNACLE_DEV_GRAFANA_PORT=$GRAFANA_PORT
   export BARNACLE_DEV_DIR BARNACLE_DEV_IMAGE
-  export BARNACLE_DEV_BIND BARNACLE_DEV_PORT BARNACLE_DEV_GRAFANA_PORT
+  export BARNACLE_DEV_BIND BARNACLE_DEV_PORT
   override=$(listen_override || true)
   if [ -n "$override" ]; then
     BARNACLE_LISTEN=$override
@@ -528,34 +490,18 @@ export_compose_env() {
 }
 
 compose() {
-  local cmd f_host f_graf
+  local cmd f_host
   cmd=$1
   shift
   require_docker
   export_compose_env
   f_host=0
-  f_graf=0
   if [ "$cmd" = down ] || [ "$HOST_STATS" = 1 ]; then
     f_host=1
-  fi
-  if [ "$cmd" = down ] || [ "$GRAFANA" = 1 ]; then
-    f_graf=1
-  fi
-  if [ "$f_host" = 1 ] && [ "$f_graf" = 1 ]; then
-    docker compose -p "$PROJECT" \
-      -f "$ROOT/compose.dev.yaml" -f "$ROOT/compose.dev.host.yaml" \
-      --profile grafana --project-directory "$ROOT" "$cmd" "$@"
-    return
   fi
   if [ "$f_host" = 1 ]; then
     docker compose -p "$PROJECT" \
       -f "$ROOT/compose.dev.yaml" -f "$ROOT/compose.dev.host.yaml" \
-      --project-directory "$ROOT" "$cmd" "$@"
-    return
-  fi
-  if [ "$f_graf" = 1 ]; then
-    docker compose -p "$PROJECT" \
-      -f "$ROOT/compose.dev.yaml" --profile grafana \
       --project-directory "$ROOT" "$cmd" "$@"
     return
   fi
@@ -692,39 +638,6 @@ reload_if_running() {
   wait_http
 }
 
-write_grafana_source() {
-  ensure_dirs
-  dir=$DEV_DIR/grafana/provisioning/datasources
-  mkdir -p "$dir"
-  chmod 755 "$DEV_DIR/grafana" "$DEV_DIR/grafana/provisioning" "$dir" || true
-  resolve_listen
-  host=$LISTEN_HOST
-  if [ -z "$host" ] || [ "$host" = "0.0.0.0" ]; then
-    host=127.0.0.1
-  fi
-  cat > "$dir/barnacle.yaml" <<EOF
-apiVersion: 1
-
-datasources:
-  - name: Barnacle
-    uid: barnacle
-    type: prometheus
-    access: proxy
-    url: http://${host}:${LISTEN_PORT}
-    isDefault: true
-    editable: false
-    # timeInterval matches config.DefaultInterval and
-    # deploy/grafana/provisioning/datasources/barnacle.yaml.
-    # For auth.mode local, add basicAuth, basicAuthUser, and
-    # secureJsonData.basicAuthPassword. /api/v1/ expects HTTP Basic
-    # auth and returns 401 instead of redirecting to /login.
-    jsonData:
-      timeInterval: 30s
-      httpMethod: GET
-EOF
-  chmod 644 "$dir/barnacle.yaml" || true
-}
-
 seed_config() {
   ensure_dirs
   raw=$DEV_DIR/config/.seed.json
@@ -739,9 +652,8 @@ seed_config() {
 }
 
 cmd_up() {
-  # Each up chooses Grafana and host mounts itself. Omitting the flags
+  # Each up chooses host mounts itself. Omitting the flags
   # turns them off, including after a previous up that enabled them.
-  GRAFANA=0
   HOST_STATS=0
   apply_toggle_env
   while [ $# -gt 0 ]; do
@@ -757,17 +669,6 @@ cmd_up() {
         [ $# -ge 1 ] || die2 "--bind needs a value"
         BIND=$1
         LISTEN_FROM_FLAGS=1
-        ;;
-      --grafana-port)
-        shift
-        [ $# -ge 1 ] || die2 "--grafana-port needs a value"
-        GRAFANA_PORT=$1
-        ;;
-      --grafana)
-        GRAFANA=1
-        ;;
-      --no-grafana)
-        GRAFANA=0
         ;;
       --host-stats)
         HOST_STATS=1
@@ -801,34 +702,20 @@ cmd_up() {
     seed_config
   fi
   apply_flag_listen
-  if [ "$GRAFANA" = 1 ]; then
-    write_grafana_source
-  fi
   if [ "$HOST_STATS" = 1 ] && [ -f "$ACTIVE" ]; then
     if ! grep -q '"proc": "/host/proc"' "$ACTIVE"; then
       echo "dev.sh: --host-stats mounts /proc and /sys. The active config still reads the container until host.enabled is true and host.proc is /host/proc. Use: scripts/dev.sh config new <name> --host" >&2
     fi
   fi
-  graf_was=0
-  if [ "$GRAFANA" = 1 ] && container_running grafana; then
-    graf_was=1
-  fi
   own_bind_mounts
   compose up -d --no-build --remove-orphans
-  if [ "$graf_was" = 1 ]; then
-    compose restart grafana
-  fi
   wait_http
-  if [ "$GRAFANA" = 1 ]; then
-    set_url
-    wait_url "${GRAFANA_URL}api/health" grafana
-  fi
   print_urls
 }
 
 cmd_down() {
   if [ "${BARNACLE_DEV_PLAN:-}" = 1 ]; then
-    printf 'plan down grafana=%s host_stats=%s\n' "$GRAFANA" "$HOST_STATS"
+    printf 'plan down host_stats=%s\n' "$HOST_STATS"
     clear_stack
     echo "stopped"
     echo "dir ${DEV_DIR}"
@@ -843,19 +730,12 @@ cmd_down() {
 
 cmd_restart() {
   if [ "${BARNACLE_DEV_PLAN:-}" = 1 ]; then
-    printf 'plan restart grafana=%s host_stats=%s port=%s bind=%s\n' \
-      "$GRAFANA" "$HOST_STATS" "$PORT" "$BIND"
+    printf 'plan restart host_stats=%s port=%s bind=%s\n' \
+      "$HOST_STATS" "$PORT" "$BIND"
     return 0
-  fi
-  if [ "$GRAFANA" = 1 ]; then
-    write_grafana_source
   fi
   compose restart
   wait_http
-  if [ "$GRAFANA" = 1 ] && container_running grafana; then
-    set_url
-    wait_url "${GRAFANA_URL}api/health" grafana
-  fi
   print_urls
 }
 

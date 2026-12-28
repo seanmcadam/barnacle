@@ -299,6 +299,11 @@ is not built.
 - [ ] An unreachable Grafana, and Grafana without embedding, both fall
       back to `native` with a status-bar note
 
+Embedded Grafana support from this milestone was later removed. Native
+uPlot charts and the Prometheus HTTP API remain. Older config files
+that still contain `graphRenderer` and `grafana` load, and a save
+drops those keys.
+
 ## M6 DNS, HTTP, host stats
 
 **Goal.** Service checks and local host stats on the same scheduler.

@@ -937,8 +937,7 @@ bandwidth and error series the scheduler already stores.
 Settled for this slice:
 
 - Time ranges are the existing 6h / 1d / 7d / 30d / 1y choices, default 1d.
-- The page uses the native renderer only. Grafana, provisioning, and
-  the renderer toggle stay off this page.
+- The page uses the native charts only.
 - The homepage bandwidth graph is unchanged. Homepage graph groups
   are O2-6.
 - Canonical URL is `/device/<canonical-ip>/interface/<name>`.
@@ -983,8 +982,8 @@ Settled for this slice:
   per target is done by configuring separate graphs.
 - Time ranges are 6h, 1d, 7d, 30d, and 1y, default 1d, the same choices
   as the interface page.
-- These graphs use the native renderer only and read
-  `/api/v1/query_range`. Grafana is not used for them.
+- These graphs use the native charts and read
+  `/api/v1/query_range`.
 - With no groups configured, the homepage keeps the existing uplink
   and interface graphs. With groups configured, the selected group
   replaces them.
@@ -1261,9 +1260,8 @@ interface.
 **Packages.** `internal/web/graph.go`, `internal/web/pages.go`,
 `internal/web/prom.go`, `internal/web/templates`.
 
-**Depends on.** O2-5, O3-6. Time range, native versus Grafana
-renderer, and whether those series also feed the home bandwidth
-graph.
+**Depends on.** O2-5, O3-6. Time range and whether those series also
+feed the home bandwidth graph.
 
 Settled for this slice:
 
@@ -1444,11 +1442,10 @@ These are undecided. Later work can settle them from this list.
   address. The target scan is the per-IP entry and keeps the latest
   report on that IP.
 - Graphing of on-demand per-interface bandwidth and errors: time
-  range, native versus Grafana renderer (8.12), and whether those
-  series also feed a homepage graph group. Settled in O3-7: the
-  interface page keeps the O2-5 native renderer and 6h / 1d / 7d / 30d /
-  1y ranges. Homepage bandwidth graphs stay limited to configured
-  interfaces.
+  range (8.12), and whether those series also feed a homepage graph
+  group. Settled in O3-7: the interface page keeps the O2-5 native
+  charts and 6h / 1d / 7d / 30d / 1y ranges. Homepage bandwidth graphs
+  stay limited to configured interfaces.
 - Where identified vendor, model, device type, and the capability
   list live: config, a Pebble blob keyed by the target IP, or both.
   Settled for O3-3: vendor, model, and device type stay on the

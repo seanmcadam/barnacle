@@ -81,7 +81,7 @@ func TestTargetOrder(t *testing.T) {
 		f.cfg.Targets[2].Disabled = true
 		f.cfg.Targets[1].Latency = &config.Threshold{Warn: 50, Critical: 200}
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		before := readFile(t, path)
 
@@ -138,7 +138,7 @@ func TestTargetOrder(t *testing.T) {
 	t.Run("order: unknown, duplicate, and partial names keep unspecified targets", func(t *testing.T) {
 		f := reorderFixture(t)
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		res := postFormCookie(t, h, "/targets/order", token, url.Values{
 			"csrf": {token}, "order": {"nas", "ghost", "nas", "192.0.2.10"}, "next": {"/"},
@@ -182,7 +182,7 @@ func TestTargetOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := readFile(t, path)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		if err := os.Chmod(dir, 0o555); err != nil {
 			t.Fatal(err)
@@ -206,7 +206,7 @@ func TestTargetOrder(t *testing.T) {
 	t.Run("order: a malformed form is refused", func(t *testing.T) {
 		f := reorderFixture(t)
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		req := httptest.NewRequest(http.MethodPost, "/targets/order", strings.NewReader("csrf="+token+"&order=%zz"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -225,7 +225,7 @@ func TestTargetOrder(t *testing.T) {
 	t.Run("order: overlapping posts leave a valid permutation", func(t *testing.T) {
 		f := reorderFixture(t)
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		var wg sync.WaitGroup
 		orders := [][]string{

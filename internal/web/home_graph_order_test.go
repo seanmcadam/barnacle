@@ -114,7 +114,7 @@ func TestHomeGraphOrder(t *testing.T) {
 	t.Run("order: POST without CSRF is refused and a valid token persists pretty JSON", func(t *testing.T) {
 		f := homeGraphOrderFixture(t, now)
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		before := readFile(t, path)
 
@@ -166,7 +166,7 @@ func TestHomeGraphOrder(t *testing.T) {
 		}
 
 		f.cfg = mustConfig(t, saved)
-		restarted := f.handlerAt(t, path, nil)
+		restarted := f.handlerAt(t, path)
 		again := mustOK(t, restarted, "/")
 		if graphBoxOrder(again) != "uplink-pi,bandwidth-gw,uplink-gw" {
 			t.Fatalf("restart order %s\n%s", graphBoxOrder(again), again)
@@ -176,7 +176,7 @@ func TestHomeGraphOrder(t *testing.T) {
 	t.Run("order: a disabled graph keeps its slot when it is shown again", func(t *testing.T) {
 		f := homeGraphOrderFixture(t, now)
 		path := saveConfig(t, f.cfg)
-		h := f.handlerAt(t, path, nil)
+		h := f.handlerAt(t, path)
 		token := csrfFromGET(t, h, "/")
 		ok := postFormCookie(t, h, "/home-graphs/order", token, url.Values{
 			"csrf": {token}, "order": {"uplink-pi", "bandwidth-gw", "uplink-gw"}, "next": {"/"},
@@ -266,7 +266,7 @@ func TestHomeGraphOrder(t *testing.T) {
 		save := postFormCookie(t, h, "/config/general", token, url.Values{
 			"csrf": {token}, "section": {"general"}, "clock": {"24"}, "listen": {":8080"},
 			"interval": {"30s"}, "retentionMetrics": {"90d"}, "retentionEvents": {"30d"},
-			"notifier": {"null"}, "graphRenderer": {"native"},
+			"notifier": {"null"},
 		})
 		if save.StatusCode != http.StatusSeeOther {
 			t.Fatalf("save %d %s", save.StatusCode, readBody(t, save))
