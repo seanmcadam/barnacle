@@ -38,7 +38,7 @@ Stages, in this order when more than one is named (default: all):
   lint          golangci-lint, version from scripts/tools.json, config .golangci.json
   fmt           gofmt -l
   vet           go vet ./...
-  unit          scripts/stack.test.sh, then CGO_ENABLED=1 go test -race -coverprofile=coverage.out ./...
+  unit          scripts/stack.test.sh, then CGO_ENABLED=1 go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
   docker        buildx build for --arch (default: host), version and SIGTERM checks
   integration   integration/ping.sh, snmp.sh, service.sh, web.sh, ssh.sh, syslog.sh, editor.sh, upgrade.sh, then scripts/soak.sh --dry
   dev           scripts/dev-smoke.sh against the barnacle:ci image (not part of all)
@@ -270,7 +270,7 @@ stage_unit() {
     echo "test.sh: ${GO_IMAGE} has no gcc; go test -race needs CGO" >&2
     exit 1
   fi
-  docker_go go test -race -coverprofile=coverage.out ./...
+  docker_go go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
   docker_go go tool cover -func=coverage.out
 }
 
