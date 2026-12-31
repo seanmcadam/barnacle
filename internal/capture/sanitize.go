@@ -155,12 +155,27 @@ func keepV6(addr netip.Addr) bool {
 }
 
 func replaceFQDN(s string) string {
-	return fqdnRE.ReplaceAllStringFunc(s, func(m string) string {
-		if allowedHost(m) {
-			return m
+	idxs := fqdnRE.FindAllStringIndex(s, -1)
+	if len(idxs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, idx := range idxs {
+		b.WriteString(s[last:idx[0]])
+		m := s[idx[0]:idx[1]]
+		// CIM and similar samples use dotted keys such as cpu.load=.
+		// Those are field names, not hostnames.
+		if allowedHost(m) || (idx[1] < len(s) && s[idx[1]] == '=') {
+			b.WriteString(m)
+		} else {
+			b.WriteString("host.example")
 		}
-		return "host.example"
-	})
+		last = idx[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 func allowedHost(h string) bool {
