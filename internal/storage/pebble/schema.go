@@ -48,7 +48,7 @@ func (d *DB) writeSchema() error {
 }
 
 func (d *DB) empty() (bool, error) {
-	iter, err := d.pdb.NewIter(nil)
+	iter, err := d.pebbleIter(nil)
 	if err != nil {
 		return false, fmt.Errorf("storage: iter: %w", err)
 	}

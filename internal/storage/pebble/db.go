@@ -15,6 +15,7 @@ package pebble
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"sync"
@@ -35,6 +36,14 @@ var errCorrupt = errors.New("storage: corrupt data")
 type DB struct {
 	mu  sync.Mutex
 	pdb *pebble.DB
+
+	// Test hooks. Production leaves these nil. Pebble panics if Get or
+	// NewIter runs after the underlying DB is closed, and a corrupt SST
+	// races with Pebble's background table-stats collector, so these
+	// hooks are the way tests force read, iterator, and commit errors.
+	getErr    error
+	iterErr   error
+	commitErr error
 }
 
 var _ storage.Store = (*DB)(nil)
@@ -150,8 +159,29 @@ func (d *DB) usable() error {
 	return nil
 }
 
+func (d *DB) pebbleGet(key []byte) ([]byte, io.Closer, error) {
+	if d.getErr != nil {
+		return nil, nil, d.getErr
+	}
+	return d.pdb.Get(key)
+}
+
+func (d *DB) pebbleIter(opts *pebble.IterOptions) (*pebble.Iterator, error) {
+	if d.iterErr != nil {
+		return nil, d.iterErr
+	}
+	return d.pdb.NewIter(opts)
+}
+
+func (d *DB) pebbleCommit(b *pebble.Batch, opt *pebble.WriteOptions) error {
+	if d.commitErr != nil {
+		return d.commitErr
+	}
+	return b.Commit(opt)
+}
+
 func (d *DB) get(key []byte) ([]byte, error) {
-	v, closer, err := d.pdb.Get(key)
+	v, closer, err := d.pebbleGet(key)
 	if errors.Is(err, pebble.ErrNotFound) {
 		return nil, nil
 	}
@@ -166,7 +196,7 @@ func (d *DB) get(key []byte) ([]byte, error) {
 }
 
 func (d *DB) forEach(lower, upper []byte, fn func(k, v []byte) error) (err error) {
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{
+	iter, err := d.pebbleIter(&pebble.IterOptions{
 		LowerBound: lower,
 		UpperBound: upper,
 	})
@@ -204,7 +234,7 @@ func (d *DB) apply(b *pebble.Batch, sync bool) (err error) {
 	if sync {
 		opt = pebble.Sync
 	}
-	if err = b.Commit(opt); err != nil {
+	if err = d.pebbleCommit(b, opt); err != nil {
 		return fmt.Errorf("storage: commit: %w", err)
 	}
 	return nil

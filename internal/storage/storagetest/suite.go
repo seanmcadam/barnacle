@@ -28,7 +28,7 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 	t.Helper()
 	tests := []struct {
 		name string
-		fn   func(*testing.T, storage.Store)
+		fn   func(testing.TB, storage.Store)
 	}{
 		{"store: identical labels return the same series id; different labels do not", testSeriesID},
 		{"store: a Gorilla chunk round-trips its samples", testChunkRoundTrip},
@@ -58,16 +58,14 @@ func Conformance(t *testing.T, open func(t *testing.T) storage.Store) {
 			t.Parallel()
 			s := open(t)
 			t.Cleanup(func() {
-				if err := s.Close(); err != nil {
-					t.Errorf("close: %v", err)
-				}
+				closeStore(t, s)
 			})
 			tc.fn(t, s)
 		})
 	}
 }
 
-func testSeriesID(t *testing.T, s storage.Store) {
+func testSeriesID(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	a := model.Series{Name: "latency", Labels: []model.Label{
 		{Name: "target", Value: "wan"},
@@ -113,7 +111,7 @@ func testSeriesID(t *testing.T, s storage.Store) {
 	}
 }
 
-func testChunkRoundTrip(t *testing.T, s storage.Store) {
+func testChunkRoundTrip(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
 	base := at(17, 16, 5)
@@ -158,7 +156,7 @@ func testChunkRoundTrip(t *testing.T, s storage.Store) {
 	}
 }
 
-func testLatestSample(t *testing.T, s storage.Store) {
+func testLatestSample(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "target_ip", Labels: []model.Label{
 		{Name: "target", Value: "gw"},
@@ -212,7 +210,7 @@ func testLatestSample(t *testing.T, s storage.Store) {
 	}
 }
 
-func testEarliestSample(t *testing.T, s storage.Store) {
+func testEarliestSample(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "target_ip", Labels: []model.Label{
 		{Name: "target", Value: "gw"},
@@ -244,7 +242,7 @@ func testEarliestSample(t *testing.T, s storage.Store) {
 	}
 }
 
-func testRollup5m(t *testing.T, s storage.Store) {
+func testRollup5m(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
 	first := []model.Sample{
@@ -273,7 +271,7 @@ func testRollup5m(t *testing.T, s storage.Store) {
 	assertRollup(t, got[1], at(17, 20, 0), at(17, 25, 0), 100, 100, 100, 1)
 }
 
-func testRollup1h(t *testing.T, s storage.Store) {
+func testRollup1h(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
 	if err := s.AppendSamples(ctx, []model.Sample{
@@ -298,7 +296,7 @@ func testRollup1h(t *testing.T, s storage.Store) {
 	assertRollup(t, got[1], at(18, 0, 0), at(19, 0, 0), 100, 100, 100, 1)
 }
 
-func testRollupSkipsNaN(t *testing.T, s storage.Store) {
+func testRollupSkipsNaN(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
 	if err := s.AppendSamples(ctx, []model.Sample{
@@ -340,7 +338,7 @@ func testRollupSkipsNaN(t *testing.T, s storage.Store) {
 	}
 }
 
-func testDeleteRange(t *testing.T, s storage.Store) {
+func testDeleteRange(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
 	if err := s.AppendSamples(ctx, []model.Sample{
@@ -426,7 +424,7 @@ func testDeleteRange(t *testing.T, s storage.Store) {
 	}
 }
 
-func testRetain(t *testing.T, s storage.Store) {
+func testRetain(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: "latency", Labels: []model.Label{{Name: "host", Value: "pi"}}}
 	if err := s.AppendSamples(ctx, []model.Sample{
@@ -488,7 +486,7 @@ func testRetain(t *testing.T, s storage.Store) {
 	}
 }
 
-func testLogs(t *testing.T, s storage.Store) {
+func testLogs(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	events := []model.LogEvent{
 		{Time: at(17, 1, 0), Host: "pi", Facility: 16, Severity: 3, Message: "down"},
@@ -521,7 +519,7 @@ func testLogs(t *testing.T, s storage.Store) {
 	}
 }
 
-func testListLogsTail(t *testing.T, s storage.Store) {
+func testListLogsTail(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	start := at(17, 0, 0)
 	var events []model.LogEvent
@@ -557,7 +555,7 @@ func testListLogsTail(t *testing.T, s storage.Store) {
 	}
 }
 
-func testScan(t *testing.T, s storage.Store) {
+func testScan(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	logs := []model.LogEvent{
 		{Time: at(17, 1, 0), Host: "pi", Facility: 16, Severity: 3, Message: "down"},
@@ -650,7 +648,7 @@ type errString string
 
 func (e errString) Error() string { return string(e) }
 
-func testOutage(t *testing.T, s storage.Store) {
+func testOutage(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	start := at(17, 0, 0)
 	end := start.Add(3 * time.Minute)
@@ -662,7 +660,7 @@ func testOutage(t *testing.T, s storage.Store) {
 		t.Fatal(err)
 	}
 	if len(open) != 1 || !open[0].End.IsZero() || open[0].Duration() != 0 {
-		t.Fatalf("open = %+v duration %s", open, open[0].Duration())
+		t.Fatalf("open = %+v", open)
 	}
 	if err := s.PutOutage(ctx, model.Outage{Target: "pi", Start: start, End: end}); err != nil {
 		t.Fatal(err)
@@ -678,7 +676,7 @@ func testOutage(t *testing.T, s storage.Store) {
 		t.Fatalf("outages = %+v", got)
 	}
 	if !got[0].Start.Equal(start) || !got[0].End.Equal(end) || got[0].Duration() != 3*time.Minute || got[0].Target != "pi" {
-		t.Fatalf("outage = %+v duration %s", got[0], got[0].Duration())
+		t.Fatalf("outage = %+v", got)
 	}
 	other, err := s.ListOutages(ctx, "edge")
 	if err != nil {
@@ -689,7 +687,7 @@ func testOutage(t *testing.T, s storage.Store) {
 	}
 }
 
-func testAlertAndTrap(t *testing.T, s storage.Store) {
+func testAlertAndTrap(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	alert := model.Alert{
 		Time: at(17, 4, 0), Target: "pi", Name: "latency", State: model.StateWarn, Message: "high",
@@ -720,7 +718,7 @@ func testAlertAndTrap(t *testing.T, s storage.Store) {
 	}
 }
 
-func testTrapSourceIndex(t *testing.T, s storage.Store) {
+func testTrapSourceIndex(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	if err := s.AppendTraps(ctx, []model.TrapEvent{
 		{Time: at(17, 1, 0), Source: "192.0.2.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "linkDown"},
@@ -766,7 +764,7 @@ func testTrapSourceIndex(t *testing.T, s storage.Store) {
 	}
 }
 
-func testConcurrent(t *testing.T, s storage.Store) {
+func testConcurrent(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	const n = 8
 	errc := make(chan error, n)
@@ -798,7 +796,7 @@ func testConcurrent(t *testing.T, s storage.Store) {
 	}
 }
 
-func testBlob(t *testing.T, s storage.Store) {
+func testBlob(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	old := model.Blob{Target: "dish", Kind: model.BlobStarlinkMap, Time: at(10, 0, 0), Data: []byte("old")}
 	newer := model.Blob{Target: "dish", Kind: model.BlobStarlinkMap, Time: at(12, 0, 0), Data: []byte("new")}
@@ -831,7 +829,7 @@ func testBlob(t *testing.T, s storage.Store) {
 	}
 }
 
-func testSchemaAndIPSeries(t *testing.T, s storage.Store) {
+func testSchemaAndIPSeries(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	got, err := s.SchemaVersion(ctx)
 	if err != nil {
@@ -877,7 +875,7 @@ func testSchemaAndIPSeries(t *testing.T, s storage.Store) {
 	}
 }
 
-func testTargetMetaRename(t *testing.T, s storage.Store) {
+func testTargetMetaRename(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	series := model.Series{Name: model.MetricPingRTTAvg, Labels: []model.Label{
 		{Name: model.LabelTarget, Value: "192.0.2.1"},
@@ -918,7 +916,7 @@ func testTargetMetaRename(t *testing.T, s storage.Store) {
 	}
 }
 
-func testOutageCanonicalIP(t *testing.T, s storage.Store) {
+func testOutageCanonicalIP(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	start := at(17, 0, 0)
 	end := start.Add(2 * time.Minute)
@@ -994,7 +992,7 @@ func testOutageCanonicalIP(t *testing.T, s storage.Store) {
 	}
 }
 
-func testRetainIPKeyed(t *testing.T, s storage.Store) {
+func testRetainIPKeyed(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	if err := s.PutTargetMeta(ctx, model.TargetMeta{IP: "192.0.2.1", Name: "gateway"}); err != nil {
 		t.Fatal(err)
@@ -1067,7 +1065,7 @@ func testRetainIPKeyed(t *testing.T, s storage.Store) {
 	}
 }
 
-func testCheckLabeledSeries(t *testing.T, s storage.Store) {
+func testCheckLabeledSeries(t testing.TB, s storage.Store) {
 	ctx := context.Background()
 	admin := model.Series{Name: model.MetricHTTPOK, Labels: []model.Label{
 		{Name: model.LabelTarget, Value: "192.0.2.1"},
@@ -1139,11 +1137,17 @@ func testCheckLabeledSeries(t *testing.T, s storage.Store) {
 	}
 }
 
+func closeStore(t testing.TB, s storage.Store) {
+	if err := s.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+}
+
 func at(hour, min, sec int) time.Time {
 	return time.Date(2026, 12, 10, hour, min, sec, 0, time.UTC)
 }
 
-func assertRollup(t *testing.T, got storage.Rollup, start, end time.Time, min, avg, max float64, count int) {
+func assertRollup(t testing.TB, got storage.Rollup, start, end time.Time, min, avg, max float64, count int) {
 	t.Helper()
 	if !got.Start.Equal(start) || !got.End.Equal(end) || got.Min != min || got.Avg != avg || got.Max != max || got.Count != count {
 		t.Fatalf("rollup = {%s %s min %v avg %v max %v count %d}", got.Start, got.End, got.Min, got.Avg, got.Max, got.Count)

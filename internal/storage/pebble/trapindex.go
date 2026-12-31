@@ -47,7 +47,7 @@ func (d *DB) QueryTrapsBySource(ctx context.Context, source string, start, end t
 			return nil, err
 		}
 	}
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
+	iter, err := d.pebbleIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 	if err != nil {
 		return nil, fmt.Errorf("storage: iter: %w", err)
 	}

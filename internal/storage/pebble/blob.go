@@ -106,7 +106,7 @@ func (d *DB) LatestBlob(ctx context.Context, target, kind string) (model.Blob, b
 		return model.Blob{}, false, err
 	}
 	upper := prefixSuccessor(prefix)
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: upper})
+	iter, err := d.pebbleIter(&pebble.IterOptions{LowerBound: prefix, UpperBound: upper})
 	if err != nil {
 		return model.Blob{}, false, fmt.Errorf("storage: iter: %w", err)
 	}
