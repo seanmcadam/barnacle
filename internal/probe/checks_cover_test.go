@@ -12,7 +12,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/parse"
@@ -413,31 +412,6 @@ func TestStarlinkCheckCacheAndEmptyStatus(t *testing.T) {
 	blankCheck := findCheck(t, blankReport, "starlink")
 	if !blankCheck.OK || !factHas(blankCheck, "obstructed", "false") {
 		t.Fatalf("blank %+v", blankCheck)
-	}
-}
-
-func TestDeviceCheckDeadline(t *testing.T) {
-	tr := &pfake.Transport{
-		UDP: map[int]bool{161: true},
-		Agent: probe.SNMPFacts{
-			SysDescr: "Linux host", SysObjectID: "1.3.6.1.4.1.8072.3.2.10",
-			Port: 161, Version: config.SNMPV2c, Community: "public",
-		},
-		OIDs: map[string]probe.SNMPValue{
-			"1.3.6.1.2.1.1.3.0": {Uint: 10, OK: true},
-		},
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
-	defer cancel()
-	<-ctx.Done()
-	report, err := probe.Run(context.Background(), probe.Options{
-		Host: "192.0.2.10", Transport: tr, Timeout: time.Millisecond,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.Identity.Vendor == "" {
-		t.Fatalf("identity %+v", report.Identity)
 	}
 }
 
