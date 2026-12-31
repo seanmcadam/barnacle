@@ -24,6 +24,10 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
+// captureRunner is the SSH client used by capture profile and smart.
+// Tests replace it with a fake so those paths do not need a live host.
+var captureRunner ssh.Runner = ssh.ClientRunner{}
+
 const captureUsage = `barnacle capture profile|smart|syslog [flags]
 
 Write one redacted golden input. Hostnames, addresses, serials, MACs, and
@@ -186,7 +190,7 @@ func sshOutput(stderr io.Writer, address string, port int, user, keyPath, pin st
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	res, err := (ssh.ClientRunner{}).Run(ctx, ssh.Dial{
+	res, err := captureRunner.Run(ctx, ssh.Dial{
 		Address: address,
 		Port:    port,
 		User:    user,
