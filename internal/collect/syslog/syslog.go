@@ -151,12 +151,20 @@ func (r *Receiver) Serve(ctx context.Context) error {
 			errCh <- r.serveTCP(ctx, tcp)
 		}()
 	}
-	<-ctx.Done()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
 	_ = r.Close()
-	wg.Wait()
+	<-done
 	close(errCh)
 	for err := range errCh {
-		if err != nil && ctx.Err() == nil {
+		if err != nil {
 			return err
 		}
 	}

@@ -55,4 +55,31 @@ func TestURLIdentity(t *testing.T) {
 	if got := URLIdentity("https://web/index.html"); got != "web" {
 		t.Fatalf("got %q", got)
 	}
+	if got := URLIdentity("http://[::1"); got != "" {
+		t.Fatalf("bad url identity %q", got)
+	}
+}
+
+func TestResolveIdentityErrors(t *testing.T) {
+	if _, err := ResolveIdentity(context.Background(), ":", nil); err == nil {
+		t.Fatal("empty host accepted")
+	}
+	if _, err := ResolveIdentity(context.Background(), "dns.example", func(context.Context, string, string) ([]net.IP, error) {
+		return nil, errors.New("lookup failed")
+	}); err == nil {
+		t.Fatal("lookup error ignored")
+	}
+	if _, err := ResolveIdentity(context.Background(), "dns.example", func(context.Context, string, string) ([]net.IP, error) {
+		return nil, nil
+	}); err == nil {
+		t.Fatal("empty address list accepted")
+	}
+	got, err := ResolveIdentity(context.Background(), "192.0.2.10:53", nil)
+	if err != nil || got != "192.0.2.10" {
+		t.Fatalf("literal = %q %v", got, err)
+	}
+	got, err = ResolveIdentity(context.Background(), "localhost", nil)
+	if err != nil || got == "" {
+		t.Fatalf("localhost = %q %v", got, err)
+	}
 }
