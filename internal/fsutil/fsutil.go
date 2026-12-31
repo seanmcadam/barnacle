@@ -21,9 +21,18 @@ import (
 // SyncFile runs on the temporary file before it is closed and renamed.
 // SyncDir runs on the parent directory after the rename. Tests replace
 // them to record that order and to inject errors.
+//
+// chmodTemp and writeTemp are the temporary-file chmod and write. Tests
+// replace them to inject errors that a newly created file owned by this
+// process does not otherwise return.
 var (
-	SyncFile = func(f *os.File) error { return f.Sync() }
-	SyncDir  = fsyncDir
+	SyncFile  = func(f *os.File) error { return f.Sync() }
+	SyncDir   = fsyncDir
+	chmodTemp = func(f *os.File, mode os.FileMode) error { return f.Chmod(mode) }
+	writeTemp = func(f *os.File, data []byte) error {
+		_, err := f.Write(data)
+		return err
+	}
 )
 
 func fsyncDir(dir string) error {
@@ -56,11 +65,11 @@ func WriteAtomic(path string, data []byte, mode os.FileMode, prefix string) erro
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if err := tmp.Chmod(mode); err != nil {
+	if err := chmodTemp(tmp, mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if err := writeTemp(tmp, data); err != nil {
 		_ = tmp.Close()
 		return err
 	}

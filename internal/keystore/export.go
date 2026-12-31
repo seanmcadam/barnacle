@@ -10,11 +10,11 @@ package keystore
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/seanmcadam/barnacle/internal/config"
 	"golang.org/x/crypto/argon2"
@@ -185,7 +185,7 @@ func seal(cfg config.Config, ks KeyStore, passphrase string) (config.Envelope, e
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
 	salt := make([]byte, sealSaltLen)
-	if _, err := rand.Read(salt); err != nil {
+	if _, err := io.ReadFull(randReader, salt); err != nil {
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
 	key := argon2.IDKey([]byte(passphrase), salt, sealTime, sealMemory, sealThreads, sealKeyLen)
@@ -198,7 +198,7 @@ func seal(cfg config.Config, ks KeyStore, passphrase string) (config.Envelope, e
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
 	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
+	if _, err := io.ReadFull(randReader, nonce); err != nil {
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
 	ciphertext := gcm.Seal(nil, nonce, plain, envelopeAAD)

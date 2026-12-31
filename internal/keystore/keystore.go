@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -27,6 +28,11 @@ import (
 
 // ErrNotFound is returned when a key id is not in the store.
 var ErrNotFound = errors.New("keystore: key not found")
+
+// randReader is the entropy source for Generate and envelope salt/nonce.
+// Tests replace it to force those error returns. Production leaves
+// crypto/rand.Reader.
+var randReader io.Reader = rand.Reader
 
 // KeyStore stores private keys by id.
 // Implementations must not write keys to metric storage. The method set
@@ -53,7 +59,7 @@ func Generate(comment string) (Material, error) {
 	if strings.ContainsAny(comment, "\r\n") {
 		return Material{}, errors.New("keystore: comment must be one line")
 	}
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	_, priv, err := ed25519.GenerateKey(randReader)
 	if err != nil {
 		return Material{}, fmt.Errorf("keystore: generate: %w", err)
 	}
