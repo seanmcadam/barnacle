@@ -48,6 +48,10 @@ var (
 	errHash   = errors.New("auth: password hash")
 )
 
+// randRead fills session tokens. Tests replace it to force the token
+// generation error. Production leaves crypto/rand.Read.
+var randRead = rand.Read
+
 // User is one configured account. Hash is a bcrypt password hash.
 type User struct {
 	Name string
@@ -262,7 +266,7 @@ func (a *Authenticator) sessionCookie(r *http.Request, value string, maxAge int)
 
 func newToken() (string, error) {
 	buf := make([]byte, sessionBytes)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := randRead(buf); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil

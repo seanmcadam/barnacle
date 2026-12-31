@@ -18,6 +18,10 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
+// generateKey creates a keypair for POST /keys. Tests replace it to force
+// the generate error. Production leaves keystore.Generate.
+var generateKey = keystore.Generate
+
 type keysPage struct {
 	Title   string
 	Status  []StatusItem
@@ -95,7 +99,7 @@ func (s *Server) keysPost(w http.ResponseWriter, r *http.Request) {
 	}
 	smart := r.FormValue("smart") == "1" || r.FormValue("smart") == "on" || r.FormValue("smart") == "true"
 	from := strings.TrimSpace(r.FormValue("from"))
-	mat, err := keystore.Generate(comment)
+	mat, err := generateKey(comment)
 	if err != nil {
 		s.keysError(w, r, http.StatusInternalServerError, "could not generate a key")
 		return

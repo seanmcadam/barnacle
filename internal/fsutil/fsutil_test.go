@@ -164,6 +164,148 @@ func TestWriteAtomicCleanupOnFailure(t *testing.T) {
 	})
 }
 
+func TestWriteAtomicFSErrors(t *testing.T) {
+	prevFile, prevDir := SyncFile, SyncDir
+	prevChmod, prevWrite := chmodTemp, writeTemp
+	t.Cleanup(func() {
+		SyncFile, SyncDir = prevFile, prevDir
+		chmodTemp, writeTemp = prevChmod, prevWrite
+	})
+
+	t.Run("missing directory", func(t *testing.T) {
+		dir := t.TempDir()
+		err := WriteAtomic(filepath.Join(dir, "missing", "file"), []byte("x"), 0o600, ".tmp-*")
+		if err == nil {
+			t.Fatal("missing directory accepted")
+		}
+	})
+
+	t.Run("chmod error leaves the previous file", func(t *testing.T) {
+		chmodTemp, writeTemp = prevChmod, prevWrite
+		SyncFile, SyncDir = prevFile, prevDir
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		old := []byte("keep\n")
+		if err := os.WriteFile(path, old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		chmodFailed := errors.New("chmod failed")
+		chmodTemp = func(*os.File, os.FileMode) error { return chmodFailed }
+		err := WriteAtomic(path, []byte("next\n"), 0o600, ".config-*.tmp")
+		if !errors.Is(err, chmodFailed) {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, old) {
+			t.Fatalf("file = %q", got)
+		}
+		assertNoTemps(t, dir, ".config-")
+	})
+
+	t.Run("write error leaves the previous file", func(t *testing.T) {
+		chmodTemp, writeTemp = prevChmod, prevWrite
+		SyncFile, SyncDir = prevFile, prevDir
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		old := []byte("keep\n")
+		if err := os.WriteFile(path, old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeFailed := errors.New("write failed")
+		writeTemp = func(*os.File, []byte) error { return writeFailed }
+		err := WriteAtomic(path, []byte("next\n"), 0o600, ".config-*.tmp")
+		if !errors.Is(err, writeFailed) {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, old) {
+			t.Fatalf("file = %q", got)
+		}
+		assertNoTemps(t, dir, ".config-")
+	})
+
+	t.Run("close error leaves the previous file", func(t *testing.T) {
+		chmodTemp, writeTemp = prevChmod, prevWrite
+		SyncFile, SyncDir = prevFile, prevDir
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		old := []byte("keep\n")
+		if err := os.WriteFile(path, old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		SyncFile = func(f *os.File) error {
+			return f.Close()
+		}
+		err := WriteAtomic(path, []byte("next\n"), 0o600, ".config-*.tmp")
+		if err == nil {
+			t.Fatal("close error not returned")
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, old) {
+			t.Fatalf("file = %q", got)
+		}
+		assertNoTemps(t, dir, ".config-")
+	})
+
+	t.Run("rename onto a directory leaves that directory", func(t *testing.T) {
+		chmodTemp, writeTemp = prevChmod, prevWrite
+		SyncFile, SyncDir = prevFile, prevDir
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		err := WriteAtomic(path, []byte("next\n"), 0o600, ".config-*.tmp")
+		if err == nil {
+			t.Fatal("rename onto a directory succeeded")
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.IsDir() {
+			t.Fatal("directory was replaced")
+		}
+		assertNoTemps(t, dir, ".config-")
+	})
+
+	t.Run("final chmod error is returned", func(t *testing.T) {
+		chmodTemp, writeTemp = prevChmod, prevWrite
+		SyncFile, SyncDir = prevFile, prevDir
+		dir := t.TempDir()
+		path := filepath.Join(dir, "key")
+		SyncDir = func(parent string) error {
+			return os.Remove(filepath.Join(parent, "key"))
+		}
+		err := WriteAtomic(path, []byte("secret"), 0o600, ".tmp-*")
+		if err == nil {
+			t.Fatal("chmod error not returned")
+		}
+	})
+}
+
+func TestFsyncDirErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := fsyncDir(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing directory synced")
+	}
+	if err := fsyncDir("/dev/null"); err == nil {
+		t.Fatal("/dev/null synced")
+	}
+	if err := fsyncDir(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func assertNoTemps(t *testing.T, dir, prefix string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
