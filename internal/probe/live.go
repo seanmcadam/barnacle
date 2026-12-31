@@ -37,6 +37,8 @@ const (
 type Live struct {
 	Pinger ping.Pinger
 	Dialer snmp.Dialer
+	// DNSPort is the UDP port DNS queries. Zero uses 53.
+	DNSPort int
 }
 
 var _ Transport = Live{}
@@ -208,14 +210,18 @@ func (Live) HTTP(ctx context.Context, rawURL string) (HTTPFacts, error) {
 }
 
 // DNS asks server for example.com. An NXDOMAIN still counts as an answer.
-func (Live) DNS(ctx context.Context, server string) (bool, error) {
+func (l Live) DNS(ctx context.Context, server string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialBudget)
 	defer cancel()
+	port := l.DNSPort
+	if port <= 0 {
+		port = 53
+	}
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 			var dialer net.Dialer
-			return dialer.DialContext(ctx, "udp", net.JoinHostPort(server, "53"))
+			return dialer.DialContext(ctx, "udp", net.JoinHostPort(server, strconv.Itoa(port)))
 		},
 	}
 	_, err := resolver.LookupHost(ctx, "example.com")

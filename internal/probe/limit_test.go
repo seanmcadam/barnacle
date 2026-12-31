@@ -16,6 +16,23 @@ import (
 	"github.com/seanmcadam/barnacle/internal/clock"
 )
 
+func TestLimiterDefaultsAndNil(t *testing.T) {
+	var none *Limiter
+	if err := none.Allow("192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	if none.size() != 0 {
+		t.Fatalf("nil size %d", none.size())
+	}
+	lim := NewLimiter(0, nil)
+	if lim.window != RateWindow {
+		t.Fatalf("window %s", lim.window)
+	}
+	if err := lim.Allow("192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLimiterEvictsExpired(t *testing.T) {
 	t.Run("probe: hosts older than the window leave the rate-limit map", func(t *testing.T) {
 		clk := clock.NewFake(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC))
