@@ -209,7 +209,7 @@ func (d *DB) latestPoint(id uint64, end time.Time) (pt point, ok bool, chunks in
 	if !unbounded {
 		upper = sampleKey(id, end.UnixNano())
 	}
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{
+	iter, err := d.pebbleIter(&pebble.IterOptions{
 		LowerBound: lower,
 		UpperBound: upper,
 	})
@@ -257,7 +257,7 @@ func (d *DB) latestPoint(id uint64, end time.Time) (pt point, ok bool, chunks in
 func (d *DB) earliestPoint(id uint64) (pt point, ok bool, chunks int, err error) {
 	lower := idPrefix(prefixSample, id)
 	upper := prefixSuccessor(lower)
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{
+	iter, err := d.pebbleIter(&pebble.IterOptions{
 		LowerBound: lower,
 		UpperBound: upper,
 	})
@@ -410,7 +410,7 @@ func (d *DB) ListLogsTail(ctx context.Context, start, end time.Time, limit int) 
 	if !end.IsZero() {
 		upper = keyTimeSeq(prefixLog, end.UnixNano(), 0)
 	}
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
+	iter, err := d.pebbleIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 	if err != nil {
 		return nil, fmt.Errorf("storage: iter: %w", err)
 	}

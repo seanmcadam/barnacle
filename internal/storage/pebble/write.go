@@ -471,7 +471,7 @@ func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte)
 		return nil
 	}
 	for {
-		iter, err := d.pdb.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
+		iter, err := d.pebbleIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 		if err != nil {
 			return fmt.Errorf("storage: iter: %w", err)
 		}
@@ -569,7 +569,7 @@ func (d *DB) nextExpiredIndex(kind byte, h int64, after []byte, limit int, parse
 		}
 	}
 	upper := prefixSuccessor(prefix)
-	iter, err := d.pdb.NewIter(&pebble.IterOptions{
+	iter, err := d.pebbleIter(&pebble.IterOptions{
 		LowerBound: lower,
 		UpperBound: upper,
 	})

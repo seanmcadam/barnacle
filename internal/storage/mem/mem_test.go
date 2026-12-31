@@ -28,6 +28,27 @@ func TestConformance(t *testing.T) {
 	})
 }
 
+func TestOpenReportsFSError(t *testing.T) {
+	orig := openStore
+	openStore = func() (storage.Store, error) {
+		return nil, errOpen
+	}
+	t.Cleanup(func() { openStore = orig })
+	s, err := Open()
+	if err != errOpen {
+		t.Fatalf("Open error = %v, want %v", err, errOpen)
+	}
+	if s != nil {
+		t.Fatal("Open returned a store after the filesystem failed")
+	}
+}
+
+var errOpen = errString("open failed")
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
 func TestMemWritesSchema(t *testing.T) {
 	s, err := Open()
 	if err != nil {
