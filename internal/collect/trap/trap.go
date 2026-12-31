@@ -140,13 +140,18 @@ func (r *Receiver) Serve(ctx context.Context) error {
 	go func() {
 		errCh <- r.serve(ctx, conn)
 	}()
-	<-ctx.Done()
-	_ = r.Close()
-	err := <-errCh
-	if err != nil && ctx.Err() == nil {
+	select {
+	case <-ctx.Done():
+		_ = r.Close()
+		err := <-errCh
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+		return nil
+	case err := <-errCh:
+		_ = r.Close()
 		return err
 	}
-	return nil
 }
 
 // Close closes the socket.
