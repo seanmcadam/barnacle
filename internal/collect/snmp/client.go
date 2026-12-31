@@ -150,10 +150,16 @@ func applyV3(g *gosnmp.GoSNMP, target Target) error {
 	switch target.PrivProtocol {
 	case "":
 	case "DES":
+		if target.AuthProtocol == "" {
+			return fmt.Errorf("snmp: priv %q", target.PrivProtocol)
+		}
 		usp.PrivacyProtocol = gosnmp.DES
 		usp.PrivacyPassphrase = target.PrivPass
 		g.MsgFlags = gosnmp.AuthPriv
 	case "AES":
+		if target.AuthProtocol == "" {
+			return fmt.Errorf("snmp: priv %q", target.PrivProtocol)
+		}
 		usp.PrivacyProtocol = gosnmp.AES
 		usp.PrivacyPassphrase = target.PrivPass
 		g.MsgFlags = gosnmp.AuthPriv
@@ -162,6 +168,14 @@ func applyV3(g *gosnmp.GoSNMP, target Target) error {
 	}
 	g.SecurityParameters = usp
 	return nil
+}
+
+// getOIDs issues one SNMP Get. Production uses gosnmp.Get. Tests replace
+// it for an empty Get response: gosnmp.Get returns a nil packet only
+// together with an error, so the defensive empty-response check is
+// otherwise unreachable.
+var getOIDs = func(g *gosnmp.GoSNMP, oids []string) (*gosnmp.SnmpPacket, error) {
+	return g.Get(oids)
 }
 
 type goClient struct {
@@ -204,7 +218,7 @@ func (c *goClient) Get(ctx context.Context, oids []string) ([]Var, error) {
 		if end > len(oids) {
 			end = len(oids)
 		}
-		packet, err := c.g.Get(oids[start:end])
+		packet, err := getOIDs(c.g, oids[start:end])
 		if err != nil {
 			return nil, fmt.Errorf("snmp: get: %w", err)
 		}

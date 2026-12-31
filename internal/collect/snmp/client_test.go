@@ -33,6 +33,14 @@ func TestFromPDU(t *testing.T) {
 		{name: "missing", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.NoSuchInstance, Value: nil}, oid: "1.2.3"},
 		{name: "big", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Counter64, Value: new(big.Int).SetUint64(99)}, ok: true, uint: 99, oid: "1.2.3"},
 		{name: "negative", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Integer, Value: int(-1)}, oid: "1.2.3"},
+		{name: "no such object", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.NoSuchObject, Value: nil}, oid: "1.2.3"},
+		{name: "end of mib", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.EndOfMibView, Value: nil}, oid: "1.2.3"},
+		{name: "null", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Null, Value: nil}, oid: "1.2.3"},
+		{name: "octet other", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.OctetString, Value: 7}, oid: "1.2.3"},
+		{name: "oid empty", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.ObjectIdentifier, Value: ""}, oid: "1.2.3"},
+		{name: "oid other", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.ObjectIdentifier, Value: 1}, oid: "1.2.3"},
+		{name: "uint32", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Counter32, Value: uint32(8)}, ok: true, uint: 8, oid: "1.2.3"},
+		{name: "opaque", pdu: gosnmp.SnmpPDU{Name: "1.2.3", Type: gosnmp.Opaque, Value: []byte{1}}, oid: "1.2.3"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,5 +85,61 @@ func TestApplyV3(t *testing.T) {
 	}
 	if err := applyV3(g, Target{User: "monitor", AuthProtocol: "SHA", PrivProtocol: "nope"}); err == nil {
 		t.Fatal("unknown priv protocol accepted")
+	}
+	if err := applyV3(g, Target{User: "monitor", PrivProtocol: "AES", PrivPass: "privpass"}); err == nil {
+		t.Fatal("priv without auth accepted")
+	}
+	if err := applyV3(g, Target{User: "monitor", PrivProtocol: "DES", PrivPass: "privpass"}); err == nil {
+		t.Fatal("DES without auth accepted")
+	}
+	if err := applyV3(g, Target{User: "monitor", AuthProtocol: "MD5", AuthPass: "authpass"}); err != nil {
+		t.Fatal(err)
+	}
+	if g.MsgFlags != gosnmp.AuthNoPriv {
+		t.Fatalf("authnopriv flags %v", g.MsgFlags)
+	}
+	if err := applyV3(g, Target{User: "monitor", AuthProtocol: "SHA256", AuthPass: "authpass", PrivProtocol: "DES", PrivPass: "privpass"}); err != nil {
+		t.Fatal(err)
+	}
+	if g.MsgFlags != gosnmp.AuthPriv {
+		t.Fatalf("sha256/des flags %v", g.MsgFlags)
+	}
+}
+
+func TestAsUint(t *testing.T) {
+	negBig := big.NewInt(-1)
+	over := new(big.Int).Lsh(big.NewInt(1), 64)
+	cases := []struct {
+		name  string
+		value any
+		want  uint64
+		ok    bool
+	}{
+		{name: "uint64", value: uint64(1), want: 1, ok: true},
+		{name: "uint32", value: uint32(2), want: 2, ok: true},
+		{name: "uint16", value: uint16(3), want: 3, ok: true},
+		{name: "uint8", value: uint8(4), want: 4, ok: true},
+		{name: "uint", value: uint(5), want: 5, ok: true},
+		{name: "int", value: int(6), want: 6, ok: true},
+		{name: "int0", value: int(0), want: 0, ok: true},
+		{name: "int neg", value: int(-1)},
+		{name: "int64", value: int64(7), want: 7, ok: true},
+		{name: "int64 neg", value: int64(-2)},
+		{name: "int32", value: int32(8), want: 8, ok: true},
+		{name: "int32 neg", value: int32(-3)},
+		{name: "bigint", value: big.NewInt(9), want: 9, ok: true},
+		{name: "bigint nil", value: (*big.Int)(nil)},
+		{name: "bigint neg", value: negBig},
+		{name: "bigint overflow", value: over},
+		{name: "string", value: "1"},
+		{name: "nil", value: nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := asUint(tc.value)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("asUint(%v) = %d, %t want %d, %t", tc.value, got, ok, tc.want, tc.ok)
+			}
+		})
 	}
 }
