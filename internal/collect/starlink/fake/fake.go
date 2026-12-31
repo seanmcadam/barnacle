@@ -35,6 +35,9 @@ type Server struct {
 
 	LocationDenied bool
 	LocationErr    error
+	EmptyStatus    bool
+	EmptyHistory   bool
+	EmptyMap       bool
 	LastPeer       string
 	Calls          []string
 }
@@ -61,12 +64,21 @@ func (s *Server) Handle(ctx context.Context, req *devicepb.Request) (*devicepb.R
 	switch req.GetRequest().(type) {
 	case *devicepb.Request_GetStatus:
 		s.Calls = append(s.Calls, "get_status")
+		if s.EmptyStatus {
+			return &devicepb.Response{}, nil
+		}
 		return &devicepb.Response{Response: &devicepb.Response_DishGetStatus{DishGetStatus: s.Status}}, nil
 	case *devicepb.Request_GetHistory:
 		s.Calls = append(s.Calls, "get_history")
+		if s.EmptyHistory {
+			return &devicepb.Response{}, nil
+		}
 		return &devicepb.Response{Response: &devicepb.Response_DishGetHistory{DishGetHistory: s.History}}, nil
 	case *devicepb.Request_DishGetObstructionMap:
 		s.Calls = append(s.Calls, "dish_get_obstruction_map")
+		if s.EmptyMap {
+			return &devicepb.Response{}, nil
+		}
 		return &devicepb.Response{Response: &devicepb.Response_DishGetObstructionMap{DishGetObstructionMap: s.Map}}, nil
 	case *devicepb.Request_GetDeviceInfo:
 		s.Calls = append(s.Calls, "get_device_info")

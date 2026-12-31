@@ -30,4 +30,8 @@ func TestStitchRange(t *testing.T) {
 	if start != 0 || end != 2 || !reset {
 		t.Fatalf("reset = %d %d %v", start, end, reset)
 	}
+	start, end, reset = stitchRange(1, 2, 0)
+	if start != 0 || end != 0 || reset {
+		t.Fatalf("empty = %d %d %v", start, end, reset)
+	}
 }
