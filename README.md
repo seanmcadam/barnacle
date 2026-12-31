@@ -299,7 +299,8 @@ scripts/test.sh integration
 
 `all` is the default: `lint`, `fmt`, `vet`, `unit`, `docker`, and
 `integration`. The run stops at the first failure and names that stage.
-`unit` is `CGO_ENABLED=1 go test -race -coverprofile=coverage.out ./...`.
+`unit` is `CGO_ENABLED=1 go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...`.
+`make coverage` runs [`scripts/coverage.sh`](scripts/coverage.sh), which uses that same command and prints `go tool cover -func` plus a per-package table. Every package is included.
 Go module and build caches are the Docker volumes `barnacle-go-mod` and
 `barnacle-go-build`. Containers that mount the tree run as your uid and gid.
 
@@ -331,8 +332,9 @@ binfmt can run it. Unit tests stay on the host architecture because `-race`
 needs a native C toolchain.
 
 GitHub Actions on `ubuntu-24.04` runs `scripts/test.sh all dev`. The arm
-runner runs `scripts/test.sh lint fmt vet unit`. The amd64 job uploads
-`coverage.out`. There is no coverage percentage gate.
+runner runs `scripts/test.sh lint fmt vet unit`. The amd64 job writes a
+per-package coverage table to the job summary and uploads `coverage.out`.
+There is no coverage percentage gate.
 
 Golden files live in `testdata/` next to the package. The first line of an
 input file is `# source: <where it came from>`. `-update` rewrites the
