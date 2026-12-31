@@ -175,6 +175,12 @@ func checkDisplayName(check config.Check) string {
 func (s *Server) loadStatus(r *http.Request) ([]StatusItem, error) {
 	now := s.now()
 	ctx := r.Context()
+	// The status line is header chrome. A client that already cancelled
+	// the request should still get the handler's error page, not a 500
+	// from this follow-up store read.
+	if ctx.Err() != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
 	alerts, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
 	if err != nil {
 		return nil, err
