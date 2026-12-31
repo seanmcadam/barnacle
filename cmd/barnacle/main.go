@@ -37,9 +37,14 @@ func main() {
 	os.Exit(run(os.Stdout, os.Stderr, os.Args[1:]))
 }
 
+// notifyStop installs the SIGTERM and SIGINT handler used when barnacle
+// starts with no arguments. Tests replace it so that serve path can stop
+// without delivering a signal to the test process.
+var notifyStop = signal.NotifyContext
+
 func run(stdout, stderr io.Writer, args []string) int {
 	if len(args) == 0 {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		ctx, stop := notifyStop(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		defer stop()
 		return serve(ctx, stderr)
 	}
