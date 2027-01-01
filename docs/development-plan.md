@@ -60,7 +60,7 @@ before the first parser.
   start the scheduler and the HTTP server in that same process.
 - `golangci-lint` (govet, staticcheck, errcheck) and `go vet`.
 - `go test -race` on GitHub-hosted `ubuntu-24.04` and `ubuntu-24.04-arm`.
-  Coverage profile uploaded from the amd64 job. Total coverage below 88.0% fails the job.
+  Coverage profile uploaded from the amd64 job. Total coverage below 90.5% fails the job.
 - Dockerfile: `FROM --platform=$BUILDPLATFORM` Go stage,
   `CGO_ENABLED=0`, `GOARCH=$TARGETARCH`, static binary copied into the
   runtime image. Publish rules stay as they are (1.2). The heartbeat
@@ -562,7 +562,7 @@ used. The Go image tag is the `go` line in `go.mod`. `golangci-lint` is
   `go vet`, `go test -race`, the host-arch image build, the version and
   SIGTERM checks, and the Compose integration scripts
 - `scripts/test.sh lint fmt vet unit` on `ubuntu-24.04-arm`
-- coverage artifact from the amd64 job; total coverage below 88.0% fails the job
+- coverage artifact from the amd64 job; total coverage below 90.5% fails the job
 - fuzz seed corpus (part of `go test`)
 
 ### Nightly, and once before the tag

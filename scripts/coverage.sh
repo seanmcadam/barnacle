@@ -19,7 +19,7 @@
 # internal/collect/starlink/devicepb is included.
 #
 # After the tables, the total from go tool cover -func is compared with
-# COVERAGE_MIN (default 88.0). Coverage below that floor exits non-zero.
+# COVERAGE_MIN (default 90.5). Coverage below that floor exits non-zero.
 
 set -eu
 
@@ -42,7 +42,7 @@ Usage: scripts/coverage.sh [--report] [--markdown]
   --markdown   print GitHub Markdown (also appended to GITHUB_STEP_SUMMARY)
 
 Environment:
-  COVERAGE_MIN  minimum total coverage percent (default 88.0)
+  COVERAGE_MIN  minimum total coverage percent (default 90.5)
 EOF
       exit 0
       ;;
@@ -248,5 +248,5 @@ if markdown and summary:
         out.write(text)
 PY
 
-coverage_min=${COVERAGE_MIN:-88.0}
+coverage_min=${COVERAGE_MIN:-90.5}
 run_go go run ./scripts/covergate -profile coverage.out -min "$coverage_min"
