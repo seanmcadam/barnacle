@@ -87,6 +87,11 @@ func targetFromForm(v url.Values) (config.Target, error) {
 	if up > 0 {
 		target.UpAfter = up
 	}
+	if failAfter, err := optInt(v.Get("collectFailAfter")); err != nil {
+		return config.Target{}, err
+	} else if failAfter > 0 {
+		target.CollectFailAfter = failAfter
+	}
 	target.Latency, err = pair(v, "latency")
 	if err != nil {
 		return config.Target{}, err
@@ -123,6 +128,13 @@ func targetFromForm(v url.Values) (config.Target, error) {
 		}
 		if timeout := strings.TrimSpace(v.Get("sshTimeout")); timeout != "" {
 			sshCfg.Timeout = timeout
+		}
+		if _, ok := v["sshBanner"]; ok && !flagOn(v.Get("sshBanner")) {
+			off := false
+			sshCfg.Banner = &off
+		}
+		if timeout := strings.TrimSpace(v.Get("sshBannerTimeout")); timeout != "" {
+			sshCfg.BannerTimeout = timeout
 		}
 		if sshCfg.HostKey == "" && strings.TrimSpace(v.Get("orig_name")) == "" {
 			return config.Target{}, errors.New("run preflight before saving an SSH monitor")

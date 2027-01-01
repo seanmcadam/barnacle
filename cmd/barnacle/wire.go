@@ -107,6 +107,13 @@ func planCollectors(cfg config.Config, store storage.Store, clk clock.Clock, log
 			parts = append(parts, snmpCol)
 		}
 		if target.SSH != nil {
+			if target.SSH.BannerOn() {
+				bannerCol, err := bannerCollector(target, clk)
+				if err != nil {
+					return 0, nil, nil, nil, err
+				}
+				parts = append(parts, bannerCol)
+			}
 			sshCol, err := sshCollector(target, slots, runner, clk)
 			if err != nil {
 				return 0, nil, nil, nil, err
@@ -200,10 +207,11 @@ func (j joined) Identity() string {
 func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 	var out collect.Result
 	var problems []error
+	firstOK := true
 	for i, part := range j.parts {
 		// The device is unavailable. Downstream checks need a path to it,
 		// so they are not started and they contribute nothing.
-		if i > 0 && !out.Success {
+		if i > 0 && !firstOK {
 			break
 		}
 		res, err := part.Collect(ctx)
@@ -212,10 +220,17 @@ func (j joined) Collect(ctx context.Context) (collect.Result, error) {
 		}
 		if i == 0 {
 			out.Success = res.Success
+			firstOK = res.Success
+		} else if !res.Success {
+			// A later liveness part, such as the SSH banner check, can
+			// mark the target down while ping still answers. Sample
+			// collectors keep Success true and do not change this.
+			out.Success = false
 		}
 		problems = append(problems, res.Problem)
 		out.Samples = append(out.Samples, res.Samples...)
 		out.Alerts = append(out.Alerts, res.Alerts...)
+		out.Blobs = append(out.Blobs, res.Blobs...)
 	}
 	// Join every problem from a part that ran, so an SSH or SNMP error on
 	// a reachable device is still logged and can trigger preflight.
@@ -293,6 +308,21 @@ func runPreflight(ctx context.Context, logger *log.Logger, target config.Target,
 
 func sshPublic(signer gossh.Signer) (string, error) {
 	return string(gossh.MarshalAuthorizedKey(signer.PublicKey())), nil
+}
+
+func bannerCollector(target config.Target, clk clock.Clock) (*ssh.Banner, error) {
+	raw := target.SSH.BannerTimeout
+	if raw == "" {
+		raw = config.DefaultSSHBannerTimeout
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil {
+		return nil, err
+	}
+	return ssh.NewBanner(ssh.BannerOptions{
+		Name: target.ScheduleName(), Address: target.Address, Port: target.SSH.Port,
+		Timeout: timeout, Clock: clk,
+	})
 }
 
 func sshCollector(target config.Target, slots *ssh.Slots, runner ssh.Runner, clk clock.Clock) (*ssh.Collector, error) {

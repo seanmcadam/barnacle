@@ -9,6 +9,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -114,6 +115,9 @@ func (s *Server) lightView(target config.Target, key string, result lightResult)
 		}
 	}
 	toggle := href + "/disabled"
+	if result.Detail != "" {
+		title = strings.TrimSpace(title + ": " + result.Detail)
+	}
 	return lightView{
 		Name:       target.ScheduleName(),
 		Label:      label,
@@ -221,7 +225,31 @@ func (s *Server) lightInput(ctx context.Context, target config.Target, key strin
 		}
 		in.Checks = append(in.Checks, snmp)
 	}
-	if target.Pinged() && in.Down && pingOK && anyCheckFailed(in.Checks) {
+	bannerDown := false
+	if target.SSH != nil && target.SSH.BannerOn() && pingOK {
+		fail, detail, err := s.bannerState(ctx, key, sampleStart, sampleEnd)
+		if err != nil {
+			return lightInput{}, false, err
+		}
+		in.BannerFail = fail
+		in.BannerDetail = detail
+		bannerDown = fail
+	}
+	if target.SSH != nil && pingOK {
+		warns, err := s.collectWarns(ctx, target, key, sampleEnd)
+		if err != nil {
+			return lightInput{}, false, err
+		}
+		in.Other = append(in.Other, warns...)
+	}
+	if target.Pinged() && in.Down && pingOK && bannerDown {
+		detail := strings.TrimSpace(in.BannerDetail)
+		if detail == "" {
+			detail = "ssh banner failing"
+		}
+		in.DownDetail = "down: " + detail
+	}
+	if target.Pinged() && in.Down && pingOK && anyCheckFailed(in.Checks) && !bannerDown {
 		// Ping is answering, so an open outage on this IP is a check
 		// liveness failure. The light stays yellow, not red.
 		in.Down = false
@@ -423,6 +451,108 @@ func (s *Server) sideTiles(ctx context.Context, cfg config.Config, now, sampleSt
 		tiles = append(tiles, tile)
 	}
 	return tiles, ok, nil
+}
+
+func (s *Server) bannerState(ctx context.Context, key string, start, end time.Time) (bool, string, error) {
+	sample, fresh, err := s.latestSample(ctx, key, model.MetricSSHBannerOK, start, end)
+	if err != nil || !fresh {
+		return false, "", err
+	}
+	if sample.Value >= 1 {
+		return false, "", nil
+	}
+	detail := "ssh banner failing"
+	note, ok, err := s.collectNote(ctx, key, model.BlobSSHBanner)
+	if err != nil {
+		return false, "", err
+	}
+	if ok && strings.TrimSpace(note.Error) != "" {
+		detail = strings.TrimSpace(note.Error)
+	}
+	return true, detail, nil
+}
+
+func (s *Server) collectWarns(ctx context.Context, target config.Target, key string, end time.Time) ([]string, error) {
+	need := target.CollectFailAfter
+	if need < 1 {
+		need = config.DefaultCollectFailAfter
+	}
+	var out []string
+	sshWarn, err := s.collectWarn(ctx, key, model.MetricSSHOK, model.BlobSSHCollect, "SSH", need, end)
+	if err != nil {
+		return nil, err
+	}
+	if sshWarn != "" {
+		out = append(out, sshWarn)
+	}
+	if target.SSH != nil && target.SSH.SMART != nil && target.SSH.SMART.Enabled {
+		smartWarn, err := s.collectWarn(ctx, key, model.MetricSMARTCollectOK, model.BlobSMARTCollect, "SMART", need, end)
+		if err != nil {
+			return nil, err
+		}
+		if smartWarn != "" {
+			out = append(out, smartWarn)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) collectWarn(ctx context.Context, key, metric, kind, label string, need int, end time.Time) (string, error) {
+	samples, err := s.store.QuerySamples(ctx, model.Series{
+		Name:   metric,
+		Labels: []model.Label{{Name: labelTarget, Value: key}},
+	}, time.Time{}, end)
+	if err != nil {
+		return "", err
+	}
+	streak, since := failStreak(samples)
+	if streak < need {
+		return "", nil
+	}
+	detail := label + " collection failing"
+	note, ok, err := s.collectNote(ctx, key, kind)
+	if err != nil {
+		return "", err
+	}
+	if ok && strings.TrimSpace(note.Error) != "" {
+		detail = strings.TrimSpace(note.Error)
+	}
+	if !note.Since.IsZero() {
+		since = note.Since
+	}
+	if !since.IsZero() {
+		when, err := s.stamp(since)
+		if err != nil {
+			return "", err
+		}
+		detail += " since " + when
+	}
+	return detail, nil
+}
+
+func failStreak(samples []model.Sample) (int, time.Time) {
+	n := 0
+	var since time.Time
+	for i := len(samples) - 1; i >= 0; i-- {
+		if samples[i].Value >= 1 {
+			break
+		}
+		n++
+		since = samples[i].Time
+	}
+	return n, since
+}
+
+func (s *Server) collectNote(ctx context.Context, key, kind string) (model.CollectNote, bool, error) {
+	blob, ok, err := s.store.LatestBlob(ctx, key, kind)
+	if err != nil || !ok {
+		return model.CollectNote{}, false, err
+	}
+	var note model.CollectNote
+	if err := json.Unmarshal(blob.Data, &note); err != nil {
+		return model.CollectNote{}, false, nil
+	}
+	return note, true, nil
 }
 
 func upstreamText(now, since time.Time) string {

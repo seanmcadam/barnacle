@@ -156,6 +156,9 @@ func (c Config) validate() error {
 		if err := validAfter("target", label, target.DownAfter, target.UpAfter); err != nil {
 			return err
 		}
+		if target.CollectFailAfter < 0 || target.CollectFailAfter > maxDownUpAfter {
+			return fmt.Errorf("config: target %s collectFailAfter %d", label, target.CollectFailAfter)
+		}
 		if err := validBoundedThreshold("latency", target.Latency, maxLatencyMS); err != nil {
 			return err
 		}

@@ -132,7 +132,7 @@ func TestCollectGuards(t *testing.T) {
 		}}
 		col, _ := newTestCollector(t, time.Hour, runner)
 		res, err := col.Collect(context.Background())
-		if err != nil || res.Problem != nil || len(res.Samples) != 0 {
+		if err != nil || res.Problem != nil || find(res.Samples, model.MetricSmartHealthOK) != -1 {
 			t.Fatalf("%v %+v", err, res)
 		}
 	})
@@ -209,7 +209,7 @@ func TestCollectDiskFailuresAndSamples(t *testing.T) {
 			scan: []byte(`{"devices":[{"name":"/dev/sda","type":"ata"}]}`),
 		})
 		res, err := col.Collect(context.Background())
-		if err != nil || res.Problem != nil || len(res.Samples) != 0 {
+		if err != nil || res.Problem != nil || find(res.Samples, model.MetricSmartHealthOK) != -1 {
 			t.Fatalf("%v %+v", err, res)
 		}
 	})

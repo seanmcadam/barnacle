@@ -18,7 +18,23 @@ const (
 	BlobStarlinkMap = "starlink_map"
 	// BlobStarlinkOutages is a JSON list of dish-reported outages.
 	BlobStarlinkOutages = "starlink_outages"
+	// BlobSSHCollect is JSON with the last SSH collector error and when
+	// the current failure streak started.
+	BlobSSHCollect = "ssh_collect"
+	// BlobSMARTCollect is JSON with the last SMART collector error and
+	// when the current failure streak started.
+	BlobSMARTCollect = "smart_collect"
+	// BlobSSHBanner is JSON with the last SSH banner failure reason.
+	BlobSSHBanner = "ssh_banner"
 )
+
+// CollectNote is the stored last collector or banner error.
+// Error is empty after a success. Since is when the current failure
+// streak started, and zero after a success.
+type CollectNote struct {
+	Error string    `json:"error"`
+	Since time.Time `json:"since"`
+}
 
 // Blob is one named payload for a target at a point in time.
 type Blob struct {

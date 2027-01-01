@@ -51,6 +51,9 @@ type lightInput struct {
 	Degraded        bool
 	Flapping        bool
 	Other           []string
+	DownDetail      string
+	BannerFail      bool
+	BannerDetail    string
 }
 
 // lightResult is one homepage traffic light.
@@ -85,7 +88,11 @@ func decideLight(in lightInput) lightResult {
 
 func pingedLight(in lightInput) lightResult {
 	if in.Down {
-		return lightResult{Tone: toneRed, Reason: reasonDown, Detail: "down"}
+		detail := "down"
+		if text := strings.TrimSpace(in.DownDetail); text != "" {
+			detail = text
+		}
+		return lightResult{Tone: toneRed, Reason: reasonDown, Detail: detail}
 	}
 	if !in.HasPing {
 		return lightResult{Tone: toneUnknown, Reason: reasonNoData, Detail: "no data"}
@@ -102,6 +109,13 @@ func pingedLight(in lightInput) lightResult {
 		reasons = append(reasons, detail)
 	}
 	reasons = append(reasons, failedCheckDetails(in.Checks)...)
+	if in.BannerFail {
+		detail := strings.TrimSpace(in.BannerDetail)
+		if detail == "" {
+			detail = "ssh banner failing"
+		}
+		reasons = append(reasons, detail)
+	}
 	if in.Flapping {
 		reasons = append(reasons, "flapping")
 	}
@@ -199,7 +213,7 @@ func yellowReason(in lightInput, reasons []string) string {
 	if latencyDetail(in) != "" {
 		return reasonWarn
 	}
-	if len(failedCheckDetails(in.Checks)) > 0 {
+	if len(failedCheckDetails(in.Checks)) > 0 || in.BannerFail {
 		return reasonCheck
 	}
 	if in.Unreachable || in.Degraded {

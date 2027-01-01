@@ -126,6 +126,16 @@ const (
 	// MetricProbeFail is 0 when a service or host poll succeeded and 1 when
 	// it failed. Ping keeps using MetricPingUnreachable for the same role.
 	MetricProbeFail = "probe_fail"
+	// MetricSSHOK is 1 when the last SSH collector poll succeeded and 0
+	// when it failed. Labels are target.
+	MetricSSHOK = "ssh_ok"
+	// MetricSSHBannerOK is 1 when the SSH banner liveness check saw a
+	// banner starting with SSH- and 0 otherwise. Labels are target.
+	MetricSSHBannerOK = "ssh_banner_ok"
+	// MetricSMARTCollectOK is 1 when the last SMART collector poll
+	// succeeded and 0 when it failed. Labels are target. A skipped poll
+	// inside the SMART interval writes no sample.
+	MetricSMARTCollectOK = "smart_ok"
 	// MetricTargetIP records the address the last check used. The value is
 	// unused. The ip label is the address.
 	MetricTargetIP = "target_ip"

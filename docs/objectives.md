@@ -837,12 +837,14 @@ address.
 Settled for this slice:
 
 - The status bar sits in the top header, above the lights.
-- Red is the ping downAfter/upAfter state. A single missed poll is
-  yellow, not red.
+- Red is the ping downAfter/upAfter state, or the SSH banner
+  downAfter/upAfter state when that check is enabled. A single missed
+  poll is yellow, not red.
 - Yellow is latency at or above that target's warn bound, a failing
-  web, DNS, or SNMP check on a reachable target, or another existing
-  warn condition. No latency threshold means latency never yellows
-  the light. Latency critical stays yellow on the light.
+  web, DNS, or SNMP check on a reachable target, N consecutive SSH or
+  SMART collector failures, or another existing warn condition. No
+  latency threshold means latency never yellows the light. Latency
+  critical stays yellow on the light.
 - A gated target keeps the neutral gated look and the upstream
   reason.
 - No data or stale is neutral, never green.
