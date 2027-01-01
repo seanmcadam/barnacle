@@ -37,7 +37,7 @@ func applyCheck(cfg *config.Config, v url.Values) error {
 	}
 	if orig != "" && orig != name {
 		if _, taken := findCheck(cfg, name); taken {
-			return fmt.Errorf("a target named %q already exists", name)
+			return fmt.Errorf("a check named %q already exists", name)
 		}
 		if err := renameCheck(cfg, orig, check); err != nil {
 			return err
