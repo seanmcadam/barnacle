@@ -293,7 +293,14 @@ func cliUsage(root string) ([]byte, error) {
 		text := string(b)
 		text = strings.ReplaceAll(text, "exit status 1\n", "")
 		text = strings.ReplaceAll(text, "exit status 2\n", "")
-		out.WriteString(text)
+		var kept []string
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "go: ") {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		out.WriteString(strings.Join(kept, "\n"))
 		if err != nil && !strings.Contains(text, "usage:") && !strings.Contains(text, "barnacle capture") {
 			return nil, fmt.Errorf("cli: %v\n%s", err, b)
 		}
