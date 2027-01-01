@@ -121,6 +121,13 @@ func TestDecideLight(t *testing.T) {
 			detail: "SNMP is not answering",
 		},
 		{
+			name:   "a banner miss without a stored reason is yellow",
+			in:     lightInput{Pinged: true, HasPing: true, PingFresh: true, BannerFail: true},
+			tone:   toneYellow,
+			reason: reasonCheck,
+			detail: "ssh banner failing",
+		},
+		{
 			name:   "passing checks stay green",
 			in:     lightInput{Pinged: true, HasPing: true, PingFresh: true, Checks: []lightCheck{passHTTP, passDNS, passSNMP}},
 			tone:   toneGreen,

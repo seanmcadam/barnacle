@@ -301,6 +301,7 @@ other target field unchanged.
 | `display` | string | default `"status"` | `"status"` or `"graph"` | `status` is a traffic light only. `graph` also draws saved metrics on that target's own home graphs when no `homeGraphs` groups exist. |
 | `downAfter` | integer | default `3` (`0` is treated as omitted) | 1–100 | Consecutive failures before the target is down. |
 | `upAfter` | integer | default `2` (`0` is treated as omitted) | 1–100 | Consecutive successes before the target is up. |
+| `collectFailAfter` | integer | default `3` (`0` is treated as omitted) | 1–100 | Consecutive SSH or SMART collector failures before a reachable target's light turns yellow. The light recovers on the next collector success. |
 | `latency` | object | omitted means no latency alert | see [threshold](#threshold) | Higher-is-worse threshold on average ping RTT, in milliseconds. |
 | `loss` | object | omitted means no loss alert | see [threshold](#threshold) | Higher-is-worse threshold on ping loss percent. |
 | `unreachable` | object | omitted means no unreachable alert | see [threshold](#threshold) | Higher-is-worse threshold on the unreachable sample (`0` answered, `1` did not). |
@@ -323,8 +324,11 @@ Two entries must not share the same canonical literal IP.
 A unit with `"ping": false` must still collect something: SNMP, SSH,
 or at least one check.
 
-When ping runs, it stays the liveness check for SNMP and SSH. HTTP
-and DNS checks are separate collectors and are not gated by that ping.
+When ping runs, it stays the liveness check for SNMP and SSH
+collection. An SSH banner check, on by default when SSH is configured,
+is a second liveness check: after `downAfter` consecutive banner
+failures the target is down even if ping answers. HTTP and DNS checks
+are separate collectors and are not gated by that ping.
 
 ### threshold
 
@@ -384,6 +388,8 @@ v2c rejects `user`, `authProtocol`, `authPass`, `privProtocol`, and
 | `profile` | string | required after defaults; empty is rejected | `"linux"`, `"macos"`, or `"windows"` | Command profile. |
 | `hostKey` | string | empty until pinned | empty, or `SHA256:` plus 43 characters from `A–Z a–z 0–9 + /` | Pinned host-key fingerprint. Preflight shows the presented fingerprint and stores it only after it is confirmed. |
 | `timeout` | string | default `"10s"` | Go duration from 1s through 2m | Dial and command budget. |
+| `banner` | boolean | omitted or `null` means on | `true` or `false` | SSH banner liveness check. Connects to the SSH port and requires a banner starting with `SSH-`. Does not log in and does not check the host key. `false` opts out. |
+| `bannerTimeout` | string | default `"5s"` | Go duration from 100ms through 1m | Banner connect and read budget. |
 | `from` | string | omitted | same rules as key `from` | Optional `authorized_keys` `from=` restriction recorded for this target. |
 | `warnAck` | boolean | default `false` | `true` or `false` | Operator accepted preflight warnings such as a root login. |
 | `smart` | object | omitted means no SMART | see [smart](#smart) | Disk health over the same SSH login. |

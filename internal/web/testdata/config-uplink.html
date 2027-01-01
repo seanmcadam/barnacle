@@ -142,6 +142,10 @@
 </label>
 <label>Host key pin <input name="hostKey" value=""></label>
 <label>Timeout <input name="sshTimeout" value=""></label>
+<input type="hidden" name="sshBanner" value="0">
+<label><input type="checkbox" name="sshBanner" value="1" checked> SSH banner check</label>
+<label>Banner timeout <input name="sshBannerTimeout" value="" placeholder="5s"></label>
+<label>Collector failures before yellow <input name="collectFailAfter" value="" inputmode="numeric"></label>
 <label>From <input name="from" value=""></label>
 <label><input type="checkbox" name="warnAck" value="1"> Acknowledge warnings</label>
 <label><input type="checkbox" name="smart" value="1"> SMART</label>

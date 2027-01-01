@@ -427,7 +427,10 @@ Light rules for a pinged target:
 
 - Red: the target is down, using its downAfter/upAfter state, not a
   single missed poll. A down target stays red even if a check is also
-  failing.
+  failing. An SSH banner liveness failure uses the same downAfter/upAfter
+  state, so a host that answers ping but sends no SSH banner is red
+  once that check is down. The reason names the banner failure, for
+  example `down: ssh banner timeout`.
 - Yellow: the target is reachable and its latency is at or above that
   target's own latency warn threshold. With no latency threshold,
   latency never turns the light yellow. Latency at or above critical
@@ -442,7 +445,11 @@ Light rules for a pinged target:
   light.
 - Yellow: any other existing warn condition on a reachable target,
   including a missed ping that has not reached downAfter, packet loss,
-  flapping, SSH, SMART, or interface errors.
+  flapping, SSH, SMART, or interface errors. N consecutive SSH or
+  SMART collector failures (`collectFailAfter`, default 3) turn the
+  light yellow. The target page shows the last error and when that
+  failure streak started. The light recovers on the next collector
+  success. An SSH banner miss that has not reached downAfter is yellow.
 - Green: reachable, inside the latency bound when one is set, and
   nothing failing.
 - Gated: a target skipped because its upstream is down keeps the

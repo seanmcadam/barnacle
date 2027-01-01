@@ -9,6 +9,7 @@ package pebble
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -293,5 +294,259 @@ func TestRetainKeepsLogAndTrapViewsAligned(t *testing.T) {
 	}
 	if len(scanned) != 1 || len(bySource) != 1 || scanned[0].Name != "keep" || bySource[0].Name != "keep" {
 		t.Fatalf("traps scan=%+v source=%+v", scanned, bySource)
+	}
+}
+
+func TestRetainSyncsOnce(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenFS(vfs.NewMem(), "barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	n := logIndexDeleteBatch*2 + 10
+	logs := make([]model.LogEvent, 0, n)
+	traps := make([]model.TrapEvent, 0, n)
+	for i := 0; i < n; i++ {
+		when := base.Add(time.Duration(i) * time.Second)
+		logs = append(logs, model.LogEvent{
+			Time: when, Host: "pi", Severity: 3, Message: fmt.Sprintf("old-%d", i),
+		})
+		traps = append(traps, model.TrapEvent{
+			Time: when, Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: fmt.Sprintf("old-%d", i),
+		})
+	}
+	if err := db.AppendLogs(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AppendTraps(ctx, traps); err != nil {
+		t.Fatal(err)
+	}
+	var syncs, nosyncs int
+	db.commitHook = func(sync bool) {
+		if sync {
+			syncs++
+			return
+		}
+		nosyncs++
+	}
+	keep := base.Add(time.Duration(n+5) * time.Second)
+	if err := db.Retain(ctx, keep, keep); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 1 {
+		t.Fatalf("Retain synced %d times, want 1", syncs)
+	}
+	if nosyncs != 6 {
+		t.Fatalf("Retain nosync commits = %d, want 6 paired log and trap batches", nosyncs)
+	}
+	listed, err := db.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queried, err := db.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 0 || len(queried) != 0 {
+		t.Fatalf("large log sweep list=%d query=%d", len(listed), len(queried))
+	}
+	var scanned []model.TrapEvent
+	if err := db.ScanTraps(ctx, time.Time{}, time.Time{}, func(trap model.TrapEvent) error {
+		scanned = append(scanned, trap)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bySource, err := db.QueryTrapsBySource(ctx, "10.0.0.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scanned) != 0 || len(bySource) != 0 {
+		t.Fatalf("large trap sweep scan=%d source=%d", len(scanned), len(bySource))
+	}
+}
+
+func TestRetainEmptySweep(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenFS(vfs.NewMem(), "barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	keep := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if err := db.AppendLogs(ctx, []model.LogEvent{
+		{Time: keep, Host: "pi", Severity: 3, Message: "keep"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AppendTraps(ctx, []model.TrapEvent{
+		{Time: keep, Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: "keep"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var syncs, nosyncs int
+	db.commitHook = func(sync bool) {
+		if sync {
+			syncs++
+			return
+		}
+		nosyncs++
+	}
+	if err := db.Retain(ctx, keep, keep); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 1 || nosyncs != 0 {
+		t.Fatalf("empty sweep syncs=%d nosyncs=%d, want 1 and 0", syncs, nosyncs)
+	}
+	listed, err := db.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queried, err := db.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || len(queried) != 1 || listed[0].Message != "keep" || queried[0].Message != "keep" {
+		t.Fatalf("empty sweep logs list=%+v query=%+v", listed, queried)
+	}
+}
+
+func TestRetainCommitErrorMidSweep(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenFS(vfs.NewMem(), "barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	n := logIndexDeleteBatch + 25
+	logs := make([]model.LogEvent, 0, n)
+	for i := 0; i < n; i++ {
+		logs = append(logs, model.LogEvent{
+			Time: base.Add(time.Duration(i) * time.Second), Host: "pi", Severity: 3, Message: fmt.Sprintf("old-%d", i),
+		})
+	}
+	if err := db.AppendLogs(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	commitErr := errors.New("commit failed")
+	var commits int
+	db.commitHook = func(sync bool) {
+		commits++
+		if commits == 1 {
+			db.commitErr = commitErr
+		}
+	}
+	keep := base.Add(time.Duration(n+5) * time.Second)
+	if err := db.Retain(ctx, keep, keep); !errors.Is(err, commitErr) {
+		t.Fatalf("mid-sweep Retain: %v", err)
+	}
+	db.commitErr = nil
+	db.commitHook = nil
+	listed, err := db.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queried, err := db.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 25 || len(queried) != 25 {
+		t.Fatalf("mid-sweep remainder list=%d query=%d, want 25", len(listed), len(queried))
+	}
+	wantFirst := fmt.Sprintf("old-%d", logIndexDeleteBatch)
+	if listed[0].Message != wantFirst || queried[0].Message != wantFirst {
+		t.Fatalf("mid-sweep first remainder list=%+v query=%+v", listed[0], queried[0])
+	}
+}
+
+func TestRetainCrashKeepsPairedDeletes(t *testing.T) {
+	ctx := context.Background()
+	mem := vfs.NewCrashableMem()
+	db, err := OpenFS(mem, "barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	n := logIndexDeleteBatch*2 + 10
+	logs := make([]model.LogEvent, 0, n+1)
+	traps := make([]model.TrapEvent, 0, n+1)
+	for i := 0; i < n; i++ {
+		when := base.Add(time.Duration(i) * time.Second)
+		logs = append(logs, model.LogEvent{
+			Time: when, Host: "pi", Severity: 3, Message: fmt.Sprintf("old-%d", i),
+		})
+		traps = append(traps, model.TrapEvent{
+			Time: when, Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: fmt.Sprintf("old-%d", i),
+		})
+	}
+	keep := base.Add(time.Duration(n+5) * time.Second)
+	logs = append(logs, model.LogEvent{Time: keep, Host: "pi", Severity: 3, Message: "keep"})
+	traps = append(traps, model.TrapEvent{Time: keep, Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.4", Name: "keep"})
+	if err := db.AppendLogs(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AppendTraps(ctx, traps); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Retain(ctx, keep, keep); err != nil {
+		t.Fatal(err)
+	}
+	crashed := mem.CrashClone(vfs.CrashCloneCfg{})
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ok, err := vfs.Clone(crashed, vfs.Default, "barnacle", dir, vfs.CloneSync)
+	if err != nil || !ok {
+		t.Fatalf("clone ok=%v err=%v", ok, err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	listed, err := reopened.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queried, err := reopened.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || len(queried) != 1 || listed[0].Message != "keep" || queried[0].Message != "keep" {
+		t.Fatalf("crash logs list=%+v query=%+v", listed, queried)
+	}
+	var scanned []model.TrapEvent
+	if err := reopened.ScanTraps(ctx, time.Time{}, time.Time{}, func(trap model.TrapEvent) error {
+		scanned = append(scanned, trap)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bySource, err := reopened.QueryTrapsBySource(ctx, "10.0.0.1", time.Time{}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scanned) != 1 || len(bySource) != 1 || scanned[0].Name != "keep" || bySource[0].Name != "keep" {
+		t.Fatalf("crash traps scan=%+v source=%+v", scanned, bySource)
 	}
 }

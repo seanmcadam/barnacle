@@ -172,6 +172,12 @@ func TestPlanCollectorsRejectsInvalidConfig(t *testing.T) {
 				SSH: &config.SSH{User: "ops", Timeout: "nope", Profile: config.ProfileLinux},
 			}}
 		}, slots: ssh.NewSlots(), runner: &sshfake.Runner{}},
+		{name: "ssh banner timeout", mut: func(cfg *config.Config) {
+			cfg.Targets = []config.Target{{
+				Name: "nas", Address: "192.0.2.3",
+				SSH: &config.SSH{User: "ops", Timeout: "1s", Profile: config.ProfileLinux, BannerTimeout: "nope"},
+			}}
+		}, slots: ssh.NewSlots(), runner: &sshfake.Runner{}},
 		{name: "ssh slots", mut: func(cfg *config.Config) {
 			cfg.Targets = []config.Target{{
 				Name: "nas", Address: "192.0.2.3",

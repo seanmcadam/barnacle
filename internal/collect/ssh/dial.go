@@ -102,6 +102,9 @@ func (ClientRunner) Run(ctx context.Context, dial Dial, commands []string) (Resu
 		}
 		out, runErr := runSession(ctx, client, cmd, nil, false)
 		res.Commands = append(res.Commands, CommandResult{Output: out, Err: runErr})
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 	}
 	return res, nil
 }

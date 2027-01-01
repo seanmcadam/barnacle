@@ -103,6 +103,9 @@ type targetForm struct {
 	HostKey             string
 	From                string
 	SSHTimeout          string
+	SSHBanner           bool
+	SSHBannerTimeout    string
+	CollectFailAfter    string
 	WarnAck             bool
 	SMART               bool
 	SmartInterval       string
@@ -278,6 +281,7 @@ func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 		Parents:       parentOptions(cfg, "", ""),
 		Interfaces:    ifaceForms(nil),
 		Profile:       config.ProfileLinux,
+		SSHBanner:     true,
 		CheckForm:     checkForm{Kind: config.KindDNS},
 	}
 	if name == "" {
@@ -329,6 +333,11 @@ func targetFormFrom(cfg config.Config, name, checkName string) targetForm {
 			form.HostKey = target.SSH.HostKey
 			form.From = target.SSH.From
 			form.SSHTimeout = target.SSH.Timeout
+			form.SSHBanner = target.SSH.BannerOn()
+			form.SSHBannerTimeout = target.SSH.BannerTimeout
+			if target.CollectFailAfter > 0 {
+				form.CollectFailAfter = strconv.Itoa(target.CollectFailAfter)
+			}
 			form.WarnAck = target.SSH.WarnAck
 			if target.SSH.SMART != nil {
 				form.SMART = target.SSH.SMART.Enabled

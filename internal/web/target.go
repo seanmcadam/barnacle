@@ -58,6 +58,8 @@ type targetView struct {
 	Next           string
 	Disabled       bool
 	ToggleHref     string
+	CollectError   string
+	CollectSince   string
 }
 
 type capabilityView struct {
@@ -201,6 +203,14 @@ func (s *Server) loadTarget(r *http.Request, target config.Target) (targetView, 
 		ScanHref:       scanHref(scanRef(scanKey, target)),
 		Disabled:       target.Disabled,
 		ToggleHref:     viewLight.ToggleHref,
+	}
+	if target.SSH != nil && key != "" {
+		errText, sinceText, err := s.collectFailureText(ctx, target, key)
+		if err != nil {
+			return targetView{}, err
+		}
+		view.CollectError = errText
+		view.CollectSince = sinceText
 	}
 	if held, ok := s.scans.get(scanKey); ok {
 		report := held.report
@@ -567,6 +577,50 @@ func (s *Server) configuredTarget(ref string) (config.Target, bool) {
 		}
 	}
 	return config.Target{}, false
+}
+
+func (s *Server) collectFailureText(ctx context.Context, target config.Target, key string) (string, string, error) {
+	notes := []struct {
+		kind  string
+		label string
+	}{
+		{model.BlobSSHCollect, "SSH"},
+		{model.BlobSMARTCollect, "SMART"},
+		{model.BlobSSHBanner, "SSH banner"},
+	}
+	var parts []string
+	var since time.Time
+	for _, item := range notes {
+		if item.kind == model.BlobSMARTCollect && (target.SSH.SMART == nil || !target.SSH.SMART.Enabled) {
+			continue
+		}
+		if item.kind == model.BlobSSHBanner && !target.SSH.BannerOn() {
+			continue
+		}
+		note, ok, err := s.collectNote(ctx, key, item.kind)
+		if err != nil {
+			return "", "", err
+		}
+		if !ok || strings.TrimSpace(note.Error) == "" {
+			continue
+		}
+		parts = append(parts, strings.TrimSpace(note.Error))
+		if since.IsZero() || (!note.Since.IsZero() && note.Since.Before(since)) {
+			since = note.Since
+		}
+	}
+	if len(parts) == 0 {
+		return "", "", nil
+	}
+	when := ""
+	if !since.IsZero() {
+		formatted, err := s.stamp(since)
+		if err != nil {
+			return "", "", err
+		}
+		when = formatted
+	}
+	return strings.Join(parts, "; "), when, nil
 }
 
 func findConfiguredTarget(cfg config.Config, ref string) (config.Target, bool) {

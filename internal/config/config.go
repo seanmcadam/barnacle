@@ -80,6 +80,11 @@ const (
 	DefaultDownAfter = 3
 	// DefaultUpAfter is M, consecutive successes before a target is up.
 	DefaultUpAfter = 2
+	// DefaultCollectFailAfter is N, consecutive SSH or SMART collector
+	// failures before a reachable target's light turns yellow.
+	DefaultCollectFailAfter = 3
+	// DefaultSSHBannerTimeout is the SSH banner liveness budget.
+	DefaultSSHBannerTimeout = "5s"
 
 	// DisplayStatus is a bingo tile and not a home graph. It is the default.
 	DisplayStatus = "status"
@@ -334,26 +339,30 @@ type Ping struct {
 // Checks are the DNS and HTTP probes collected on this address.
 // SSH is agentless collection for this PC. Nil means the target is not
 // an SSH monitor. When ping runs, it stays the liveness check for SNMP
-// and SSH. HTTP and DNS checks are separate collectors and are not
-// gated by that ping.
+// and SSH collection. An SSH banner check, on by default when SSH is
+// configured, is a second liveness check. HTTP and DNS checks are
+// separate collectors and are not gated by ping.
+// CollectFailAfter is N consecutive SSH or SMART collector failures
+// before a reachable target's light turns yellow. Zero means the default.
 type Target struct {
-	Name          string     `json:"name,omitempty"`
-	Address       string     `json:"address"`
-	DependsOn     string     `json:"dependsOn,omitempty"`
-	Display       string     `json:"display"`
-	DownAfter     int        `json:"downAfter"`
-	UpAfter       int        `json:"upAfter"`
-	Latency       *Threshold `json:"latency,omitempty"`
-	Loss          *Threshold `json:"loss,omitempty"`
-	Unreachable   *Threshold `json:"unreachable,omitempty"`
-	UplinkMetrics []string   `json:"uplinkMetrics"`
-	SNMP          *SNMP      `json:"snmp,omitempty"`
-	SSH           *SSH       `json:"ssh,omitempty"`
-	Ping          *bool      `json:"ping,omitempty"`
-	Disabled      bool       `json:"disabled,omitempty"`
-	HomeUplink    *bool      `json:"homeUplink,omitempty"`
-	HomeBandwidth *bool      `json:"homeBandwidth,omitempty"`
-	Checks        []Check    `json:"checks,omitempty"`
+	Name             string     `json:"name,omitempty"`
+	Address          string     `json:"address"`
+	DependsOn        string     `json:"dependsOn,omitempty"`
+	Display          string     `json:"display"`
+	DownAfter        int        `json:"downAfter"`
+	UpAfter          int        `json:"upAfter"`
+	CollectFailAfter int        `json:"collectFailAfter,omitempty"`
+	Latency          *Threshold `json:"latency,omitempty"`
+	Loss             *Threshold `json:"loss,omitempty"`
+	Unreachable      *Threshold `json:"unreachable,omitempty"`
+	UplinkMetrics    []string   `json:"uplinkMetrics"`
+	SNMP             *SNMP      `json:"snmp,omitempty"`
+	SSH              *SSH       `json:"ssh,omitempty"`
+	Ping             *bool      `json:"ping,omitempty"`
+	Disabled         bool       `json:"disabled,omitempty"`
+	HomeUplink       *bool      `json:"homeUplink,omitempty"`
+	HomeBandwidth    *bool      `json:"homeBandwidth,omitempty"`
+	Checks           []Check    `json:"checks,omitempty"`
 }
 
 // ScheduleName is the name used for URLs, the scheduler, and logs.
@@ -442,16 +451,26 @@ type SNMP struct {
 // HostKey is the pinned SHA256 fingerprint. Empty until preflight pins it.
 // WarnAck records that the operator accepted preflight warnings such as a
 // root login. From is an optional authorized_keys from= restriction.
+// Banner nil or true runs the SSH banner liveness check. False opts out.
+// BannerTimeout is that check's budget. Empty means DefaultSSHBannerTimeout.
 type SSH struct {
-	User    string `json:"user"`
-	Port    int    `json:"port"`
-	KeyID   string `json:"keyId"`
-	Profile string `json:"profile"`
-	HostKey string `json:"hostKey"`
-	Timeout string `json:"timeout"`
-	From    string `json:"from,omitempty"`
-	WarnAck bool   `json:"warnAck"`
-	SMART   *SMART `json:"smart,omitempty"`
+	User          string `json:"user"`
+	Port          int    `json:"port"`
+	KeyID         string `json:"keyId"`
+	Profile       string `json:"profile"`
+	HostKey       string `json:"hostKey"`
+	Timeout       string `json:"timeout"`
+	From          string `json:"from,omitempty"`
+	WarnAck       bool   `json:"warnAck"`
+	Banner        *bool  `json:"banner,omitempty"`
+	BannerTimeout string `json:"bannerTimeout,omitempty"`
+	SMART         *SMART `json:"smart,omitempty"`
+}
+
+// BannerOn reports whether the SSH banner liveness check runs.
+// A missing flag means on, which is every existing SSH monitor.
+func (s SSH) BannerOn() bool {
+	return s.Banner == nil || *s.Banner
 }
 
 // SMART is disk health over the same SSH login (requirement 5.5.1).
@@ -1053,6 +1072,7 @@ func cloneSSH(s *SSH) *SSH {
 		return nil
 	}
 	cp := *s
+	cp.Banner = clonePtr(s.Banner)
 	cp.SMART = cloneSMART(s.SMART)
 	return &cp
 }
