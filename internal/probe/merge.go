@@ -156,7 +156,7 @@ func checkAlreadyPresent(cfg *config.Config, check config.Check) bool {
 
 func uniqueCheckName(cfg *config.Config, want string) string {
 	want = strings.TrimSpace(want)
-	if want == "" {
+	if want == "" || !validCheckName(want) {
 		want = "check"
 	}
 	used := usedMonitorNames(cfg)

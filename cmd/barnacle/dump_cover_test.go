@@ -250,6 +250,7 @@ type dumpFailStore struct {
 	scanLogs    error
 	scanTraps   error
 	latest      error
+	latestSNMP  error
 	meta        error
 }
 
@@ -289,6 +290,9 @@ func (s dumpFailStore) ScanTraps(ctx context.Context, start, end time.Time, fn f
 }
 
 func (s dumpFailStore) LatestSample(ctx context.Context, series model.Series, end time.Time) (model.Sample, bool, error) {
+	if s.latestSNMP != nil && series.Name == model.MetricSNMPOK {
+		return model.Sample{}, false, s.latestSNMP
+	}
 	if s.latest != nil {
 		return model.Sample{}, false, s.latest
 	}
