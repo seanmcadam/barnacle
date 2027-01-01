@@ -7,8 +7,8 @@
 #   CGO_ENABLED=1 go test -race -covermode=atomic -coverpkg=./... \
 #     -coverprofile=coverage.out ./...
 # then print go tool cover -func and a per-package table.
-# Host Go is used when it is on PATH. Otherwise the golang image for the
-# go line in go.mod runs the same commands.
+# Host Go is used when it matches the go line in go.mod. Otherwise the
+# golang image for that version runs the same commands.
 #
 # --report reads an existing coverage.out and prints the tables. It does
 # not run tests. --markdown writes GitHub-flavored Markdown. When
@@ -16,8 +16,10 @@
 #
 # Packages with no statements (internal/auth, internal/notify,
 # internal/storage) are listed as n/a. Generated
-# internal/collect/starlink/devicepb is included. There is no percentage
-# gate.
+# internal/collect/starlink/devicepb is included.
+#
+# After the tables, the total from go tool cover -func is compared with
+# COVERAGE_MIN (default 88.0). Coverage below that floor exits non-zero.
 
 set -eu
 
@@ -38,6 +40,9 @@ Usage: scripts/coverage.sh [--report] [--markdown]
                write coverage.out, print function and package tables
   --report     print tables from an existing coverage.out
   --markdown   print GitHub Markdown (also appended to GITHUB_STEP_SUMMARY)
+
+Environment:
+  COVERAGE_MIN  minimum total coverage percent (default 88.0)
 EOF
       exit 0
       ;;
@@ -56,8 +61,15 @@ go_version() {
   awk '/^go [0-9]/ { print $2; exit }' "$ROOT/go.mod"
 }
 
+host_go_matches() {
+  command -v go >/dev/null 2>&1 || return 1
+  want=$(go_version)
+  got=$(GOTOOLCHAIN=local go env GOVERSION 2>/dev/null) || return 1
+  [ "$got" = "go${want}" ]
+}
+
 run_go() {
-  if command -v go >/dev/null 2>&1; then
+  if host_go_matches; then
     CGO_ENABLED=1 GOTOOLCHAIN=local "$@"
     return
   fi
@@ -91,11 +103,7 @@ run_go() {
 
 if [ "$report" = 0 ]; then
   run_go go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
-  if command -v go >/dev/null 2>&1; then
-    go tool cover -func=coverage.out
-  elif command -v docker >/dev/null 2>&1; then
-    run_go go tool cover -func=coverage.out
-  fi
+  run_go go tool cover -func=coverage.out
 fi
 
 if [ ! -f coverage.out ]; then
@@ -239,3 +247,6 @@ if markdown and summary:
     with open(summary, "a") as out:
         out.write(text)
 PY
+
+coverage_min=${COVERAGE_MIN:-88.0}
+run_go go run ./scripts/covergate -profile coverage.out -min "$coverage_min"
