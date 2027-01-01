@@ -10,6 +10,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,4 +58,46 @@ func TestBannerOptOutLoads(t *testing.T) {
 	if cfg.Targets[0].SSH.BannerOn() {
 		t.Fatal("banner opt-out was ignored")
 	}
+}
+
+func TestBannerTimeoutAndCollectFailAfter(t *testing.T) {
+	base := `{
+  "targets": [{
+    "name": "core1",
+    "address": "172.18.3.17",
+    "collectFailAfter": %s,
+    "ssh": {
+      "user": "barnacle",
+      "keyId": "edge",
+      "profile": "linux",
+      "bannerTimeout": %s
+    }
+  }],
+  "keyStore": {"mode": "keystore", "keys": [{"id": "edge"}]}
+}`
+	ok, err := Unmarshal([]byte(sprintfConfig(base, "5", `"4s"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok.Targets[0].CollectFailAfter != 5 || ok.Targets[0].SSH.BannerTimeout != "4s" {
+		t.Fatalf("parsed %+v %+v", ok.Targets[0].CollectFailAfter, ok.Targets[0].SSH)
+	}
+	for _, tc := range []struct {
+		fail, timeout, want string
+	}{
+		{"101", `"5s"`, "collectFailAfter"},
+		{"-1", `"5s"`, "collectFailAfter"},
+		{"3", `"50ms"`, "bannerTimeout"},
+		{"3", `"2m"`, "bannerTimeout"},
+		{"3", `"nope"`, "bannerTimeout"},
+	} {
+		_, err := Unmarshal([]byte(sprintfConfig(base, tc.fail, tc.timeout)))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("fail %s timeout %s: %v", tc.fail, tc.timeout, err)
+		}
+	}
+}
+
+func sprintfConfig(base, fail, timeout string) string {
+	return strings.Replace(strings.Replace(base, "%s", fail, 1), "%s", timeout, 1)
 }

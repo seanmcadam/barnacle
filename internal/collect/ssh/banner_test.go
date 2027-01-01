@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -148,6 +149,156 @@ func TestProbeBanner(t *testing.T) {
 		}
 	})
 }
+
+func TestBannerEdges(t *testing.T) {
+	t.Run("ssh banner: missing name or address is rejected", func(t *testing.T) {
+		if _, err := ssh.NewBanner(ssh.BannerOptions{Address: "127.0.0.1"}); err == nil {
+			t.Fatal("missing name accepted")
+		}
+		if _, err := ssh.NewBanner(ssh.BannerOptions{Name: "core1"}); err == nil {
+			t.Fatal("missing address accepted")
+		}
+	})
+
+	t.Run("ssh banner: defaults probe a live banner", func(t *testing.T) {
+		ln := listenBanner(t, func(conn net.Conn) {
+			_, _ = io.WriteString(conn, "SSH-2.0-ok\r\n")
+		})
+		col, err := ssh.NewBanner(ssh.BannerOptions{Name: "core1", Address: "127.0.0.1", Port: ln.port})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if col.Name() != "core1" || col.Identity() != "127.0.0.1" {
+			t.Fatalf("name %q identity %q", col.Name(), col.Identity())
+		}
+		res, err := col.Collect(context.Background())
+		if err != nil || !res.Success {
+			t.Fatalf("default collect %v %+v", err, res)
+		}
+		if err := ssh.ProbeBanner(context.Background(), "127.0.0.1", ln.port, 0); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("ssh banner: a cancelled collect stores nothing", func(t *testing.T) {
+		col, err := ssh.NewBanner(ssh.BannerOptions{Name: "core1", Address: "127.0.0.1", Port: 22, Timeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := col.Collect(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("collect %v", err)
+		}
+		if err := ssh.ProbeBanner(ctx, "127.0.0.1", 22, time.Second); !errors.Is(err, context.Canceled) {
+			t.Fatalf("probe %v", err)
+		}
+	})
+
+	t.Run("ssh banner: an unresolved host is a liveness failure", func(t *testing.T) {
+		col, err := ssh.NewBanner(ssh.BannerOptions{Name: "core1", Address: "[]", Port: 22, Timeout: 200 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := col.Collect(context.Background())
+		if err != nil || res.Success || res.Problem == nil {
+			t.Fatalf("unresolved %v %+v", err, res)
+		}
+	})
+
+	t.Run("ssh banner: cancellation during the probe stores nothing", func(t *testing.T) {
+		ln := listenBanner(t, func(conn net.Conn) {
+			time.Sleep(time.Second)
+		})
+		col, err := ssh.NewBanner(ssh.BannerOptions{Name: "core1", Address: "127.0.0.1", Port: ln.port, Timeout: 2 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := col.Collect(ctx)
+			done <- err
+		}()
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("collect %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("cancelled collect did not return")
+		}
+	})
+
+	t.Run("ssh banner: a banner without a newline still counts", func(t *testing.T) {
+		ln := listenBanner(t, func(conn net.Conn) {
+			_, _ = io.WriteString(conn, "SSH-2.0-noline")
+		})
+		if err := ssh.ProbeBanner(context.Background(), "127.0.0.1", ln.port, time.Second); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("ssh banner: comment lines before the banner are ignored", func(t *testing.T) {
+		ln := listenBanner(t, func(conn net.Conn) {
+			_, _ = io.WriteString(conn, "hello\r\nSSH-2.0-ok\r\n")
+		})
+		if err := ssh.ProbeBanner(context.Background(), "127.0.0.1", ln.port, time.Second); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("ssh banner: an oversized line is invalid", func(t *testing.T) {
+		ln := listenBanner(t, func(conn net.Conn) {
+			_, _ = io.WriteString(conn, strings.Repeat("x", 300)+"\r\n")
+		})
+		err := ssh.ProbeBanner(context.Background(), "127.0.0.1", ln.port, time.Second)
+		if err == nil || ssh.BannerReason(err) != ssh.BannerInvalid {
+			t.Fatalf("oversize %v reason %q", err, ssh.BannerReason(err))
+		}
+	})
+
+	t.Run("ssh banner: too many preamble lines are invalid", func(t *testing.T) {
+		ln := listenBanner(t, func(conn net.Conn) {
+			for i := 0; i < 20; i++ {
+				_, _ = io.WriteString(conn, "noise\r\n")
+			}
+		})
+		err := ssh.ProbeBanner(context.Background(), "127.0.0.1", ln.port, time.Second)
+		if err == nil || ssh.BannerReason(err) != ssh.BannerInvalid {
+			t.Fatalf("preamble %v reason %q", err, ssh.BannerReason(err))
+		}
+	})
+
+	t.Run("ssh banner: reasons cover timeout, reset, refused, invalid, and other errors", func(t *testing.T) {
+		if ssh.BannerReason(nil) != "" {
+			t.Fatal("nil reason")
+		}
+		if ssh.BannerReason(timeoutError{}) != ssh.BannerTimeout {
+			t.Fatal("net timeout")
+		}
+		cases := map[string]string{
+			"i/o timeout":        ssh.BannerTimeout,
+			"connection reset":   ssh.BannerReset,
+			"connection refused": ssh.BannerRefused,
+			"ssh banner invalid": ssh.BannerInvalid,
+			"something else":     "ssh banner: something else",
+		}
+		for msg, want := range cases {
+			if got := ssh.BannerReason(errors.New(msg)); got != want {
+				t.Fatalf("%q: %q want %q", msg, got, want)
+			}
+		}
+	})
+}
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "deadline" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return false }
 
 func TestBannerCollect(t *testing.T) {
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)

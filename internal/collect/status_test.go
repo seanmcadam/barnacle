@@ -39,4 +39,9 @@ func TestAttachCollect(t *testing.T) {
 	if ok.Samples[len(ok.Samples)-1].Value != 1 || !since.IsZero() {
 		t.Fatalf("recovery %+v since %s", ok.Samples, since)
 	}
+	plain := Result{Success: true, Problem: errors.New("ssh: reset")}
+	got := AttachCollect(plain, "", model.MetricSSHOK, model.BlobSSHCollect, now, &since)
+	if len(got.Samples) != 0 || len(got.Blobs) != 0 {
+		t.Fatalf("empty identity wrote %+v", got)
+	}
 }
