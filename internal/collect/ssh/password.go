@@ -102,6 +102,9 @@ func (ClientPassword) Run(ctx context.Context, dial PasswordDial, commands []Com
 			runErr = fmt.Errorf("%s", scrub(runErr.Error(), dial.Password))
 		}
 		res.Commands = append(res.Commands, CommandResult{Output: scrubBytes(out, dial.Password), Err: runErr})
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 	}
 	return res, nil
 }
