@@ -72,6 +72,9 @@ func (s *Server) checkOutboundTarget(ctx context.Context, host string, port int,
 	if err != nil {
 		return err
 	}
+	if len(ips) == 0 {
+		return fmt.Errorf("%w: %s", errOutboundHost, host)
+	}
 	cfg := s.config()
 	for _, ip := range ips {
 		if blockedMetadata(ip) {
@@ -117,23 +120,18 @@ func (s *Server) outboundIPs(ctx context.Context, host string) ([]net.IP, error)
 		if err != nil {
 			return nil, err
 		}
+		if strings.TrimSpace(got) == "" {
+			return nil, nil
+		}
 		ip := net.ParseIP(got)
 		if ip == nil {
 			return nil, fmt.Errorf("%w: %s", errOutboundHost, host)
 		}
 		return []net.IP{ip}, nil
 	}
-	// Tests inject a fake probe transport and must not need live DNS
-	// for hostnames such as switch250. Production leaves Transport nil.
-	if s.transport != nil {
-		return nil, nil
-	}
 	addrs, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
 		return nil, err
-	}
-	if len(addrs) == 0 {
-		return nil, fmt.Errorf("%w: %s", errOutboundHost, host)
 	}
 	return addrs, nil
 }
