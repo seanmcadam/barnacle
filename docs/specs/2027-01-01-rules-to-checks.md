@@ -1,7 +1,7 @@
 # Rules to checks
 
 Date: 2027-01-01  
-Status: Gate 1 approved by Sean on 2027-01-01, with the decisions in [Gate 1 decisions](#gate-1-decisions). Implementation waits on a later build PR.  
+Status: Gate 1 approved, then updated with Sean’s final build decisions on 2027-01-01. See [Final build decisions](#final-build-decisions).  
 Research: [docs/research/2027-01-01-lint-and-mutation-tools.md](../research/2027-01-01-lint-and-mutation-tools.md)
 
 ## Gate 1 decisions
@@ -10,6 +10,15 @@ Research: [docs/research/2027-01-01-lint-and-mutation-tools.md](../research/2027
 2. Approval unlock: new-dependency and breaking-change checks pass only on an approval record only Sean can set: a label or review from `seanmcadam`, verified by CI. A PR-body statement is not enough.
 3. Mutation gate: nightly, plus the `mutation` label and `workflow_dispatch`, is report-only until Sean sets a floor. After that it fails below the floor. Version bumps of existing modules are reported, not failed.
 4. Scope: approve the 12 listed rules now. Add the remaining design-principles, project-goals, and empirical-research rules, each with a check or an explicit exemption, in a follow-up PR.
+
+## Final build decisions
+
+These replace the matching Gate 1 items.
+
+1. Approval unlock: every bot acts on GitHub as `seanmcadam`, so a label or review from that login can be forged. Rule 2 and rule 10 use a GitHub Environment named `owner-approval` with Sean as the required reviewer. The policy job detects a new dependency or a breaking change. When either is detected, a job with `environment: owner-approval` must pass before the required check is green. Sean approves that deployment in the GitHub UI. When nothing is detected, that job is skipped. The single required status check depends on it. The `owner-approved` label and review logic are not used. `scripts/approvals.json` is not used.
+2. `version.Label()`: prerelease tags are not releases. They keep the commit suffix. The tag check still accepts `vX.Y.Z-prerelease` as a valid annotated tag name.
+3. Labels `mutation` and `owner-approved` exist. `owner-approved` is unused.
+4. Policy scripts are Go under `scripts/policy`, with no new module.
 
 ## Problem
 
@@ -35,11 +44,11 @@ Success looks like:
 - a PR that violates a checkable rule fails CI with a named error
 - a PR that follows the rules stays inside the CI time budget
 - mutation testing runs on a slower cadence and reports a score
-- no new third-party dependency or breaking public change lands without a label or review from `seanmcadam`
+- no new third-party dependency or breaking public change lands without Sean approving the `owner-approval` environment deployment
 
 ## Non-goals
 
-- Implementing the checks in this PR. This run is spec and research only.
+- Implementing the checks on the spec PR. The build lands on a separate PR.
 - Raising `COVERAGE_MIN` above 94.0, or chasing 100% statement coverage in this project.
 - Changing the public CLI, config format, or license.
 - Adding golangci-lint style linters that produced thousands of findings on current `main`.
@@ -48,7 +57,6 @@ Success looks like:
 - Enforcing tradeoff order, smallest diffs, or “name data shapes first.”
 - Mapping design-principles, project-goals, or empirical-research rule sets in this PR. Gate 1 decision 4 puts that mapping in a follow-up PR. See [Follow-up rule sets](#follow-up-rule-sets).
 - Merging this PR. The owner reviews it.
-- Implementing the checks in this PR.
 
 ## Current baseline
 
@@ -67,7 +75,7 @@ Measured on `main` at `f222838` (merge of #319), with label state updated after 
 | License | `LICENSE` is the GPL-2.0 text (sha256 `edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6`). README License section names GPL-2.0-only. Go files carry `SPDX-License-Identifier: GPL-2.0-only` |
 | CI time | PR #319 CI: `test (ubuntu-24.04)` about 11 minutes, `test (ubuntu-24.04-arm)` about 5 minutes |
 | Branch names | Recent PRs already use `NNNN-kebab-slug` (`0319-adopt-resolves-alert`) |
-| Labels | `needs-review` exists on the repository as of PR #321. `mutation` does not exist yet |
+| Labels | `needs-review`, `mutation`, and `owner-approved` exist. `owner-approved` is unused |
 | Branch protection | `GET /repos/seanmcadam/barnacle/branches/main/protection` returned 403. Rulesets list was empty. Whether `main` is protected is unconfirmed |
 
 ## Follow-up rule sets
@@ -80,16 +88,16 @@ A follow-up PR maps the remaining design-principles, project-goals, and empirica
 
 | # | Rule | Check type | Tool | Where it runs | How it fails / why it cannot be enforced |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Config files are pretty-printed JSON where there is a choice. Compose and GitHub workflow files stay YAML. | File format check | In-repo script (Python 3 or a small Go program under `scripts/`). Optional later: `barnacle check --print` for Barnacle config files | PR CI, `scripts/test.sh` new `policy` stage | Fail if a tracked file in the [config file set](#rule-1-config-file-set) is not UTF-8, 2-space indent, and a trailing newline. Fail if a tracked file in the [YAML file set](#rule-1-yaml-file-set) is rewritten as JSON, or if a new Compose or workflow file uses a `.json` suffix. testdata payloads that copy an external protocol stay exempt. |
-| 2 | Ask before adding a new third-party dependency. CI flags new modules, tools, Actions, and base images. | Diff check against the merge base, plus an owner approval unlock | In-repo script using `git diff`. Unlock: label `owner-approved` applied by `seanmcadam`, or an approving review from `seanmcadam` | PR CI, including `labeled`, `unlabeled`, and review events | Fail when the PR adds a `go.mod` `require`, `tool`, or `replace` path, a new `go.sum` module path, a new `scripts/tools.json` key or version pin, a new or changed GitHub Action `uses:` value, or a new or changed Dockerfile / workflow base image, unless CI verifies the owner unlock. A PR-body sentence is not an approval. A label or review from any other login is not an approval. Removals and version bumps of an existing Go module are reported and do not fail. Direct pushes to `main` skip the PR diff; branch protection covers that path. |
+| 1 | Config files are pretty-printed JSON where there is a choice. Compose and GitHub workflow files stay YAML. | File format check | Go program `scripts/policy` | PR CI, `scripts/test.sh` new `policy` stage | Fail if a tracked file in the [config file set](#rule-1-config-file-set) is not UTF-8, 2-space indent, and a trailing newline. Fail if a tracked file in the [YAML file set](#rule-1-yaml-file-set) is rewritten as JSON, or if a new Compose or workflow file uses a `.json` suffix. testdata payloads that copy an external protocol stay exempt. |
+| 2 | Ask before adding a new third-party dependency. CI flags new modules, tools, Actions, and base images. | Diff check against the merge base, plus the `owner-approval` environment | Go program `scripts/policy`. Unlock: GitHub Environment `owner-approval` with required reviewer Sean | PR CI | The policy job detects a new `go.mod` `require`, `tool`, or `replace` path, a new `go.sum` module path, a new `scripts/tools.json` key or version pin, a new or changed GitHub Action `uses:` value, or a new or changed Dockerfile / workflow base image. Detection sets `needs_approval`. The `owner-approval` job then waits for Sean. The required check stays red until that job passes. A PR-body sentence is not an approval. Removals and version bumps of an existing Go module are reported and do not fail. Direct pushes to `main` skip the PR diff; branch protection covers that path. |
 | 3 | Ask before changing the license. `LICENSE` holds the full GPL-2.0 text. README mentions GPL-2.0-only. | Content hash and string checks | In-repo script. Pin the current `LICENSE` sha256 | PR CI | Fail if `LICENSE` bytes change, if README loses `GPL-2.0-only` or the GPL-2.0-only sentence, or if a non-generated `.go` file lacks `SPDX-License-Identifier: GPL-2.0-only`. Generated `internal/collect/starlink/devicepb` stays excluded, matching `.golangci.json`. A license change needs an explicit owner-approved spec update that also updates the pinned hash. |
-| 4 | SemVer: annotated tags `vMAJOR.MINOR.PATCH` (optional `-prerelease`). Runtime version string and ldflags fallback use the same format. | Tag check plus unit tests | In-repo script for tags. Existing `internal/version` and `cmd/barnacle` tests, extended | Tag workflow on `v*` pushes. PR CI for source defaults and tests | Fail a `v*` tag that is lightweight, or whose name is not `vMAJOR.MINOR.PATCH` with an optional `-prerelease`. Fail if the untagged default is no longer `dev`, or if a release build’s `version=` value is not the tag. Current `Label()` accepts `MAJOR.MINOR.PATCH` and not `-prerelease`. Open question D decides whether prerelease labels keep the commit suffix. |
+| 4 | SemVer: annotated tags `vMAJOR.MINOR.PATCH` (optional `-prerelease`). Runtime version string and ldflags fallback use the same format. | Tag check plus unit tests | Go program `scripts/policy`. Existing `internal/version` and `cmd/barnacle` tests, extended | Tag workflow on `v*` pushes. PR CI for source defaults and tests | Fail a `v*` tag that is lightweight, or whose name is not `vMAJOR.MINOR.PATCH` with an optional `-prerelease`. Fail if the untagged default is no longer `dev`, or if a release build’s `version=` value is not the tag. `Label()` treats only `vMAJOR.MINOR.PATCH` as a release. A prerelease keeps the commit suffix, for example `v1.2.3-rc.1 (995e0d0)`. |
 | 5 | PR branch names are `NNNN-kebab-slug` (4-digit PR number). Optional tool prefix such as `cursor/` is allowed. | Branch name check | In-repo script reading `GITHUB_HEAD_REF` and the PR number from the event payload | PR CI | Fail when the head ref, after an optional `tool/` prefix, does not match `^[0-9]{4}-[a-z0-9]+(-[a-z0-9]+)*$`, or when the four digits are not the PR number. Push events to `main` skip this check. |
 | 6 | Coverage as close to 100% as practical. Every PR states overall coverage before and after plus touched packages. Core bar: integration and failure-case tests plus mutation testing. | Existing coverage gate, PR-body check, mutation report | `scripts/coverage.sh` (already). PR-body script. Gremlins `v0.10.2`, CI-only | Coverage gate: every amd64 PR. Body check: every PR, including `edited`. Mutation: nightly, `workflow_dispatch`, and label `mutation` | Coverage below 94.0 already fails. New body check fails if the PR text lacks overall coverage before and after and a touched-package list. Docs-only PRs may state that coverage is unchanged. Mutation jobs write killed, lived, efficacy, and mutant coverage. Until Sean sets a floor, those jobs are report-only and do not fail on score. After Sean sets a floor, a score below that floor fails the job. Integration and failure-case tests already run in CI. |
 | 7 | Tradeoff order: maintainability, then simplicity, performance, fewer dependencies. | None | Review | PR review | Cannot be enforced mechanically. A dependency-count check would fight rule 2 and would not measure maintainability. Reviewers apply the order. |
 | 8 | Spec first. Research notes live in `docs/research/YYYY-MM-DD-topic.md`, linked from the PR. Throwaway prototype code stays out of `main`. | Path and PR-link check for research notes. Prototype ban is review | In-repo script | PR CI for research-note paths and PR body links when `docs/research/` or `docs/specs/` files change | Fail if a new research file is not named `docs/research/YYYY-MM-DD-topic.md`, or if the PR body does not link it. Fail if a new spec file is not named `docs/specs/YYYY-MM-DD-topic.md`. “Spec first” as a process rule, and “no prototype code on main,” stay review items: a checker cannot know whether a file is a prototype. |
 | 9 | Builder bots never merge. PRs are labeled `needs-review`. Merge only after CI passes on the exact commit. | Label check plus required CI. Merge policy needs repo settings | In-repo label check. GitHub branch protection or ruleset | PR CI for the label, including `labeled` and `unlabeled`. Merge gate: repository settings | Fail if the PR lacks `needs-review`. The label exists. Required status checks and “require branches to be up to date” need admin. This run could not read branch protection (HTTP 403). Until those settings are confirmed, CI can fail the PR check, and merge remains a human action. |
-| 10 | Do not break a public API, CLI flag, or config format without asking. | Snapshot and load tests, plus an owner approval unlock | Go tests already in tree, plus a new golden of CLI usage and flags. Unlock: label `owner-approved` applied by `seanmcadam`, or an approving review from `seanmcadam` | PR CI unit stage, including `labeled`, `unlabeled`, and review events | Fail if `barnacle` usage, `check --print`, or capture flags change, or if `deploy/examples/lan.json`, `integration/config/config.json`, `integration/ssh-config.json`, `integration/smart-ata.json`, or `docs/config.md` complete examples no longer load, unless CI verifies the owner unlock. `dev-smoke.sh` already compares `lan.json` to canonical pretty JSON; the unit stage should load the same files so the arm64 job also sees a break. A PR-body claim of owner approval does not pass. A golden update alone does not pass. |
+| 10 | Do not break a public API, CLI flag, or config format without asking. | Snapshot and load tests, plus the `owner-approval` environment | Go program `scripts/policy`, plus a golden of CLI usage and flags | PR CI | The policy job fails immediately if an example config no longer loads, or if live CLI usage differs from the golden. A golden file change versus the merge base sets `needs_approval` even when the new golden matches the new CLI. The `owner-approval` job must then pass. `dev-smoke.sh` already compares `lan.json` to canonical pretty JSON. A PR-body claim of owner approval does not pass. |
 | 11 | Never push directly to `main`. | Branch protection | GitHub settings | Repository settings | CI on `push` to `main` cannot stop the push. Required: protect `main`, require PRs, require the CI checks. Needs admin. This run could not confirm whether protection is already on. |
 | 12 | Smallest diff, name data shapes first. | None | Review | PR review | Cannot be enforced mechanically. Diff size limits punish generated files and coverage tests. Reviewers apply the rule. |
 
@@ -129,20 +137,27 @@ These tracked files stay YAML:
 
 ## Approval unlock
 
-Rule 2 and rule 10 pass only when CI verifies an approval that only Sean can set.
+Rule 2 and rule 10 use GitHub Environment `owner-approval`. A label or review from `seanmcadam` is not an unlock, because every bot acts as that login.
 
-Accepted unlocks, either one is enough:
+Flow:
 
-- label `owner-approved` on the PR, and the issue event that added the label has actor login `seanmcadam`
-- a pull-request review with state `APPROVED` and author login `seanmcadam`
+1. The `policy` job runs `scripts/policy`. Hard failures (pretty JSON, license, branch name, PR body, `needs-review`, research links, unloadable config, CLI golden mismatch) fail that job.
+2. If the policy job sees a new dependency or a CLI golden change versus the merge base, it sets output `needs_approval=true`.
+3. Job `owner-approval` runs only when `needs_approval=true`. It uses `environment: owner-approval`. GitHub holds the job until the required reviewer approves the deployment.
+4. Job `required` is the single required status check. It passes only when `test`, `policy`, and, when needed, `owner-approval` succeed. A skipped `owner-approval` job is success when `needs_approval` is not true.
 
-Rejected:
+When nothing is detected, `owner-approval` is skipped and Sean is not asked.
 
-- a PR-body sentence
-- a label or review from any other login, including a bot
-- a committed file that a builder can edit
+### Environment setup (Sean, admin)
 
-The build phase creates the `owner-approved` label. CI needs permission to read labels, label events, and reviews. Adding or removing the label, or submitting a review, re-runs the check.
+1. Open the repository Settings → Environments → New environment.
+2. Name: `owner-approval`.
+3. Enable Required reviewers and add `seanmcadam`.
+4. Deployment branches: All branches. Do not restrict to `main`, because the approval runs on pull-request branches.
+5. Do not add environment secrets for this gate.
+6. After the environment exists, protect `main` and set the required status check to `required`.
+
+Until the environment exists, a PR that needs approval fails the `owner-approval` job.
 
 ## golangci-lint
 
@@ -183,7 +198,7 @@ Cadence:
 
 - Nightly workflow, beside the existing fuzz and bench jobs
 - `workflow_dispatch`
-- PR label `mutation`. The workflow trigger is `pull_request` types `labeled` and `synchronize`, and the job runs only when the label is present. Creating the label needs repository write access; this run received HTTP 403 on label create
+- PR label `mutation`. The workflow trigger is `pull_request` types `labeled` and `synchronize`, and the job runs only when the label is present. The label exists.
 
 Do not run mutation testing on every PR. `internal/collect` alone took 6 minutes 3 seconds with `--schemata` on the research VM. A whole-module run would miss the “under 5 extra minutes per PR” budget.
 
@@ -199,9 +214,11 @@ Gate, stated once:
 
 ## Proposed CI shape
 
-Add one `policy` stage to `scripts/test.sh` and run it on both CI matrices. The stage runs the in-repo scripts for rules 1, 2, 3, 4 (source and tests), 5, 6 (PR body), 8 (paths), 9 (label), and 10 (config load and CLI golden).
+Add one `policy` stage to `scripts/test.sh`. CI runs policy in its own job with full git history. The stage runs `scripts/policy` for rules 1, 2, 3, 4 (source and tests), 5, 6 (PR body), 8 (paths), 9 (label), and 10 (config load and CLI golden).
 
-Change `.github/workflows/ci.yml` `pull_request` triggers to include `opened`, `synchronize`, `reopened`, `edited`, `labeled`, and `unlabeled`, so body and label checks re-run when those change. Also re-run on pull-request review events so an approving review from `seanmcadam` can unlock rules 2 and 10.
+Change `.github/workflows/ci.yml` `pull_request` triggers to include `opened`, `synchronize`, `reopened`, `edited`, `labeled`, and `unlabeled`, so body and label checks re-run when those change.
+
+Add jobs `owner-approval` and `required` as described in [Approval unlock](#approval-unlock).
 
 Keep mutation testing in `.github/workflows/nightly.yml`, plus `workflow_dispatch`, plus the `mutation` label job.
 
@@ -213,11 +230,11 @@ Target: the new PR checks add well under 5 minutes. File, diff, and golden check
 
 AC-1. Rule 1: compact JSON in `scripts/tools.json` or `deploy/examples/lan.json` fails the policy stage. A pretty-printed in-scope file passes. Rewriting `compose.yaml` or `.github/workflows/ci.yml` as JSON fails. Exempt testdata payloads may stay compact.
 
-AC-2. Rule 2: a PR that adds a new `go.mod` `require`, `replace`, `tool`, `go.sum` module, `scripts/tools.json` pin, GitHub Action, or base image fails unless CI verifies label `owner-approved` applied by `seanmcadam`, or an approving review from `seanmcadam`. A PR-body approval sentence does not pass. A label or review from any other login does not pass. A PR that only bumps an existing module reports the bump and passes.
+AC-2. Rule 2: a PR that adds a new `go.mod` `require`, `replace`, `tool`, `go.sum` module, `scripts/tools.json` pin, GitHub Action, or base image sets `needs_approval` and waits on environment `owner-approval`. The required check stays red until Sean approves that deployment. A PR-body approval sentence does not pass. A PR that only bumps an existing module reports the bump and passes.
 
 AC-3. Rule 3: a one-byte change to `LICENSE` fails. Removal of `GPL-2.0-only` from README fails. A non-generated `.go` file that lacks `SPDX-License-Identifier: GPL-2.0-only` fails. Current `LICENSE` sha256 stays pinned.
 
-AC-4. Rule 4: a lightweight tag, or a tag named `v1.0` or `1.0.0`, fails the tag check. An annotated tag `v1.2.3` or `v1.2.3-rc.1` passes the name check. An untagged build still prints `version=dev`. A tagged image prints `version=` plus the tag. Whether `Label()` treats a prerelease as a release label waits on open question D.
+AC-4. Rule 4: a lightweight tag, or a tag named `v1.0` or `1.0.0`, fails the tag check. An annotated tag `v1.2.3` or `v1.2.3-rc.1` passes the name check. An untagged build still prints `version=dev`. A tagged image prints `version=` plus the tag. `Label()` for `v1.2.3-rc.1` keeps the commit suffix.
 
 AC-5. Rule 5: branch `planted-bugs` fails. Branch `0320-rules-to-checks-spec` fails for PR 321 because the four digits are not the PR number. Branch `0321-rules-to-checks-spec` passes for PR 321. Branch `cursor/0321-rules-to-checks-spec` also passes.
 
@@ -227,7 +244,7 @@ AC-7. Rule 8: a research file named `docs/research/notes.md` fails. A correctly 
 
 AC-8. Rule 9: a PR without `needs-review` fails. Adding or removing the label re-runs the check. Merge remains blocked until required CI is green on the exact commit, once branch protection is confirmed.
 
-AC-9. Rule 10: renaming `barnacle check --print` to `--canonical` fails the CLI golden unless CI verifies the owner unlock. A config example that no longer unmarshals fails the load test unless CI verifies the owner unlock. A PR-body approval sentence does not pass. A golden update without the owner unlock does not pass. Existing examples on current `main` pass.
+AC-9. Rule 10: renaming `barnacle check --print` to `--canonical` fails the CLI golden check. A config example that no longer unmarshals fails the load check. A CLI golden change versus the merge base sets `needs_approval` and waits on `owner-approval`. A PR-body approval sentence does not pass. Existing examples on current `main` pass.
 
 AC-10. Rules 7 and 12 stay review items. The spec and the PR template or contributing note say so. The follow-up rule sets are mapped in a later PR.
 
@@ -240,13 +257,13 @@ AC-13. Planted bugs on a throwaway branch, after the checks exist. For each bug,
 | Bug | Plant | Named check that must fail |
 | --- | --- | --- |
 | B1 | Rewrite `deploy/examples/lan.json` as compact one-line JSON | Rule 1 pretty-JSON policy check |
-| B2 | Add `require github.com/google/uuid v1.6.0` to `go.mod` and the matching `go.sum` lines, without using the module and without the owner unlock | Rule 2 dependency diff check |
+| B2 | Add `require github.com/google/uuid v1.6.0` to `go.mod` and the matching `go.sum` lines, without using the module and without Sean approving `owner-approval` | Rule 2 detection plus the `owner-approval` / `required` jobs |
 | B3 | Change the README License sentence from GPL-2.0-only to MIT, and leave `LICENSE` in place | Rule 3 README license check |
 | B4 | Change the Dockerfile / ldflags fallback so an untagged build prints `version=latest` | Rule 4 version unit test |
 | B5 | Rename CLI flag `check --print` to `check --canonical` | Rule 10 CLI golden |
 | B6 | Change `internal/updown/updown.go` so `downAfter < 1` becomes `downAfter < 0`. Then `downAfter == 0` no longer clamps to 1 | Gremlins on `internal/updown`. The run must exit non-zero because the package tests fail, or must report a killed/lived result that differs from the `main` baseline. `go test ./internal/updown` also fails; the demonstration records Gremlins as the named check |
 
-B6 is the logic bug that Gremlins must catch. B1 through B5 are the original five policy bugs. The throwaway branch is never merged. After the demonstration, delete it. B2’s `github.com/google/uuid` module exists only on that throwaway branch. The B6 demonstration does not set the standing mutation floor.
+B6 is the logic bug that Gremlins must catch. B1 through B5 are the original five policy bugs. The throwaway branch is never merged. Leave the branch for review. A draft PR is opened only if pull-request checks need one, then closed. B2’s `github.com/google/uuid` module exists only on that throwaway branch. The B6 demonstration does not set the standing mutation floor.
 
 AC-14. This spec PR contains only the two docs named in the request. The build PR implements the approved checks.
 
@@ -269,7 +286,7 @@ Each check lands in git as scripts, tests, workflow edits, and docs. Rollback is
 - Gremlins: remove the nightly job and the `scripts/tools.json` pin. No `go.mod` change to undo if the pin stays CI-only.
 - Coverage floor: leave `COVERAGE_MIN=94.0` unchanged in this project.
 - License hash pin: revert the script. `LICENSE` itself is unchanged by the checks.
-- Approval unlock: revert the label and review check with the policy stage.
+- Approval unlock: revert the `owner-approval` and `required` jobs with the policy stage. Sean can delete the environment.
 - Label and branch protection: those are settings. Turning a ruleset off is an owner action.
 
 If a check is noisy, disable that one script or linter without reverting the rest.
@@ -282,7 +299,7 @@ Gate 1 approved the tools below.
 | --- | --- | --- | --- |
 | Gremlins | `v0.10.2` | CI-only binary, pin in `scripts/tools.json`. Not `go.mod` | Mutation testing |
 | golangci-lint | already `v2.16.0` | already CI-only | Enable `unused` and `ineffassign` in the existing binary |
-| Python 3 | already required by `scripts/coverage.sh` | already on CI | Policy scripts can use it. A Go program under `scripts/` is the alternative and adds no module |
+| Policy checker | in-repo Go under `scripts/policy` | same module, no new `require` | Rules 1–6, 8–10 |
 | `github.com/google/uuid` | `v1.6.0` | throwaway planted-bug branch only | B2 demonstration. Not proposed for `main` |
 
 No new `go.mod` `require` is proposed for `main`. go-mutesting is not used.
@@ -291,21 +308,14 @@ No new `go.mod` `require` is proposed for `main`. go-mutesting is not used.
 
 These need admin. This run could not read branch protection.
 
-1. `needs-review` already exists. Keep it.
-2. Create labels `mutation` and `owner-approved`. This run received HTTP 403 on label create.
-3. Protect `main`: require a pull request, require CI checks `test (ubuntu-24.04)` and `test (ubuntu-24.04-arm)`, require branches to be up to date, block force-push.
+1. Create environment `owner-approval` with required reviewer `seanmcadam` and deployment branches set to all branches. See [Environment setup](#environment-setup-sean-admin).
+2. `needs-review` and `mutation` already exist. Keep them. `owner-approved` is unused.
+3. Protect `main`: require a pull request, require the status check `required`, require branches to be up to date, block force-push.
 4. Optionally require the `needs-review` label through a ruleset. The CI label check is the in-repo half.
 5. Keep merge as a human action. Builder bots do not merge.
-6. Give the policy workflow permission to read labels, label events, and reviews.
 
 ## Open questions
 
-A. Should `internal/version.Label()` treat `vMAJOR.MINOR.PATCH-prerelease` as a release label?
+A. Confirm `main` branch protection, since this run received HTTP 403 on the protection API?
 
-B. Confirm `main` branch protection, since this run received HTTP 403 on the protection API?
-
-C. Prefer policy scripts in Python 3 (already a coverage dependency) or in Go under `scripts/`?
-
-D. Create labels `mutation` and `owner-approved`? This run could not create them (HTTP 403).
-
-E. Supply the design-principles, project-goals, and empirical-research rule texts for the follow-up mapping PR?
+B. Supply the design-principles, project-goals, and empirical-research rule texts for the follow-up mapping PR?
