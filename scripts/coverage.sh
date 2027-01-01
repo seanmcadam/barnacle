@@ -7,8 +7,8 @@
 #   CGO_ENABLED=1 go test -race -covermode=atomic -coverpkg=./... \
 #     -coverprofile=coverage.out ./...
 # then print go tool cover -func and a per-package table.
-# Host Go is used when it is on PATH. Otherwise the golang image for the
-# go line in go.mod runs the same commands.
+# Host Go is used when it matches the go line in go.mod. Otherwise the
+# golang image for that version runs the same commands.
 #
 # --report reads an existing coverage.out and prints the tables. It does
 # not run tests. --markdown writes GitHub-flavored Markdown. When
@@ -61,8 +61,15 @@ go_version() {
   awk '/^go [0-9]/ { print $2; exit }' "$ROOT/go.mod"
 }
 
+host_go_matches() {
+  command -v go >/dev/null 2>&1 || return 1
+  want=$(go_version)
+  got=$(GOTOOLCHAIN=local go env GOVERSION 2>/dev/null) || return 1
+  [ "$got" = "go${want}" ]
+}
+
 run_go() {
-  if command -v go >/dev/null 2>&1; then
+  if host_go_matches; then
     CGO_ENABLED=1 GOTOOLCHAIN=local "$@"
     return
   fi
@@ -96,11 +103,7 @@ run_go() {
 
 if [ "$report" = 0 ]; then
   run_go go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
-  if command -v go >/dev/null 2>&1; then
-    go tool cover -func=coverage.out
-  elif command -v docker >/dev/null 2>&1; then
-    run_go go tool cover -func=coverage.out
-  fi
+  run_go go tool cover -func=coverage.out
 fi
 
 if [ ! -f coverage.out ]; then
