@@ -10,6 +10,7 @@ package web
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/seanmcadam/barnacle/internal/collect"
@@ -27,11 +28,15 @@ const (
 	// resolveFailTTL keeps a failed lookup from adding a timeout to
 	// every click, and still retries before the next minute.
 	resolveFailTTL = 5 * time.Second
+	// resolveParallel bounds hostname lookups when a scan URL has to
+	// match a canonical IP against several stale names.
+	resolveParallel = 4
 )
 
 type resolvedAddr struct {
-	ip    string
-	until time.Time
+	ip     string
+	lastOK string
+	until  time.Time
 }
 
 // monitorKey is the store identity of one configured monitor.
@@ -54,6 +59,10 @@ func (s *Server) monitorKey(m config.Monitor) string {
 // up. A hostname is resolved. An empty result means the address is not
 // a store key yet.
 func (s *Server) targetKey(address string) string {
+	return s.targetKeyContext(context.Background(), address)
+}
+
+func (s *Server) targetKeyContext(ctx context.Context, address string) string {
 	if ip := collect.LiteralIdentity(address); ip != "" {
 		return ip
 	}
@@ -69,7 +78,7 @@ func (s *Server) targetKey(address string) string {
 		return ip
 	}
 	s.keysMu.Unlock()
-	return s.resolveAndStore(address)
+	return s.resolveAndStoreContext(ctx, address)
 }
 
 // pageKey is the store identity used while rendering the homepage.
@@ -103,8 +112,9 @@ func (s *Server) cachedKey(address string) (string, bool) {
 }
 
 // lastResolved is the last successful hostname answer, including after
-// the TTL. Page renders use it so a held scan stays keyed by the same
-// IP after the cache expires, without waiting on DNS.
+// the TTL or a later failed refresh. Page renders use it so a held scan
+// stays keyed by the same IP after the cache expires, without waiting
+// on DNS.
 func (s *Server) lastResolved(address string) string {
 	address = strings.TrimSpace(address)
 	if address == "" {
@@ -112,7 +122,57 @@ func (s *Server) lastResolved(address string) string {
 	}
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
-	return s.resolved[address].ip
+	row := s.resolved[address]
+	if row.lastOK != "" {
+		return row.lastOK
+	}
+	return row.ip
+}
+
+// pinIdentity is the address identity used for SSH pin lookup. A fresh
+// resolve wins. After a failed refresh the last successful IP is kept
+// so a hostname target scanned by that IP still finds its pin.
+func (s *Server) pinIdentity(address string) string {
+	if ip := collect.LiteralIdentity(address); ip != "" {
+		return ip
+	}
+	if ip := s.targetKey(address); ip != "" {
+		return ip
+	}
+	return s.lastResolved(address)
+}
+
+// resolveAddresses looks up hostnames with bounded parallelism. Each
+// lookup still has resolveTimeout, and a canceled context stops work
+// that has not started.
+func (s *Server) resolveAddresses(ctx context.Context, addresses []string) []string {
+	out := make([]string, len(addresses))
+	if len(addresses) == 0 {
+		return out
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sem := make(chan struct{}, resolveParallel)
+	var wg sync.WaitGroup
+	for i, address := range addresses {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(i int, address string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			out[i] = s.targetKeyContext(ctx, address)
+		}(i, address)
+	}
+	wg.Wait()
+	return out
 }
 
 func (s *Server) resolveLater(address string) {
@@ -137,15 +197,25 @@ func (s *Server) resolveLater(address string) {
 }
 
 func (s *Server) resolveAndStore(address string) string {
+	return s.resolveAndStoreContext(context.Background(), address)
+}
+
+func (s *Server) resolveAndStoreContext(ctx context.Context, address string) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	now := s.clock.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), resolveTimeout)
+	lookupCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
 	resolve := s.resolve
 	if resolve == nil {
 		resolve = defaultResolve
 	}
-	ip, err := resolve(ctx, address)
+	ip, err := resolve(lookupCtx, address)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ""
+		}
 		ip = ""
 	} else if canon, cerr := model.CanonicalIP(ip); cerr == nil {
 		ip = canon
@@ -158,7 +228,14 @@ func (s *Server) resolveAndStore(address string) string {
 	if s.resolved == nil {
 		s.resolved = map[string]resolvedAddr{}
 	}
-	s.resolved[address] = resolvedAddr{ip: ip, until: now.Add(ttl)}
+	lastOK := s.resolved[address].lastOK
+	if lastOK == "" {
+		lastOK = s.resolved[address].ip
+	}
+	if ip != "" {
+		lastOK = ip
+	}
+	s.resolved[address] = resolvedAddr{ip: ip, lastOK: lastOK, until: now.Add(ttl)}
 	s.keysMu.Unlock()
 	return ip
 }

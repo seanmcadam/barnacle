@@ -364,7 +364,7 @@ func (s *Server) sshPinForHost(host string) string {
 	if host == "" {
 		return ""
 	}
-	hostID := s.targetKey(host)
+	hostID := s.pinIdentity(host)
 	for _, target := range s.config().Targets {
 		if target.SSH == nil {
 			continue
@@ -372,7 +372,7 @@ func (s *Server) sshPinForHost(host string) string {
 		if target.Address == host || target.ScheduleName() == host || strings.TrimSpace(target.Name) == host {
 			return target.SSH.HostKey
 		}
-		if hostID != "" && s.targetKey(target.Address) == hostID {
+		if hostID != "" && s.pinIdentity(target.Address) == hostID {
 			return target.SSH.HostKey
 		}
 	}

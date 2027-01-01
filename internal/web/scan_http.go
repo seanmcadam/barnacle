@@ -104,32 +104,24 @@ func (s *Server) scanIdentity(target config.Target) (key, host string) {
 
 // lookupScanTarget finds the configured target for a scan URL.
 // Name, address, a literal IP, and a cached hostname identity match
-// the same way the target page does. A hostname is resolved only when
-// that cache cannot answer, and the walk stops at the first match.
-func (s *Server) lookupScanTarget(name string) (config.Target, string, string, bool) {
-	target, ok := s.configuredTarget(name)
+// the same way the target page does. Stale hostnames are resolved with
+// bounded parallelism, and a fresh cache entry still matches its IP.
+func (s *Server) lookupScanTarget(ctx context.Context, name string) (config.Target, string, string, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	target, ok := findConfiguredTarget(s.config(), name)
 	if !ok {
 		ip := collect.LiteralIdentity(name)
 		if ip != "" {
-			for _, candidate := range s.config().Targets {
-				if collect.LiteralIdentity(candidate.Address) != "" {
-					continue
-				}
-				if _, fresh := s.cachedKey(strings.TrimSpace(candidate.Address)); fresh {
-					continue
-				}
-				if s.targetKey(candidate.Address) == ip {
-					target, ok = candidate, true
-					break
-				}
-			}
+			target, ok = s.hostnameTargetForIP(ctx, ip)
 		}
 	}
 	if !ok {
 		return config.Target{}, "", "", false
 	}
 	if collect.LiteralIdentity(target.Address) == "" {
-		s.targetKey(target.Address)
+		s.targetKeyContext(ctx, target.Address)
 	}
 	key, host := s.scanIdentity(target)
 	if host == "" {
@@ -138,8 +130,53 @@ func (s *Server) lookupScanTarget(name string) (config.Target, string, string, b
 	return target, key, host, true
 }
 
+// hostnameTargetForIP finds the hostname target whose current or last
+// successful identity is ip. Fresh cache hits match without DNS. Stale
+// names are resolved together, then the first config-order match wins.
+func (s *Server) hostnameTargetForIP(ctx context.Context, ip string) (config.Target, bool) {
+	var stale []config.Target
+	for _, candidate := range s.config().Targets {
+		if collect.LiteralIdentity(candidate.Address) != "" {
+			continue
+		}
+		addr := strings.TrimSpace(candidate.Address)
+		if addr == "" {
+			continue
+		}
+		if cached, fresh := s.cachedKey(addr); fresh {
+			id := cached
+			if id == "" {
+				id = s.lastResolved(addr)
+			}
+			if id == ip {
+				return candidate, true
+			}
+			continue
+		}
+		stale = append(stale, candidate)
+	}
+	if len(stale) == 0 {
+		return config.Target{}, false
+	}
+	addrs := make([]string, len(stale))
+	for i, candidate := range stale {
+		addrs[i] = candidate.Address
+	}
+	resolved := s.resolveAddresses(ctx, addrs)
+	for i, candidate := range stale {
+		id := resolved[i]
+		if id == "" {
+			id = s.lastResolved(candidate.Address)
+		}
+		if id == ip {
+			return candidate, true
+		}
+	}
+	return config.Target{}, false
+}
+
 func (s *Server) scanPage(w http.ResponseWriter, r *http.Request) {
-	target, key, host, ok := s.lookupScanTarget(r.PathValue("name"))
+	target, key, host, ok := s.lookupScanTarget(r.Context(), r.PathValue("name"))
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -148,7 +185,7 @@ func (s *Server) scanPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) scanPost(w http.ResponseWriter, r *http.Request) {
-	target, key, host, ok := s.lookupScanTarget(r.PathValue("name"))
+	target, key, host, ok := s.lookupScanTarget(r.Context(), r.PathValue("name"))
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -360,7 +397,7 @@ func ratesOrHeld(curr []snmp.IfaceCounters) []snmp.IfaceRate {
 }
 
 func (s *Server) scanApply(w http.ResponseWriter, r *http.Request) {
-	target, key, host, ok := s.lookupScanTarget(r.PathValue("name"))
+	target, key, host, ok := s.lookupScanTarget(r.Context(), r.PathValue("name"))
 	if !ok {
 		http.NotFound(w, r)
 		return
