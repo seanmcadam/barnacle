@@ -42,7 +42,7 @@ jobs:
       - name: Coverage summary and gate
         if: matrix.os == 'ubuntu-24.04'
         env:
-          COVERAGE_MIN: "93.0"
+          COVERAGE_MIN: "94.0"
         run: scripts/coverage.sh --report --markdown
 
       - name: Upload coverage profile

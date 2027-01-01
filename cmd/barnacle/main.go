@@ -235,7 +235,7 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	} else {
 		logger.Printf("storage path %s", cfg.StoragePath)
 	}
-	store, err := openStore(cfg)
+	store, err := openMetricStore(cfg)
 	if err != nil {
 		return nil, config.Config{}, nil, false, "", err
 	}
@@ -282,6 +282,9 @@ func boot(logger *log.Logger, opt options) (storage.Store, config.Config, clock.
 	released = true
 	return store, cfg, clk, persistent, path, nil
 }
+
+// openMetricStore opens metric storage. Tests replace it to inject Close errors.
+var openMetricStore = openStore
 
 // openStore opens ephemeral storage when the path is empty, and creates
 // the on-disk store otherwise. A pre-v0.3.0 data directory is refused.
