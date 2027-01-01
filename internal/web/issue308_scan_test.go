@@ -313,6 +313,90 @@ func TestScanOutboundStillBlocksMetadataHostname(t *testing.T) {
 	}
 }
 
+func TestScanIdentityLookupEdges(t *testing.T) {
+	f := scanFixture(t)
+	f.cfg.Targets = []config.Target{
+		{Name: "blank", Address: "  ", DownAfter: 1, UpAfter: 1},
+		{Name: "empty", Address: "", DownAfter: 1, UpAfter: 1},
+		{Name: "gw", Address: "snmp.example", DownAfter: 1, UpAfter: 1},
+		{Name: "other", Address: "other.example", DownAfter: 1, UpAfter: 1},
+	}
+	var fail atomic.Bool
+	f.resolve = func(ctx context.Context, host string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if fail.Load() {
+			return "", errors.New("temporary dns failure")
+		}
+		switch host {
+		case "snmp.example":
+			return "192.0.2.1", nil
+		case "other.example":
+			return "192.0.2.2", nil
+		default:
+			return "", errors.New("no such host")
+		}
+	}
+	_, srv := scanServer(t, f)
+	if got := srv.targetKeyContext(context.Background(), "  "); got != "" {
+		t.Fatalf("empty target key %q", got)
+	}
+	if got := srv.resolveAndStoreContext(nil, "snmp.example"); got != "192.0.2.1" {
+		t.Fatalf("nil ctx store %q", got)
+	}
+	if got := srv.resolveAddresses(nil, []string{"other.example"}); len(got) != 1 || got[0] != "192.0.2.2" {
+		t.Fatalf("nil ctx resolve %v", got)
+	}
+	if _, _, _, ok := srv.lookupScanTarget(nil, "empty"); ok {
+		t.Fatal("empty address matched")
+	}
+	if _, ok := srv.hostnameTargetForIP(context.Background(), "192.0.2.9"); ok {
+		t.Fatal("unknown IP matched")
+	}
+	fail.Store(true)
+	f.clk.Advance(resolveTTL)
+	if got := srv.targetKey("snmp.example"); got != "" {
+		t.Fatalf("failed refresh key %q", got)
+	}
+	got, ok := srv.hostnameTargetForIP(context.Background(), "192.0.2.1")
+	if !ok || got.Name != "gw" {
+		t.Fatalf("last IP match %+v %v", got, ok)
+	}
+	if _, ok := srv.hostnameTargetForIP(context.Background(), "192.0.2.9"); ok {
+		t.Fatal("fresh cache matched unknown IP")
+	}
+
+	started := make(chan struct{})
+	f.resolve = func(ctx context.Context, host string) (string, error) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Second):
+			return "192.0.2.1", nil
+		}
+	}
+	srv.resolve = f.resolve
+	f.clk.Advance(resolveTTL)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan []string, 1)
+	go func() {
+		done <- srv.resolveAddresses(ctx, []string{"snmp.example", "other.example"})
+	}()
+	<-started
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled resolveAddresses hung")
+	}
+}
+
 func TestLastResolvedAndPinIdentityHelpers(t *testing.T) {
 	f := scanFixture(t)
 	f.cfg.Targets[0].Address = "snmp.example"
