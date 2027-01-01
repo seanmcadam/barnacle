@@ -49,6 +49,11 @@ func (s SSH) validate(target string, keyIDs map[string]struct{}) error {
 	if err := positiveDuration(target+" ssh.timeout", s.Timeout, time.Second, 2*time.Minute); err != nil {
 		return err
 	}
+	if s.BannerTimeout != "" {
+		if err := positiveDuration(target+" ssh.bannerTimeout", s.BannerTimeout, 100*time.Millisecond, time.Minute); err != nil {
+			return err
+		}
+	}
 	if err := validFrom(s.From); err != nil {
 		return fmt.Errorf("config: %s %w", target, err)
 	}

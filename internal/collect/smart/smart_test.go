@@ -139,7 +139,7 @@ func TestSmartArgv(t *testing.T) {
 		if err != nil || res.Problem != nil {
 			t.Fatalf("standby %v %v", err, res.Problem)
 		}
-		if len(res.Samples) != 0 || len(res.Alerts) != 0 {
+		if find(res.Samples, model.MetricSmartHealthOK) != -1 || len(res.Alerts) != 0 {
 			t.Fatalf("standby stored %+v %+v", res.Samples, res.Alerts)
 		}
 	})

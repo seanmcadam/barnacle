@@ -39,16 +39,17 @@ type Options struct {
 // adds samples. A missing pin or key is a problem and not a down event
 // when the scheduler joins it after ping.
 type Collector struct {
-	name     string
-	identity string
-	address  string
-	port     int
-	user     string
-	profile  string
-	timeout  time.Duration
-	slots    *Slots
-	runner   Runner
-	clock    clock.Clock
+	name      string
+	identity  string
+	address   string
+	port      int
+	user      string
+	profile   string
+	timeout   time.Duration
+	slots     *Slots
+	runner    Runner
+	clock     clock.Clock
+	failSince time.Time
 
 	haveCPU   bool
 	prevCPU   parse.CPU
@@ -105,6 +106,7 @@ func (c *Collector) Identity() string { return c.identity }
 // Collect runs one batched poll.
 // A cancelled context is returned and nothing is stored. Any other failure
 // is a Problem with Success true, so a joined ping collector keeps liveness.
+// The poll also writes ssh_ok and a collect note for the yellow light.
 func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
@@ -119,10 +121,10 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	}
 	slot, ok := c.slots.Get(c.name)
 	if !ok || slot.Signer == nil {
-		return collect.Result{Success: true, Problem: errors.New("ssh: key is not loaded")}, nil
+		return c.noted(collect.Result{Success: true, Problem: errors.New("ssh: key is not loaded")}), nil
 	}
 	if slot.Pinned == "" {
-		return collect.Result{Success: true, Problem: errors.New("ssh: host key is not pinned")}, nil
+		return c.noted(collect.Result{Success: true, Problem: errors.New("ssh: host key is not pinned")}), nil
 	}
 	command, sections, batched, err := PollCommand(c.profile)
 	if err != nil {
@@ -142,10 +144,10 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return collect.Result{}, ctx.Err()
 		}
-		return collect.Result{Success: true, Problem: fmt.Errorf("ssh: %w", err)}, nil
+		return c.noted(collect.Result{Success: true, Problem: fmt.Errorf("ssh: %w", err)}), nil
 	}
 	if len(res.Commands) != 1 {
-		return collect.Result{Success: true, Problem: errors.New("ssh: no command output")}, nil
+		return c.noted(collect.Result{Success: true, Problem: errors.New("ssh: no command output")}), nil
 	}
 	out := res.Commands[0].Output
 	parts := map[string][]byte{}
@@ -165,7 +167,11 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	} else if problem != nil {
 		problem = fmt.Errorf("ssh: %w", problem)
 	}
-	return collect.Result{Samples: samples, Success: true, Problem: problem}, nil
+	return c.noted(collect.Result{Samples: samples, Success: true, Problem: problem}), nil
+}
+
+func (c *Collector) noted(res collect.Result) collect.Result {
+	return collect.AttachCollect(res, c.identity, model.MetricSSHOK, model.BlobSSHCollect, c.clock.Now(), &c.failSince)
 }
 
 func permissionDenied(out []byte, err error) bool {

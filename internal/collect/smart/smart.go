@@ -44,20 +44,21 @@ type Options struct {
 
 // Collector polls SMART on one PC.
 type Collector struct {
-	name     string
-	identity string
-	address  string
-	port     int
-	user     string
-	profile  string
-	timeout  time.Duration
-	interval time.Duration
-	temp     *alert.Threshold
-	slots    *ssh.Slots
-	runner   ssh.Runner
-	clock    clock.Clock
-	last     time.Time
-	prev     map[string]parse.Disk
+	name      string
+	identity  string
+	address   string
+	port      int
+	user      string
+	profile   string
+	timeout   time.Duration
+	interval  time.Duration
+	temp      *alert.Threshold
+	slots     *ssh.Slots
+	runner    ssh.Runner
+	clock     clock.Clock
+	last      time.Time
+	failSince time.Time
+	prev      map[string]parse.Disk
 }
 
 var _ collect.Collector = (*Collector)(nil)
@@ -137,10 +138,10 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	}
 	slot, ok := c.slots.Get(c.name)
 	if !ok || slot.Signer == nil {
-		return collect.Result{Success: true, Problem: errors.New("smart: key is not loaded")}, nil
+		return c.noted(collect.Result{Success: true, Problem: errors.New("smart: key is not loaded")}), nil
 	}
 	if slot.Pinned == "" {
-		return collect.Result{Success: true, Problem: errors.New("smart: host key is not pinned")}, nil
+		return c.noted(collect.Result{Success: true, Problem: errors.New("smart: host key is not pinned")}), nil
 	}
 	dial := ssh.Dial{
 		Address: c.address, Port: c.port, User: c.user,
@@ -154,14 +155,14 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return collect.Result{}, ctx.Err()
 		}
-		return collect.Result{Success: true, Problem: fmt.Errorf("smart: %w", err)}, nil
+		return c.noted(collect.Result{Success: true, Problem: fmt.Errorf("smart: %w", err)}), nil
 	}
 	if len(res.Commands) != 1 {
-		return collect.Result{Success: true, Problem: errors.New("smart: no scan output")}, nil
+		return c.noted(collect.Result{Success: true, Problem: errors.New("smart: no scan output")}), nil
 	}
 	devs, err := parse.ParseSmartScan(res.Commands[0].Output)
 	if err != nil {
-		return collect.Result{Success: true, Problem: fmt.Errorf("smart: %w", err)}, nil
+		return c.noted(collect.Result{Success: true, Problem: fmt.Errorf("smart: %w", err)}), nil
 	}
 	var samples []model.Sample
 	var alerts []model.Alert
@@ -230,7 +231,11 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if finished {
 		c.last = now
 	}
-	return collect.Result{Samples: samples, Success: true, Problem: problem, Alerts: alerts}, nil
+	return c.noted(collect.Result{Samples: samples, Success: true, Problem: problem, Alerts: alerts}), nil
+}
+
+func (c *Collector) noted(res collect.Result) collect.Result {
+	return collect.AttachCollect(res, c.identity, model.MetricSMARTCollectOK, model.BlobSMARTCollect, c.clock.Now(), &c.failSince)
 }
 
 func samplesOf(target string, disk parse.Disk, now time.Time) []model.Sample {

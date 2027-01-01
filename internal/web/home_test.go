@@ -322,13 +322,13 @@ func TestTileAddress(t *testing.T) {
 	f.sample(t, "gw", now, 0)
 	body := mustOK(t, f.handler(t), "/")
 	named := lightByName(body, "router")
-	if !strings.Contains(named, ">router<") || !strings.Contains(named, ">192.0.2.10<") || !strings.Contains(named, `title="router 192.0.2.10"`) {
+	if !strings.Contains(named, ">router<") || !strings.Contains(named, ">192.0.2.10<") || !strings.Contains(named, `title="router 192.0.2.10: up"`) {
 		t.Fatalf("named light\n%s", named)
 	}
 	if strings.Count(body, ">192.0.2.20<") != 1 || strings.Contains(body, `title="192.0.2.20 192.0.2.20"`) {
 		t.Fatalf("unnamed tile repeated the address\n%s", body)
 	}
-	if !strings.Contains(body, `title="192.0.2.20"`) {
+	if !strings.Contains(body, `title="192.0.2.20:`) {
 		t.Fatalf("unnamed title\n%s", body)
 	}
 	if !strings.Contains(body, ">gw<") || !strings.Contains(body, ">192.0.2.50<") || strings.Contains(body, "gateway.example") {
@@ -337,7 +337,7 @@ func TestTileAddress(t *testing.T) {
 	long := "2001:db8:1:2:3:4:5:6"
 	f.cfg.Targets[0].Address = long
 	again := mustOK(t, f.handler(t), "/")
-	if !strings.Contains(again, `class="addr"`) || !strings.Contains(again, `title="router `+long+`"`) {
+	if !strings.Contains(again, `class="addr"`) || !strings.Contains(again, `title="router `+long+`:`) {
 		t.Fatalf("ipv6 title\n%s", again)
 	}
 }
@@ -741,7 +741,7 @@ func TestHomeLights(t *testing.T) {
 		f.cfg.Targets = append(f.cfg.Targets, config.Target{Address: "192.0.2.20", DownAfter: 1, UpAfter: 1})
 		f.sample(t, "192.0.2.20", now, 0)
 		body := mustOK(t, f.handler(t), "/")
-		if strings.Count(body, ">192.0.2.20<") != 1 || !strings.Contains(body, `title="192.0.2.20"`) {
+		if strings.Count(body, ">192.0.2.20<") != 1 || !strings.Contains(body, `title="192.0.2.20: up"`) {
 			t.Fatalf("unnamed\n%s", body)
 		}
 	})
