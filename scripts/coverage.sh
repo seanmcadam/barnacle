@@ -16,8 +16,10 @@
 #
 # Packages with no statements (internal/auth, internal/notify,
 # internal/storage) are listed as n/a. Generated
-# internal/collect/starlink/devicepb is included. There is no percentage
-# gate.
+# internal/collect/starlink/devicepb is included.
+#
+# After the tables, the total from go tool cover -func is compared with
+# COVERAGE_MIN (default 88.0). Coverage below that floor exits non-zero.
 
 set -eu
 
@@ -38,6 +40,9 @@ Usage: scripts/coverage.sh [--report] [--markdown]
                write coverage.out, print function and package tables
   --report     print tables from an existing coverage.out
   --markdown   print GitHub Markdown (also appended to GITHUB_STEP_SUMMARY)
+
+Environment:
+  COVERAGE_MIN  minimum total coverage percent (default 88.0)
 EOF
       exit 0
       ;;
@@ -239,3 +244,6 @@ if markdown and summary:
     with open(summary, "a") as out:
         out.write(text)
 PY
+
+coverage_min=${COVERAGE_MIN:-88.0}
+run_go go run ./scripts/covergate -profile coverage.out -min "$coverage_min"
