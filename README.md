@@ -302,7 +302,7 @@ scripts/test.sh integration
 `unit` is `CGO_ENABLED=1 go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...`.
 `make coverage` runs [`scripts/coverage.sh`](scripts/coverage.sh), which uses that same command and prints `go tool cover -func` plus a per-package table. Every package is included.
 
-CI fails when total statement coverage is below 91.5%. The floor is `COVERAGE_MIN` (default `91.5`); raise it by increasing that default in [`scripts/coverage.sh`](scripts/coverage.sh) and the `COVERAGE_MIN` value on the amd64 coverage job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+CI fails when total statement coverage is below 92.5%. The floor is `COVERAGE_MIN` (default `92.5`); raise it by increasing that default in [`scripts/coverage.sh`](scripts/coverage.sh) and the `COVERAGE_MIN` value on the amd64 coverage job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 Go module and build caches are the Docker volumes `barnacle-go-mod` and
 `barnacle-go-build`. Containers that mount the tree run as your uid and gid.
@@ -337,7 +337,7 @@ needs a native C toolchain.
 GitHub Actions on `ubuntu-24.04` runs `scripts/test.sh all dev`. The arm
 runner runs `scripts/test.sh lint fmt vet unit`. The amd64 job writes a
 per-package coverage table to the job summary, uploads `coverage.out`, and
-fails when total coverage is below `COVERAGE_MIN` (91.5%).
+fails when total coverage is below `COVERAGE_MIN` (92.5%).
 
 Golden files live in `testdata/` next to the package. The first line of an
 input file is `# source: <where it came from>`. `-update` rewrites the
