@@ -219,11 +219,6 @@ func TestTCPBackoffLimitAndIngestLog(t *testing.T) {
 	errCh = make(chan error, 1)
 	go func() { errCh <- capRec.Serve(ctx) }()
 	deadline = time.Now().Add(5 * time.Second)
-	for capRec.tcp == nil || capNet == nil {
-		break
-	}
-	failLn := capRec.tcp
-	_ = failLn
 	start := time.Now()
 	for time.Now().Before(deadline) {
 		if time.Since(start) > 4*time.Second {

@@ -100,11 +100,6 @@ func TestWriteProfileAndCommitStatErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	blocked := filepath.Join(dir, "missing-parent", "file")
-	if _, err := snapshotFile(blocked); err == nil {
-		// Stat of a missing parent is not-exist on some systems; force a
-		// permission error by using a file as a directory component.
-	}
 	parent := filepath.Join(dir, "not-a-dir")
 	if err := os.WriteFile(parent, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -126,14 +121,6 @@ func TestWriteProfileAndCommitStatErrors(t *testing.T) {
 	}
 	if _, err := commit([]pending{{path: filepath.Join(parent, "out.input"), body: []byte("ok\n")}}, "lab", Options{}, false); err == nil {
 		t.Fatal("stat through a file committed")
-	}
-
-	secret := filepath.Join(dir, "secret.input")
-	if err := os.WriteFile(secret, []byte("hidden\n"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := snapshotFile(secret); err == nil {
-		t.Log("unreadable file was still readable")
 	}
 }
 
