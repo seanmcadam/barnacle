@@ -364,6 +364,9 @@ func (s *Server) loadDevice(r *http.Request, name string) (detailView, error) {
 }
 
 func (s *Server) starlinkDetail(ctx context.Context, name, key string) (*starlinkView, error) {
+	if key == "" {
+		return nil, nil
+	}
 	infoBlob, ok, err := s.store.LatestBlob(ctx, key, model.BlobStarlinkInfo)
 	if err != nil {
 		return nil, err
@@ -429,7 +432,12 @@ func (s *Server) obstructionPNG(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	blob, ok, err := s.store.LatestBlob(r.Context(), s.monitorKey(monitor), model.BlobStarlinkMap)
+	key := s.monitorKey(monitor)
+	if key == "" {
+		http.NotFound(w, r)
+		return
+	}
+	blob, ok, err := s.store.LatestBlob(r.Context(), key, model.BlobStarlinkMap)
 	if err != nil {
 		s.fail(w, "obstruction", err)
 		return

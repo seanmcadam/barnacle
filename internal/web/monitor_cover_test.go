@@ -10,6 +10,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -290,6 +291,9 @@ func TestLoadDevicePagesAndErrors(t *testing.T) {
 
 	t.Run("loadDevice: a check monitor with no resolved key still loads", func(t *testing.T) {
 		f := newFixture(t, now)
+		f.resolve = func(context.Context, string) (string, error) {
+			return "", errors.New("no such host")
+		}
 		f.cfg.SetCheck(config.Check{
 			Name: "lookup", Kind: config.KindDNS, Server: "dns.example",
 			Query: "example.test", Type: "A", Timeout: "5s", DownAfter: 1, UpAfter: 1,
@@ -301,6 +305,27 @@ func TestLoadDevicePagesAndErrors(t *testing.T) {
 		}
 		if view.Name != "lookup" {
 			t.Fatalf("check view %+v", view)
+		}
+	})
+
+	t.Run("dish: an unresolved hostname still renders and has no obstruction map", func(t *testing.T) {
+		f := newFixture(t, now)
+		f.resolve = func(context.Context, string) (string, error) {
+			return "", errors.New("no such host")
+		}
+		f.cfg.Starlink = []config.StarlinkDish{{
+			Name: "yard", Address: "dish.example:9200", Display: config.DisplayStatus,
+			DownAfter: 3, UpAfter: 2, Timeout: "5s",
+			StatusInterval: "15s", HistoryInterval: "5m", MapInterval: "1h",
+		}}
+		h := f.handler(t)
+		body := mustOK(t, h, "/device/yard")
+		if strings.Contains(body, "obstruction.png") {
+			t.Fatalf("unresolved dish linked a map\n%s", body)
+		}
+		code, _ := get(t, h, "/device/yard/obstruction.png")
+		if code != http.StatusNotFound {
+			t.Fatalf("unresolved map %d", code)
 		}
 	})
 }
