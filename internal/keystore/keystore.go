@@ -34,6 +34,15 @@ var ErrNotFound = errors.New("keystore: key not found")
 // crypto/rand.Reader.
 var randReader io.Reader = rand.Reader
 
+// parseRawPrivateKey, marshalPrivateKey, and newSSHPublicKey are the
+// ssh helpers Generate and parseRaw call. Tests replace them to force
+// those error returns.
+var (
+	parseRawPrivateKey = ssh.ParseRawPrivateKey
+	marshalPrivateKey  = ssh.MarshalPrivateKey
+	newSSHPublicKey    = ssh.NewPublicKey
+)
+
 // KeyStore stores private keys by id.
 // Implementations must not write keys to metric storage. The method set
 // has no metric-store parameter.
@@ -63,7 +72,7 @@ func Generate(comment string) (Material, error) {
 	if err != nil {
 		return Material{}, fmt.Errorf("keystore: generate: %w", err)
 	}
-	block, err := ssh.MarshalPrivateKey(priv, comment)
+	block, err := marshalPrivateKey(priv, comment)
 	if err != nil {
 		return Material{}, fmt.Errorf("keystore: private key: %w", err)
 	}
@@ -98,7 +107,7 @@ func parseRaw(privatePEM []byte) (ed25519.PrivateKey, error) {
 	if len(privatePEM) == 0 {
 		return nil, errors.New("keystore: empty private key")
 	}
-	raw, err := ssh.ParseRawPrivateKey(privatePEM)
+	raw, err := parseRawPrivateKey(privatePEM)
 	if err != nil {
 		return nil, fmt.Errorf("keystore: private key: %w", err)
 	}
@@ -116,7 +125,7 @@ func parseRaw(privatePEM []byte) (ed25519.PrivateKey, error) {
 }
 
 func publicLine(pub crypto.PublicKey) (string, error) {
-	sshPub, err := ssh.NewPublicKey(pub)
+	sshPub, err := newSSHPublicKey(pub)
 	if err != nil {
 		return "", fmt.Errorf("keystore: public key: %w", err)
 	}
