@@ -295,3 +295,53 @@ func TestRetainKeepsLogAndTrapViewsAligned(t *testing.T) {
 		t.Fatalf("traps scan=%+v source=%+v", scanned, bySource)
 	}
 }
+
+func TestRetainSyncsOnce(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenFS(vfs.NewMem(), "barnacle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	n := logIndexDeleteBatch*2 + 10
+	logs := make([]model.LogEvent, 0, n)
+	traps := make([]model.TrapEvent, 0, n)
+	for i := 0; i < n; i++ {
+		when := base.Add(time.Duration(i) * time.Second)
+		logs = append(logs, model.LogEvent{
+			Time: when, Host: "pi", Severity: 3, Message: fmt.Sprintf("old-%d", i),
+		})
+		traps = append(traps, model.TrapEvent{
+			Time: when, Source: "10.0.0.1", OID: "1.3.6.1.6.3.1.1.5.3", Name: fmt.Sprintf("old-%d", i),
+		})
+	}
+	if err := db.AppendLogs(ctx, logs); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AppendTraps(ctx, traps); err != nil {
+		t.Fatal(err)
+	}
+	var syncs, nosyncs int
+	db.commitHook = func(sync bool) {
+		if sync {
+			syncs++
+			return
+		}
+		nosyncs++
+	}
+	keep := base.Add(time.Duration(n+5) * time.Second)
+	if err := db.Retain(ctx, keep, keep); err != nil {
+		t.Fatal(err)
+	}
+	if syncs != 1 {
+		t.Fatalf("Retain synced %d times, want 1", syncs)
+	}
+	if nosyncs < 4 {
+		t.Fatalf("Retain nosync commits = %d, want paired log and trap batches", nosyncs)
+	}
+}
