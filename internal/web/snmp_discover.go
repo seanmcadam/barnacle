@@ -186,6 +186,7 @@ func (s *Server) resolveDiscoverHost(plan *snmpDiscoverWork) {
 	}
 	target := plan.target
 	target.Address = plan.address
+	s.targetKey(target.Address)
 	key, host := s.scanIdentity(target)
 	if host == "" {
 		host = plan.address

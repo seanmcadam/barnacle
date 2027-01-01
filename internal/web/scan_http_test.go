@@ -184,6 +184,44 @@ func TestTargetScan(t *testing.T) {
 		mustOK(t, h, "/device/192.0.2.1")
 	})
 
+	t.Run("scan: a held report stays on the target page after the resolve cache expires", func(t *testing.T) {
+		f := scanFixture(t)
+		f.cfg.Targets[0].Address = "snmp.example"
+		f.resolve = func(ctx context.Context, host string) (string, error) {
+			if host != "snmp.example" {
+				return "", errors.New("no such host")
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(time.Second):
+				return "192.0.2.1", nil
+			}
+		}
+		h := f.handler(t)
+		csrf := csrfOf(t, editorGet(t, h, "/device/gateway/scan"))
+		scanned := postFormCookie(t, h, "/device/gateway/scan", csrf, url.Values{"csrf": {csrf}})
+		if scanned.StatusCode != http.StatusOK {
+			t.Fatalf("scan %d %s", scanned.StatusCode, readBody(t, scanned))
+		}
+		page := mustOK(t, h, "/device/gateway")
+		if !strings.Contains(page, `id="last-scan"`) || !strings.Contains(page, "reachable") {
+			t.Fatalf("target page lost the report\n%s", page)
+		}
+		f.clk.Advance(resolveTTL)
+		begin := time.Now()
+		page = mustOK(t, h, "/device/gateway")
+		if time.Since(begin) > 500*time.Millisecond {
+			t.Fatalf("target page waited on DNS for %s", time.Since(begin))
+		}
+		if !strings.Contains(page, `id="last-scan"`) || !strings.Contains(page, "reachable") {
+			t.Fatalf("expired resolve cache hid the held scan\n%s", page)
+		}
+		if !strings.Contains(page, `href="/device/192.0.2.1/scan"`) {
+			t.Fatalf("expired resolve cache lost the Scan link\n%s", page)
+		}
+	})
+
 	t.Run("scan: POST without CSRF is refused", func(t *testing.T) {
 		f := scanFixture(t)
 		h := f.handler(t)
