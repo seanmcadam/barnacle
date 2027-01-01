@@ -70,8 +70,8 @@ func TestIssue297WebHelpers(t *testing.T) {
 	if _, ok := bandwidthMetric("nope"); ok {
 		t.Fatal("bad bandwidth metric")
 	}
-	if bandwidthSeries(config.Default(), nil) != nil && len(bandwidthSeries(config.Config{}, nil)) != 0 {
-		// empty config has no bandwidth series
+	if got := bandwidthSeries(config.Config{}, nil); len(got) != 0 {
+		t.Fatalf("empty bandwidth series %+v", got)
 	}
 
 	if homeIfaceDisplay(config.Target{}, false, "eth0") != "eth0" {
@@ -98,7 +98,8 @@ func TestIssue297WebHelpers(t *testing.T) {
 	if _, ok := findHomeTarget(cfg.Targets, "192.0.2.1"); !ok {
 		t.Fatal("canonical home target")
 	}
-	if _, _ = pickHomeGroup(nil, nil, nil); true {
+	if group, note := pickHomeGroup(nil, nil, nil); group.ID != "" || note != "" {
+		t.Fatalf("nil pick %+v %q", group, note)
 	}
 	if g := defaultHomeGroup(nil, nil); g.ID != "" {
 		t.Fatalf("empty default group %+v", g)
