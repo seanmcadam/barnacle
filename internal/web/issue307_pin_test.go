@@ -185,6 +185,41 @@ func TestIssue307HostnamePinCanonicalIP(t *testing.T) {
 	})
 }
 
+func TestSSHPinForHostLookup(t *testing.T) {
+	saved, _ := distinctHostKeys(t)
+	cfg := issue307Target("nas", "nas.example", saved)
+	cfg.Targets = append([]config.Target{{
+		Name: "switch", Address: "192.0.2.1", DownAfter: 1, UpAfter: 1,
+	}}, cfg.Targets...)
+	f := newFixture(t, time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
+	loc, err := timefmt.LoadZone("UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{
+		Store: f.store, Config: cfg, Clock: f.clk, Location: loc, Auth: f.authn,
+		Resolve: issue307Resolve(map[string]string{"nas.example": "192.0.2.20"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.sshPinForHost(""); got != "" {
+		t.Fatalf("empty host pin %q", got)
+	}
+	if got := srv.sshPinForHost("192.0.2.99"); got != "" {
+		t.Fatalf("unknown host pin %q", got)
+	}
+	if got := srv.sshPinForHost("192.0.2.20"); got != saved {
+		t.Fatalf("canonical pin %q", got)
+	}
+	if got := srv.pinnedHostKey("nas", "192.0.2.20"); got != saved {
+		t.Fatalf("name pin %q", got)
+	}
+	if got := srv.pinnedHostKey("missing", "192.0.2.20"); got != saved {
+		t.Fatalf("address fallback pin %q", got)
+	}
+}
+
 func issue307Scan(t *testing.T, h http.Handler, path, hostKey string) string {
 	t.Helper()
 	csrf := csrfOf(t, editorGet(t, h, path))
