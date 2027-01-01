@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
@@ -107,6 +108,7 @@ type Scheduler struct {
 	loaded      bool
 	stateLoaded map[string]struct{}
 	loadedKeys  map[string]string
+	retiredKeys []string
 	running     map[string]struct{}
 	states      map[string]updown.State
 	levels      map[levelKey]alert.Level
@@ -203,7 +205,26 @@ func (s *Scheduler) Replace(cols []Collector, policies map[string]Policy, interv
 	s.notifier = n
 	s.loaded = false
 	s.stateLoaded = make(map[string]struct{}, len(prepared))
-	s.loadedKeys = make(map[string]string, len(prepared))
+	// Keep the last store key for names that remain so the next poll can
+	// adopt a new identity or address and close the previous key.
+	kept := make(map[string]string, len(prepared))
+	live := make(map[string]struct{}, len(prepared))
+	for _, c := range prepared {
+		live[StoreKey(c)] = struct{}{}
+		if key, ok := s.loadedKeys[c.Name()]; ok {
+			kept[c.Name()] = key
+		}
+	}
+	for name, key := range s.loadedKeys {
+		if _, still := kept[name]; still {
+			continue
+		}
+		if _, used := live[key]; used {
+			continue
+		}
+		s.retiredKeys = append(s.retiredKeys, key)
+	}
+	s.loadedKeys = kept
 	return nil
 }
 
@@ -251,6 +272,11 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 	if err == nil {
 		err = s.ensureStates(ctx)
 	}
+	var retired []model.Alert
+	n := s.notifier
+	if err == nil {
+		retired, err = s.closeRetired(ctx, s.clock.Now())
+	}
 	cols := append([]Collector(nil), s.collectors...)
 	parents := s.parentSnapshot()
 	names := collectorNames(cols)
@@ -260,6 +286,7 @@ func (s *Scheduler) Poll(ctx context.Context) error {
 		gated = s.gated(cols, parents, names)
 	}
 	s.mu.Unlock()
+	s.notify(ctx, n, retired)
 	if err != nil {
 		return err
 	}
@@ -340,7 +367,9 @@ func (s *Scheduler) ensureStates(ctx context.Context) error {
 		}
 		s.states[c.Name()] = state
 		s.stateLoaded[c.Name()] = struct{}{}
-		s.loadedKeys[c.Name()] = key
+		if _, ok := s.loadedKeys[c.Name()]; !ok {
+			s.loadedKeys[c.Name()] = key
+		}
 	}
 	return nil
 }
@@ -513,16 +542,19 @@ func (s *Scheduler) pollOne(ctx context.Context, c Collector) error {
 	}
 	now := s.clock.Now()
 	identity := StoreKey(c)
-	if err := s.adoptIdentity(ctx, c.Name(), identity, now); err != nil {
-		return err
+	adopted, n, adoptErr := s.adoptIdentity(ctx, c.Name(), identity, now)
+	if adoptErr != nil {
+		s.notify(ctx, n, adopted)
+		return adoptErr
 	}
 	if ip, err := model.CanonicalIP(identity); err == nil {
 		if err := s.store.PutTargetMeta(ctx, model.TargetMeta{IP: ip, Name: c.Name()}); err != nil {
+			s.notify(ctx, n, adopted)
 			return err
 		}
 	}
 	alerts, n, err := s.record(ctx, c.Name(), identity, res, now)
-	s.notify(ctx, n, alerts)
+	s.notify(ctx, n, append(adopted, alerts...))
 	return err
 }
 
@@ -742,27 +774,190 @@ func (s *Scheduler) load(ctx context.Context) error {
 // adoptIdentity moves up/down onto identity when a collector's store key
 // changes, such as a hostname whose first successful lookup replaces the
 // collector name. An open outage on the previous key is closed so dump
-// and later polls do not leave that row behind. The caller does not hold s.mu.
-func (s *Scheduler) adoptIdentity(ctx context.Context, name, identity string, now time.Time) error {
+// and later polls do not leave that row behind. Firing alerts on the
+// previous key are recovered, and a down previous key stays down on the
+// new identity. The caller does not hold s.mu. Notify runs after return.
+func (s *Scheduler) adoptIdentity(ctx context.Context, name, identity string, now time.Time) ([]model.Alert, notify.Notifier, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := s.notifier
 	prev := s.loadedKeys[name]
 	if prev == identity {
-		return nil
+		return nil, n, nil
 	}
+	var alerts []model.Alert
 	if prev != "" {
-		if err := s.closeOpenOutages(ctx, prev, now); err != nil {
-			return err
+		moved, err := s.retireIdentity(ctx, prev, identity, now)
+		alerts = append(alerts, moved...)
+		if err != nil {
+			return alerts, n, err
 		}
 	}
 	state, err := s.readState(ctx, identity)
 	if err != nil {
-		return err
+		return alerts, n, err
 	}
 	s.states[name] = state
 	s.stateLoaded[name] = struct{}{}
 	s.loadedKeys[name] = identity
-	return nil
+	return alerts, n, nil
+}
+
+// closeRetired closes identities dropped by Replace, such as a renamed
+// collector whose store key was the old name. The caller holds s.mu.
+func (s *Scheduler) closeRetired(ctx context.Context, now time.Time) ([]model.Alert, error) {
+	if len(s.retiredKeys) == 0 {
+		return nil, nil
+	}
+	live := make(map[string]struct{}, len(s.collectors))
+	for _, c := range s.collectors {
+		live[StoreKey(c)] = struct{}{}
+		if key := s.loadedKeys[c.Name()]; key != "" {
+			live[key] = struct{}{}
+		}
+	}
+	var alerts []model.Alert
+	for i, key := range s.retiredKeys {
+		if key == "" {
+			continue
+		}
+		if _, used := live[key]; used {
+			continue
+		}
+		moved, err := s.retireIdentity(ctx, key, "", now)
+		alerts = append(alerts, moved...)
+		if err != nil {
+			s.retiredKeys = s.retiredKeys[i:]
+			return alerts, err
+		}
+	}
+	s.retiredKeys = nil
+	return alerts, nil
+}
+
+// retireIdentity closes open outages and recovers firing alerts on prev.
+// When next is set and prev was down, the open outage moves to next so a
+// host that is still down does not lose that state. The caller holds s.mu.
+func (s *Scheduler) retireIdentity(ctx context.Context, prev, next string, now time.Time) ([]model.Alert, error) {
+	if err := s.load(ctx); err != nil {
+		return nil, err
+	}
+	prevState, err := s.readState(ctx, prev)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.closeOpenOutages(ctx, prev, now); err != nil {
+		return nil, err
+	}
+	alerts, err := s.recoverIdentityAlerts(ctx, prev, now)
+	if err != nil {
+		return alerts, err
+	}
+	if next == "" || prevState.Status != updown.StatusDown {
+		return alerts, nil
+	}
+	moved, err := s.carryDown(ctx, next, prevState, now)
+	alerts = append(alerts, moved...)
+	return alerts, err
+}
+
+// carryDown opens an outage on next when prev was down and next is not
+// already down. A down alert is stored when next has no firing updown
+// alert. The caller holds s.mu.
+func (s *Scheduler) carryDown(ctx context.Context, next string, prev updown.State, now time.Time) ([]model.Alert, error) {
+	nextState, err := s.readState(ctx, next)
+	if err != nil {
+		return nil, err
+	}
+	if nextState.Status == updown.StatusDown {
+		return nil, nil
+	}
+	start := prev.OutageStart
+	if start.IsZero() {
+		start = prev.Since
+	}
+	if start.IsZero() {
+		start = now
+	}
+	if err := s.store.PutOutage(ctx, model.Outage{Target: next, Start: start}); err != nil {
+		return nil, err
+	}
+	firing, err := s.alertFiring(ctx, next, updown.AlertName)
+	if err != nil {
+		return nil, err
+	}
+	if firing {
+		return nil, nil
+	}
+	al := model.Alert{
+		Time:    now,
+		Target:  next,
+		Name:    updown.AlertName,
+		State:   model.StateCritical,
+		Message: "down",
+	}
+	if err := s.emit(ctx, al); err != nil {
+		return nil, err
+	}
+	return []model.Alert{al}, nil
+}
+
+// recoverIdentityAlerts stores a recovery for every warn or critical
+// alert whose latest row is on target. The caller holds s.mu.
+func (s *Scheduler) recoverIdentityAlerts(ctx context.Context, target string, now time.Time) ([]model.Alert, error) {
+	stored, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[string]model.Alert)
+	for _, al := range stored {
+		if al.Target == target {
+			latest[al.Name] = al
+		}
+	}
+	names := make([]string, 0, len(latest))
+	for name := range latest {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var alerts []model.Alert
+	for _, name := range names {
+		al := latest[name]
+		if al.State != model.StateWarn && al.State != model.StateCritical {
+			continue
+		}
+		msg := "recovered"
+		if name == updown.AlertName {
+			msg = "up"
+		}
+		rec := model.Alert{
+			Time:    now,
+			Target:  target,
+			Name:    name,
+			State:   model.StateRecovered,
+			Message: msg,
+		}
+		if err := s.emit(ctx, rec); err != nil {
+			return alerts, err
+		}
+		s.levels[levelKey{target: target, name: name}] = alert.LevelOK
+		alerts = append(alerts, rec)
+	}
+	return alerts, nil
+}
+
+func (s *Scheduler) alertFiring(ctx context.Context, target, name string) (bool, error) {
+	stored, err := s.store.QueryAlerts(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		return false, err
+	}
+	var latest model.Alert
+	for _, al := range stored {
+		if al.Target == target && al.Name == name {
+			latest = al
+		}
+	}
+	return latest.State == model.StateWarn || latest.State == model.StateCritical, nil
 }
 
 func (s *Scheduler) closeOpenOutages(ctx context.Context, target string, now time.Time) error {
