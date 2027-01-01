@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"time"
 
@@ -465,11 +466,14 @@ func (d *DB) deleteExpiredTraps(h int64) error {
 
 // deleteExpiredIndexed removes primary keys strictly before h together
 // with the matching index key. Each batch commits both deletes together,
-// so a crash leaves both views of an event or neither. Retain syncs once
-// after the last batch.
+// so a crash leaves both views of an event or neither. An expired primary
+// whose value cannot be decoded is still deleted; its index key cannot be
+// rebuilt from the value, so the leftover-index sweep removes any matching
+// index row. Retain syncs once after the last batch.
 func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte) ([]byte, error)) error {
 	lower := []byte{kind}
 	upper := keyTimeSeq(kind, h, 0)
+	corrupt := 0
 	for {
 		iter, err := d.pebbleIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 		if err != nil {
@@ -485,10 +489,15 @@ func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte)
 			value := append([]byte(nil), iter.Value()...)
 			index, err := indexKey(primary, value)
 			if err != nil {
-				_ = iter.Close()
-				return err
+				if _, _, kerr := parseTimeSeq(kind, primary); kerr != nil {
+					_ = iter.Close()
+					return err
+				}
+				corrupt++
+				doomed = append(doomed, pair{primary: primary})
+			} else {
+				doomed = append(doomed, pair{primary: primary, index: index})
 			}
-			doomed = append(doomed, pair{primary: primary, index: index})
 			if len(doomed) == logIndexDeleteBatch {
 				break
 			}
@@ -501,6 +510,9 @@ func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte)
 			return fmt.Errorf("storage: iter: %w", err)
 		}
 		if len(doomed) == 0 {
+			if corrupt > 0 {
+				log.Printf("pebble: retention skipped %d corrupt expired rows", corrupt)
+			}
 			return nil
 		}
 		b := d.pdb.NewBatch()
@@ -508,6 +520,9 @@ func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte)
 			if err := b.Delete(item.primary, nil); err != nil {
 				_ = b.Close()
 				return err
+			}
+			if item.index == nil {
+				continue
 			}
 			if err := b.Delete(item.index, nil); err != nil {
 				_ = b.Close()
@@ -518,6 +533,9 @@ func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte)
 			return err
 		}
 		if len(doomed) < logIndexDeleteBatch {
+			if corrupt > 0 {
+				log.Printf("pebble: retention skipped %d corrupt expired rows", corrupt)
+			}
 			return nil
 		}
 	}

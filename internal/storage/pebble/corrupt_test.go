@@ -122,8 +122,14 @@ func TestCorruptReads(t *testing.T) {
 		if _, err := db.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{}); err == nil {
 			t.Fatal("corrupt log index value was queried")
 		}
-		if err := db.Retain(ctx, when.Add(time.Hour), when.Add(time.Hour)); err == nil {
-			t.Fatal("retain of a corrupt log succeeded")
+		if err := db.Retain(ctx, when.Add(time.Hour), when.Add(time.Hour)); err != nil {
+			t.Fatalf("retain of a corrupt expired log: %v", err)
+		}
+		if logs, err := db.ListLogs(ctx, time.Time{}, time.Time{}); err != nil || len(logs) != 0 {
+			t.Fatalf("corrupt expired log remained: %+v err=%v", logs, err)
+		}
+		if logs, err := db.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{}); err != nil || len(logs) != 0 {
+			t.Fatalf("corrupt expired log index remained: %+v err=%v", logs, err)
 		}
 	})
 
@@ -171,8 +177,14 @@ func TestCorruptReads(t *testing.T) {
 		if _, err := db.QueryTrapsBySource(ctx, "192.0.2.1", time.Time{}, time.Time{}, 0); err == nil {
 			t.Fatal("corrupt trap index value was queried")
 		}
-		if err := db.Retain(ctx, when.Add(time.Hour), when.Add(time.Hour)); err == nil {
-			t.Fatal("retain of a corrupt trap succeeded")
+		if err := db.Retain(ctx, when.Add(time.Hour), when.Add(time.Hour)); err != nil {
+			t.Fatalf("retain of a corrupt expired trap: %v", err)
+		}
+		if err := db.ScanTraps(ctx, time.Time{}, time.Time{}, func(model.TrapEvent) error { return nil }); err != nil {
+			t.Fatalf("corrupt expired trap remained: %v", err)
+		}
+		if traps, err := db.QueryTrapsBySource(ctx, "192.0.2.1", time.Time{}, time.Time{}, 0); err != nil || len(traps) != 0 {
+			t.Fatalf("corrupt expired trap index remained: %+v err=%v", traps, err)
 		}
 	})
 
