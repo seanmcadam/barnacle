@@ -38,13 +38,25 @@ type failStore struct {
 	putOutage     error
 	appendAlerts  error
 
-	listOutagesN      int
-	failListOutagesOn int
+	listOutagesN       int
+	failListOutagesOn  int
+	queryAlertsN       int
+	failQueryAlertsOn  int
+	putOutageN         int
+	failPutOutageOn    int
+	appendAlertsN      int
+	failAppendAlertsOn int
 }
 
 func (f *failStore) QueryAlerts(ctx context.Context, start, end time.Time) ([]model.Alert, error) {
-	if f.queryAlerts != nil {
-		return nil, f.queryAlerts
+	f.mu.Lock()
+	f.queryAlertsN++
+	n := f.queryAlertsN
+	failOn := f.failQueryAlertsOn
+	err := f.queryAlerts
+	f.mu.Unlock()
+	if err != nil && (failOn == 0 || n == failOn) {
+		return nil, err
 	}
 	return f.Store.QueryAlerts(ctx, start, end)
 }
@@ -84,15 +96,27 @@ func (f *failStore) PutTargetMeta(ctx context.Context, meta model.TargetMeta) er
 }
 
 func (f *failStore) PutOutage(ctx context.Context, outage model.Outage) error {
-	if f.putOutage != nil {
-		return f.putOutage
+	f.mu.Lock()
+	f.putOutageN++
+	n := f.putOutageN
+	failOn := f.failPutOutageOn
+	err := f.putOutage
+	f.mu.Unlock()
+	if err != nil && (failOn == 0 || n == failOn) {
+		return err
 	}
 	return f.Store.PutOutage(ctx, outage)
 }
 
 func (f *failStore) AppendAlerts(ctx context.Context, alerts []model.Alert) error {
-	if f.appendAlerts != nil {
-		return f.appendAlerts
+	f.mu.Lock()
+	f.appendAlertsN++
+	n := f.appendAlertsN
+	failOn := f.failAppendAlertsOn
+	err := f.appendAlerts
+	f.mu.Unlock()
+	if err != nil && (failOn == 0 || n == failOn) {
+		return err
 	}
 	return f.Store.AppendAlerts(ctx, alerts)
 }
@@ -340,9 +364,149 @@ func TestAdoptIdentityErrors(t *testing.T) {
 		col.id = "192.0.2.10"
 		store.mu.Lock()
 		store.listOutagesN = 0
-		store.failListOutagesOn = 1
+		store.failListOutagesOn = 3
 		store.listOutages = errStoreDown
 		store.mu.Unlock()
+		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
+			t.Fatalf("poll error %v", err)
+		}
+	})
+	t.Run("recover query alerts", func(t *testing.T) {
+		inner := openMem(t)
+		store := &failStore{Store: inner}
+		col := &shiftingCollector{name: "gateway", success: false}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		col.id = "192.0.2.10"
+		store.mu.Lock()
+		store.queryAlertsN = 0
+		store.failQueryAlertsOn = 1
+		store.queryAlerts = errStoreDown
+		store.mu.Unlock()
+		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
+			t.Fatalf("poll error %v", err)
+		}
+	})
+	t.Run("recover append alerts", func(t *testing.T) {
+		inner := openMem(t)
+		store := &failStore{Store: inner}
+		col := &shiftingCollector{name: "gateway", success: true}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := store.AppendAlerts(ctx, []model.Alert{{
+			Time: when, Target: "gateway", Name: "latency", State: model.StateWarn, Message: "latency",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		col.id = "192.0.2.10"
+		store.mu.Lock()
+		store.appendAlertsN = 0
+		store.failAppendAlertsOn = 1
+		store.appendAlerts = errStoreDown
+		store.mu.Unlock()
+		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
+			t.Fatalf("poll error %v", err)
+		}
+	})
+	t.Run("carry down put outage", func(t *testing.T) {
+		inner := openMem(t)
+		store := &failStore{Store: inner}
+		col := &shiftingCollector{name: "gateway", success: false}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		col.id = "192.0.2.10"
+		store.mu.Lock()
+		store.putOutageN = 0
+		store.failPutOutageOn = 2
+		store.putOutage = errStoreDown
+		store.mu.Unlock()
+		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
+			t.Fatalf("poll error %v", err)
+		}
+	})
+	t.Run("carry down list next", func(t *testing.T) {
+		inner := openMem(t)
+		store := &failStore{Store: inner}
+		col := &shiftingCollector{name: "gateway", success: false}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		col.id = "192.0.2.10"
+		store.mu.Lock()
+		store.listOutagesN = 0
+		store.failListOutagesOn = 3
+		store.listOutages = errStoreDown
+		store.mu.Unlock()
+		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
+			t.Fatalf("poll error %v", err)
+		}
+	})
+	t.Run("alert firing query", func(t *testing.T) {
+		inner := openMem(t)
+		store := &failStore{Store: inner}
+		col := &shiftingCollector{name: "gateway", success: false}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		col.id = "192.0.2.10"
+		store.mu.Lock()
+		store.queryAlertsN = 0
+		store.failQueryAlertsOn = 2
+		store.queryAlerts = errStoreDown
+		store.mu.Unlock()
+		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
+			t.Fatalf("poll error %v", err)
+		}
+	})
+	t.Run("retired close error", func(t *testing.T) {
+		inner := openMem(t)
+		store := &failStore{Store: inner}
+		col := &shiftingCollector{name: "gw", success: false}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, map[string]Policy{
+			"gw": {DownAfter: 1, UpAfter: 1},
+		}, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		next := &shiftingCollector{name: "gateway", success: true}
+		if err := sched.Replace([]Collector{next}, map[string]Policy{
+			"gateway": {DownAfter: 1, UpAfter: 1},
+		}, time.Minute, nil); err != nil {
+			t.Fatal(err)
+		}
+		store.listOutages = errStoreDown
+		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
+			t.Fatalf("poll error %v", err)
+		}
+	})
+	t.Run("adopt put target meta", func(t *testing.T) {
+		inner := openMem(t)
+		store := &failStore{Store: inner}
+		col := &shiftingCollector{name: "gateway", success: true}
+		sched := newSched(t, store, null.Notifier{}, clock.NewFake(when), []Collector{col}, nil, nil)
+		if err := sched.Poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		col.id = "192.0.2.10"
+		store.putMeta = errStoreDown
 		if err := sched.Poll(ctx); !errors.Is(err, errStoreDown) {
 			t.Fatalf("poll error %v", err)
 		}
