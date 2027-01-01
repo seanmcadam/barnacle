@@ -235,7 +235,13 @@ func skipNote(gated, pingFailed bool) string {
 }
 
 func (s *Server) pageTargetKey(target config.Target) string {
-	return s.pageKey(target.Address)
+	if key := s.pageKey(target.Address); key != "" {
+		return key
+	}
+	// A cache miss or a failed refresh still has the last successful IP.
+	// Falling through to the check name would revive pre-resolution fails
+	// after the check had already recovered on the IP series.
+	return s.lastResolved(target.Address)
 }
 
 func (s *Server) targetGate(ctx context.Context, cfg config.Config, key string) (bool, time.Time, error) {
