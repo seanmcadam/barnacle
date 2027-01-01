@@ -94,7 +94,7 @@ func (s *Server) installPost(w http.ResponseWriter, r *http.Request) {
 		s.installError(w, r, http.StatusBadRequest, form, "the authorized_keys line could not be built")
 		return
 	}
-	pinned := s.pinnedHostKey(form.Name)
+	pinned := s.pinnedHostKey(form.Name, form.Address)
 	if pinned == "" {
 		pinned = form.HostKey
 	}
@@ -185,7 +185,7 @@ func (s *Server) preflightAfterInstall(w http.ResponseWriter, r *http.Request, f
 		}
 	}
 	if form.Save {
-		stored := s.pinnedHostKey(form.Name)
+		stored := s.pinnedHostKey(form.Name, form.Address)
 		if err := ssh.Confirm(stored, form.HostKey, report.Pin); err != nil {
 			refused = confirmHint(err, report.Pin)
 		} else if err := preflight.AllowSave(report, form.Acknowledge); err != nil {
@@ -348,9 +348,31 @@ func decodeInstall(r *http.Request) (installForm, []byte, error) {
 	return form, password, nil
 }
 
-func (s *Server) pinnedHostKey(name string) string {
+func (s *Server) pinnedHostKey(name, address string) string {
+	if pin := s.sshPinForHost(name); pin != "" {
+		return pin
+	}
+	return s.sshPinForHost(address)
+}
+
+// sshPinForHost returns the saved SSH pin for a host, name, or address.
+// A hostname target matches its canonical IP, and an IP target matches a
+// hostname that resolves to that IP, so a scan or probe cannot treat a
+// pinned machine as unpinned just because the address spelling changed.
+func (s *Server) sshPinForHost(host string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	hostID := s.targetKey(host)
 	for _, target := range s.config().Targets {
-		if target.Name == name && target.SSH != nil {
+		if target.SSH == nil {
+			continue
+		}
+		if target.Address == host || target.ScheduleName() == host || strings.TrimSpace(target.Name) == host {
+			return target.SSH.HostKey
+		}
+		if hostID != "" && s.targetKey(target.Address) == hostID {
 			return target.SSH.HostKey
 		}
 	}

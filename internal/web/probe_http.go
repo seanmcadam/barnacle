@@ -274,12 +274,7 @@ func (s *Server) probeOptions(host string) probe.Options {
 	if opt.Transport == nil {
 		opt.Transport = probe.Live{}
 	}
-	for _, target := range cfg.Targets {
-		if target.SSH != nil && (target.Address == host || target.ScheduleName() == host || target.Name == host) {
-			opt.Pinned = target.SSH.HostKey
-			break
-		}
-	}
+	opt.Pinned = s.sshPinForHost(host)
 	if len(cfg.KeyStore.Keys) > 0 {
 		id := cfg.KeyStore.Keys[0].ID
 		if pem, err := s.privatePEM(id); err == nil {
