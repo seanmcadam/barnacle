@@ -34,7 +34,9 @@ func run(args []string, stderr io.Writer) int {
 		return 2
 	}
 	if err := gate(*profile, *minStr, coverFunc, stderr); err != nil {
-		fmt.Fprintf(stderr, "coverage.sh: %s\n", err)
+		if _, werr := fmt.Fprintf(stderr, "coverage.sh: %s\n", err); werr != nil {
+			return 1
+		}
 		return 1
 	}
 	return 0
@@ -70,7 +72,9 @@ func gate(profile, minStr string, cover func(string) (string, error), stderr io.
 	if err := check(actual, min); err != nil {
 		return err
 	}
-	fmt.Fprintf(stderr, "coverage.sh: total coverage %.1f%% meets minimum %.1f%%\n", actual, min)
+	if _, err := fmt.Fprintf(stderr, "coverage.sh: total coverage %.1f%% meets minimum %.1f%%\n", actual, min); err != nil {
+		return err
+	}
 	return nil
 }
 

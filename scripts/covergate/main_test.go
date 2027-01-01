@@ -276,6 +276,21 @@ func TestCoverFuncMissingFile(t *testing.T) {
 	}
 }
 
+func TestGateWriteError(t *testing.T) {
+	okPath := clockProfile(t, ".")
+	err := gate(okPath, "88.0", coverFunc, failWriter{})
+	if err == nil || !strings.Contains(err.Error(), "write failed") {
+		t.Fatalf("gate() err = %v, want write failed", err)
+	}
+}
+
+func TestRunWriteError(t *testing.T) {
+	lowPath := clockProfile(t, "^$")
+	if code := run([]string{"-profile", lowPath, "-min", "88.0"}, failWriter{}); code != 1 {
+		t.Fatalf("run(write error) = %d, want 1", code)
+	}
+}
+
 func TestGateInvalidMin(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "coverage.out")
@@ -287,6 +302,10 @@ func TestGateInvalidMin(t *testing.T) {
 		t.Fatalf("gate() err = %v, want invalid min", err)
 	}
 }
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
 
 func clockProfile(t *testing.T, run string) string {
 	t.Helper()
