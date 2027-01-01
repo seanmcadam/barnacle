@@ -342,13 +342,13 @@ func TestScanIdentityLookupEdges(t *testing.T) {
 	if got := srv.targetKeyContext(context.Background(), "  "); got != "" {
 		t.Fatalf("empty target key %q", got)
 	}
-	if got := srv.resolveAndStoreContext(nil, "snmp.example"); got != "192.0.2.1" {
-		t.Fatalf("nil ctx store %q", got)
+	if got := srv.resolveAndStoreContext(context.Background(), "snmp.example"); got != "192.0.2.1" {
+		t.Fatalf("store %q", got)
 	}
-	if got := srv.resolveAddresses(nil, []string{"other.example"}); len(got) != 1 || got[0] != "192.0.2.2" {
-		t.Fatalf("nil ctx resolve %v", got)
+	if got := srv.resolveAddresses(context.Background(), []string{"other.example"}); len(got) != 1 || got[0] != "192.0.2.2" {
+		t.Fatalf("resolve %v", got)
 	}
-	if _, _, _, ok := srv.lookupScanTarget(nil, "empty"); ok {
+	if _, _, _, ok := srv.lookupScanTarget(context.Background(), "empty"); ok {
 		t.Fatal("empty address matched")
 	}
 	if _, ok := srv.hostnameTargetForIP(context.Background(), "192.0.2.9"); ok {
@@ -419,7 +419,7 @@ func TestLastResolvedAndPinIdentityHelpers(t *testing.T) {
 	if got := srv.resolveAddresses(context.Background(), nil); len(got) != 0 {
 		t.Fatalf("empty resolve %v", got)
 	}
-	if _, _, _, ok := srv.lookupScanTarget(nil, "missing"); ok {
+	if _, _, _, ok := srv.lookupScanTarget(context.Background(), "missing"); ok {
 		t.Fatal("missing target matched")
 	}
 }

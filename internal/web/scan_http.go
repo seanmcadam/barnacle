@@ -107,9 +107,6 @@ func (s *Server) scanIdentity(target config.Target) (key, host string) {
 // the same way the target page does. Stale hostnames are resolved with
 // bounded parallelism, and a fresh cache entry still matches its IP.
 func (s *Server) lookupScanTarget(ctx context.Context, name string) (config.Target, string, string, bool) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	target, ok := findConfiguredTarget(s.config(), name)
 	if !ok {
 		ip := collect.LiteralIdentity(name)

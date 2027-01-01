@@ -150,9 +150,6 @@ func (s *Server) resolveAddresses(ctx context.Context, addresses []string) []str
 	if len(addresses) == 0 {
 		return out
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	sem := make(chan struct{}, resolveParallel)
 	var wg sync.WaitGroup
 	for i, address := range addresses {
@@ -201,9 +198,6 @@ func (s *Server) resolveAndStore(address string) string {
 }
 
 func (s *Server) resolveAndStoreContext(ctx context.Context, address string) string {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	now := s.clock.Now()
 	lookupCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
