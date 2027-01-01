@@ -221,6 +221,8 @@ ooze ran on Go 1.27.5. It has no release binaries. Using it in Barnacle would ad
 
 ## Decision
 
+Gate 1 approved this choice on 2027-01-01.
+
 **Gremlins v0.10.2**, installed as a CI-only binary and pinned in `scripts/tools.json`.
 
 Reasons:
@@ -236,6 +238,8 @@ Nightly plus `workflow_dispatch` plus label `mutation`. No default PR mutation j
 golangci-lint stays the lint runner. First extra linters: `unused`, `ineffassign`.
 
 ## Runner-up
+
+Gate 1 decided not to use go-mutesting. The research runner-up remains:
 
 **avito-tech/go-mutesting**, built from a pinned commit or a repaired release, CI-only.
 
