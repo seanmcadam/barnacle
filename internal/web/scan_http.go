@@ -84,24 +84,16 @@ func scanRef(key string, target config.Target) string {
 	return target.ScheduleName()
 }
 
-// scanIdentity is the limiter and report key for a configured target.
-// The canonical IP is preferred. A hostname that has not resolved yet
-// falls back to the configured address so the scan can still run.
-func (s *Server) scanIdentity(target config.Target) (key, host string) {
-	key = s.targetKey(target.Address)
-	host = key
-	if host == "" {
-		host = strings.TrimSpace(target.Address)
-		key = host
-	}
-	return key, host
-}
-
-// pageScanIdentity is the scan key used while rendering a target page.
+// scanIdentity is the limiter, report, and hold key for a configured target.
 // It uses the cached canonical IP and does not wait on DNS, matching
-// requirement 8.13. An unresolved hostname falls back to the address.
-func (s *Server) pageScanIdentity(target config.Target) (key, host string) {
+// requirement 8.13. After the resolve TTL the last answer is kept so the
+// hold key stays the IP scanPost stored. An unresolved hostname falls
+// back to the configured address so the scan can still run.
+func (s *Server) scanIdentity(target config.Target) (key, host string) {
 	key = s.pageKey(target.Address)
+	if key == "" {
+		key = s.lastResolved(target.Address)
+	}
 	host = key
 	if host == "" {
 		host = strings.TrimSpace(target.Address)
@@ -111,15 +103,21 @@ func (s *Server) pageScanIdentity(target config.Target) (key, host string) {
 }
 
 // lookupScanTarget finds the configured target for a scan URL.
-// Name, address, and a literal IP match the same way the target page
-// does. A hostname address is also matched by the resolved canonical
-// IP, because Scan links use that IP.
+// Name, address, a literal IP, and a cached hostname identity match
+// the same way the target page does. A hostname is resolved only when
+// that cache cannot answer, and the walk stops at the first match.
 func (s *Server) lookupScanTarget(name string) (config.Target, string, string, bool) {
-	target, ok := findConfiguredTarget(s.config(), name)
+	target, ok := s.configuredTarget(name)
 	if !ok {
 		ip := collect.LiteralIdentity(name)
 		if ip != "" {
 			for _, candidate := range s.config().Targets {
+				if collect.LiteralIdentity(candidate.Address) != "" {
+					continue
+				}
+				if _, fresh := s.cachedKey(strings.TrimSpace(candidate.Address)); fresh {
+					continue
+				}
 				if s.targetKey(candidate.Address) == ip {
 					target, ok = candidate, true
 					break
@@ -129,6 +127,9 @@ func (s *Server) lookupScanTarget(name string) (config.Target, string, string, b
 	}
 	if !ok {
 		return config.Target{}, "", "", false
+	}
+	if collect.LiteralIdentity(target.Address) == "" {
+		s.targetKey(target.Address)
 	}
 	key, host := s.scanIdentity(target)
 	if host == "" {

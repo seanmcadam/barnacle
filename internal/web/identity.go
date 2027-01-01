@@ -102,6 +102,19 @@ func (s *Server) cachedKey(address string) (string, bool) {
 	return row.ip, true
 }
 
+// lastResolved is the last successful hostname answer, including after
+// the TTL. Page renders use it so a held scan stays keyed by the same
+// IP after the cache expires, without waiting on DNS.
+func (s *Server) lastResolved(address string) string {
+	address = strings.TrimSpace(address)
+	if address == "" {
+		return ""
+	}
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	return s.resolved[address].ip
+}
+
 func (s *Server) resolveLater(address string) {
 	s.keysMu.Lock()
 	if s.resolving == nil {
