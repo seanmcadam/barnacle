@@ -9,6 +9,8 @@ package web
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,7 +20,6 @@ import (
 	"github.com/seanmcadam/barnacle/internal/config"
 	"github.com/seanmcadam/barnacle/internal/keystore"
 	"github.com/seanmcadam/barnacle/internal/keystore/mem"
-	"github.com/seanmcadam/barnacle/internal/probe/fake"
 )
 
 func TestUISanity(t *testing.T) {
@@ -96,7 +97,12 @@ func TestUISanity(t *testing.T) {
 	})
 
 	t.Run("probe: invalid IP-shaped hosts are rejected before dialing", func(t *testing.T) {
-		h, _ := editorHandlerOpt(t, config.Default(), nil, &fake.Transport{})
+		h := outboundProbeHandler(t, config.Default(), func(_ context.Context, host string) (string, error) {
+			if host == "switch250" {
+				return "192.0.2.250", nil
+			}
+			return "", errors.New("no such host")
+		})
 		token := csrfOf(t, editorGet(t, h, "/probe"))
 		res := postFormCookie(t, h, "/probe", token, url.Values{"csrf": {token}, "host": {"999.1.1.1"}})
 		body := string(readBody(t, res))
