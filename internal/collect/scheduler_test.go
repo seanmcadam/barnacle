@@ -768,6 +768,7 @@ type hierarchyCollector struct {
 	samples []model.Sample
 	alerts  []model.Alert
 	before  func()
+	collect func(context.Context) (Result, error)
 }
 
 func (h *hierarchyCollector) Name() string { return h.name }
@@ -782,6 +783,9 @@ func (h *hierarchyCollector) Identity() string {
 func (h *hierarchyCollector) Collect(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	if h.collect != nil {
+		return h.collect(ctx)
 	}
 	if h.before != nil {
 		h.before()

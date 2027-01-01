@@ -35,6 +35,17 @@ const (
 
 var envelopeAAD = []byte("barnacle-keystore-v1")
 
+// marshalConfig, marshalBundle, marshalJSON, newAESCipher, and newGCM
+// are the encode and cipher helpers Export and the envelope use. Tests
+// replace them to force those error returns.
+var (
+	marshalConfig = config.Marshal
+	marshalBundle = config.MarshalBundle
+	marshalJSON   = json.Marshal
+	newAESCipher  = aes.NewCipher
+	newGCM        = cipher.NewGCM
+)
+
 // Download is one pretty-printed JSON download (requirement 4.5).
 type Download struct {
 	// Document is the download buffer, not a file path.
@@ -63,7 +74,7 @@ func Export(cfg config.Config, ks KeyStore, passphrase string) (Download, error)
 		return Download{}, err
 	}
 	if passphrase == "" {
-		doc, err := config.Marshal(cfg)
+		doc, err := marshalConfig(cfg)
 		if err != nil {
 			return Download{}, err
 		}
@@ -79,7 +90,7 @@ func Export(cfg config.Config, ks KeyStore, passphrase string) (Download, error)
 	if err != nil {
 		return Download{}, err
 	}
-	doc, err := config.MarshalBundle(config.Bundle{Config: cfg, Keys: &env})
+	doc, err := marshalBundle(config.Bundle{Config: cfg, Keys: &env})
 	if err != nil {
 		return Download{}, err
 	}
@@ -180,7 +191,7 @@ func seal(cfg config.Config, ks KeyStore, passphrase string) (config.Envelope, e
 			PrivateKey: base64.StdEncoding.EncodeToString(pemBytes),
 		})
 	}
-	plain, err := json.Marshal(sealed)
+	plain, err := marshalJSON(sealed)
 	if err != nil {
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
@@ -189,11 +200,11 @@ func seal(cfg config.Config, ks KeyStore, passphrase string) (config.Envelope, e
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
 	key := argon2.IDKey([]byte(passphrase), salt, sealTime, sealMemory, sealThreads, sealKeyLen)
-	block, err := aes.NewCipher(key)
+	block, err := newAESCipher(key)
 	if err != nil {
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := newGCM(block)
 	if err != nil {
 		return config.Envelope{}, fmt.Errorf("keystore: %w", err)
 	}
@@ -234,11 +245,11 @@ func openEnvelope(env config.Envelope, passphrase string) ([]byte, error) {
 		return nil, fmt.Errorf("keystore: ciphertext: %w", err)
 	}
 	key := argon2.IDKey([]byte(passphrase), salt, env.Time, env.Memory, env.Threads, sealKeyLen)
-	block, err := aes.NewCipher(key)
+	block, err := newAESCipher(key)
 	if err != nil {
 		return nil, fmt.Errorf("keystore: %w", err)
 	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := newGCM(block)
 	if err != nil {
 		return nil, fmt.Errorf("keystore: %w", err)
 	}

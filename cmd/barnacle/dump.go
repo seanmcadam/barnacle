@@ -33,7 +33,7 @@ func dump(stdout, stderr io.Writer, opt options) int {
 		logger.Print(err)
 		return 1
 	}
-	store, err := openDumpStore(file.Config)
+	store, err := openDumpMetricStore(file.Config)
 	if err != nil {
 		logger.Print(err)
 		return 1
@@ -60,6 +60,9 @@ func configPath(opt options) string {
 	}
 	return path
 }
+
+// openDumpMetricStore opens dump storage. Tests replace it to inject Close errors.
+var openDumpMetricStore = openDumpStore
 
 // openDumpStore opens metric storage for a dump.
 // A missing on-disk store is an error. The open does not create the

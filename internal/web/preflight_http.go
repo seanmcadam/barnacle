@@ -126,13 +126,8 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 		s.preflightError(w, r, http.StatusBadRequest, form, "the public key could not be read")
 		return
 	}
-	pinned := ""
+	pinned := s.pinnedHostKey(form.Name, form.Address)
 	existed := false
-	for _, target := range s.config().Targets {
-		if target.Name == form.Name && target.SSH != nil {
-			pinned = target.SSH.HostKey
-		}
-	}
 	if pinned == "" {
 		pinned = form.HostKey
 	}
@@ -170,7 +165,7 @@ func (s *Server) preflightPost(w http.ResponseWriter, r *http.Request) {
 	refused := ""
 	polling := ""
 	if form.Save {
-		stored := s.pinnedHostKey(form.Name)
+		stored := s.pinnedHostKey(form.Name, form.Address)
 		if err := ssh.Confirm(stored, form.HostKey, report.Pin); err != nil {
 			refused = confirmHint(err, report.Pin)
 		} else if err := preflight.AllowSave(report, form.Acknowledge); err != nil {

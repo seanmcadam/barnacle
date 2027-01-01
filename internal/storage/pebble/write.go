@@ -470,9 +470,6 @@ func (d *DB) deleteExpiredTraps(h int64) error {
 func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte) ([]byte, error)) error {
 	lower := []byte{kind}
 	upper := keyTimeSeq(kind, h, 0)
-	if bytes.Compare(lower, upper) >= 0 {
-		return nil
-	}
 	for {
 		iter, err := d.pebbleIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper})
 		if err != nil {
