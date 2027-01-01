@@ -214,6 +214,40 @@ func TestRetainCorruptAndGoodLogsInSameAndLaterBatches(t *testing.T) {
 	}
 }
 
+func TestRetainExactBatchCorruptLogs(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	n := logIndexDeleteBatch
+	events := make([]model.LogEvent, 0, n)
+	for i := 0; i < n; i++ {
+		events = append(events, model.LogEvent{
+			Time: base.Add(time.Duration(i) * time.Second), Host: "pi", Severity: 3, Message: fmt.Sprintf("old-%d", i),
+		})
+	}
+	if err := db.AppendLogs(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		overwritePrimary(t, db, logKey(base.Add(time.Duration(i)*time.Second).UnixNano(), uint64(i+1)), []byte{1})
+	}
+	keep := base.Add(time.Duration(n+5) * time.Second)
+	if err := db.Retain(ctx, keep, keep); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := db.ListLogs(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queried, err := db.QueryLogs(ctx, "pi", 3, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 0 || len(queried) != 0 {
+		t.Fatalf("exact-batch corrupt logs list=%d query=%d", len(listed), len(queried))
+	}
+}
+
 func TestRetainAllCorruptExpiredLogsAndTraps(t *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(t)
