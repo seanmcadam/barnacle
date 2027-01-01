@@ -41,9 +41,10 @@ type DB struct {
 	// NewIter runs after the underlying DB is closed, and a corrupt SST
 	// races with Pebble's background table-stats collector, so these
 	// hooks are the way tests force read, iterator, and commit errors.
-	getErr    error
-	iterErr   error
-	commitErr error
+	getErr     error
+	iterErr    error
+	commitErr  error
+	commitHook func(sync bool)
 }
 
 var _ storage.Store = (*DB)(nil)
@@ -236,6 +237,9 @@ func (d *DB) apply(b *pebble.Batch, sync bool) (err error) {
 	}
 	if err = d.pebbleCommit(b, opt); err != nil {
 		return fmt.Errorf("storage: commit: %w", err)
+	}
+	if d.commitHook != nil {
+		d.commitHook(sync)
 	}
 	return nil
 }

@@ -273,6 +273,8 @@ func (d *DB) Retain(ctx context.Context, samplesHorizon, eventsHorizon time.Time
 		_ = b.Close()
 		return err
 	}
+	// Intermediate log, trap, and leftover-index batches commit without
+	// sync. This final commit fsyncs the WAL, including those writes.
 	return d.apply(b, true)
 }
 
@@ -427,7 +429,7 @@ func (d *DB) seriesIDs() ([]uint64, error) {
 }
 
 // logIndexDeleteBatch is how many expired index keys one delete pass holds.
-const logIndexDeleteBatch = 256
+const logIndexDeleteBatch = 4096
 
 func (d *DB) deleteExpiredLogs(h int64) error {
 	return d.deleteExpiredIndexed(prefixLog, h, func(k, v []byte) ([]byte, error) {
@@ -462,8 +464,9 @@ func (d *DB) deleteExpiredTraps(h int64) error {
 }
 
 // deleteExpiredIndexed removes primary keys strictly before h together
-// with the matching index key. Each batch is synced before the next
-// page, so a crash leaves both views of an event or neither.
+// with the matching index key. Each batch commits both deletes together,
+// so a crash leaves both views of an event or neither. Retain syncs once
+// after the last batch.
 func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte) ([]byte, error)) error {
 	lower := []byte{kind}
 	upper := keyTimeSeq(kind, h, 0)
@@ -511,7 +514,7 @@ func (d *DB) deleteExpiredIndexed(kind byte, h int64, indexKey func(k, v []byte)
 				return err
 			}
 		}
-		if err := d.apply(b, true); err != nil {
+		if err := d.apply(b, false); err != nil {
 			return err
 		}
 		if len(doomed) < logIndexDeleteBatch {
@@ -545,7 +548,7 @@ func (d *DB) deleteExpiredIndex(kind byte, h int64, parseTS func([]byte) (int64,
 					return err
 				}
 			}
-			if err := d.apply(b, true); err != nil {
+			if err := d.apply(b, false); err != nil {
 				return err
 			}
 		}
