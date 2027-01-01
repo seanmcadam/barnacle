@@ -5,6 +5,13 @@ on:
     branches:
       - main
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+      - labeled
+      - unlabeled
 
 permissions:
   contents: read
@@ -52,3 +59,72 @@ jobs:
           name: coverage
           path: coverage.out
           if-no-files-found: error
+
+  policy:
+    name: policy
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      needs_approval: ${{ steps.policy.outputs.needs_approval }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: scripts/policy
+        id: policy
+        env:
+          POLICY_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eu
+          go_version=$(awk '/^go [0-9]/ { print $2; exit }' go.mod)
+          docker run --rm \
+            --volume "$PWD:/src" \
+            --volume "$GITHUB_EVENT_PATH:/github_event.json:ro" \
+            --volume "$GITHUB_OUTPUT:/github_output" \
+            --workdir /src \
+            --env GOTOOLCHAIN=local \
+            --env GITHUB_EVENT_NAME \
+            --env GITHUB_EVENT_PATH=/github_event.json \
+            --env GITHUB_OUTPUT=/github_output \
+            --env GITHUB_ACTIONS \
+            --env POLICY_BASE \
+            --env GIT_CONFIG_COUNT=1 \
+            --env GIT_CONFIG_KEY_0=safe.directory \
+            --env GIT_CONFIG_VALUE_0='*' \
+            "golang:${go_version}" \
+            go run ./scripts/policy
+
+  owner-approval:
+    name: owner-approval
+    if: github.event_name == 'pull_request' && needs.policy.outputs.needs_approval == 'true'
+    needs: policy
+    runs-on: ubuntu-24.04
+    environment: owner-approval
+    steps:
+      - name: Owner approved
+        run: echo "owner-approval environment approved"
+
+  required:
+    name: required
+    if: always() && github.event_name == 'pull_request'
+    needs:
+      - test
+      - policy
+      - owner-approval
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require green checks
+        run: |
+          set -eu
+          test "${{ needs.test.result }}" = success
+          test "${{ needs.policy.result }}" = success
+          if [ "${{ needs.policy.outputs.needs_approval }}" = "true" ]; then
+            test "${{ needs.owner-approval.result }}" = success
+          else
+            case "${{ needs.owner-approval.result }}" in
+              success|skipped) ;;
+              *) exit 1 ;;
+            esac
+          fi

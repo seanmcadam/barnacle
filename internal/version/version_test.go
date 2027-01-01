@@ -42,6 +42,10 @@ func TestLabel(t *testing.T) {
 	if got := version.Label(); got != "1.2 (995e0d0)" {
 		t.Fatalf("two-part version label %q", got)
 	}
+	version.Version = "v1.2.3-rc.1"
+	if got := version.Label(); got != "v1.2.3-rc.1 (995e0d0)" {
+		t.Fatalf("prerelease label %q", got)
+	}
 	version.Version = "dev"
 	version.Commit = "branch-name"
 	if got := version.Label(); got != "dev (branch-name)" {

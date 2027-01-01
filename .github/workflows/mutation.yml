@@ -1,0 +1,36 @@
+name: Mutation
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    types:
+      - labeled
+      - synchronize
+
+permissions:
+  contents: read
+
+jobs:
+  gremlins:
+    name: gremlins
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'mutation')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Run Gremlins
+        run: |
+          set -eu
+          go_version=$(awk '/^go [0-9]/ { print $2; exit }' go.mod)
+          ver=$(awk -F'"' '/"gremlins"/ { print $4; exit }' scripts/tools.json)
+          docker run --rm \
+            --volume "$PWD:/src" \
+            --workdir /src \
+            --env GOTOOLCHAIN=local \
+            --env HOME=/tmp \
+            "golang:${go_version}" \
+            sh -eu -c "go install github.com/go-gremlins/gremlins/cmd/gremlins@${ver} && \"\$(go env GOPATH)/bin/gremlins\" unleash --schemata ./internal/updown ./internal/collect"

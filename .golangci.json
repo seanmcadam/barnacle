@@ -8,7 +8,9 @@
     "enable": [
       "errcheck",
       "govet",
-      "staticcheck"
+      "ineffassign",
+      "staticcheck",
+      "unused"
     ],
     "exclusions": {
       "paths": [
