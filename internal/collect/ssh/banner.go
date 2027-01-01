@@ -46,6 +46,7 @@ type BannerOptions struct {
 	Address string
 	Port    int
 	Timeout time.Duration
+	Lookup  collect.LookupIP
 	Clock   clock.Clock
 }
 
@@ -58,6 +59,7 @@ type Banner struct {
 	address  string
 	port     int
 	timeout  time.Duration
+	lookup   collect.LookupIP
 	clock    clock.Clock
 }
 
@@ -82,7 +84,7 @@ func NewBanner(opt BannerOptions) (*Banner, error) {
 	}
 	return &Banner{
 		name: opt.Name, identity: collect.LiteralIdentity(opt.Address),
-		address: opt.Address, port: port, timeout: timeout, clock: clk,
+		address: opt.Address, port: port, timeout: timeout, lookup: opt.Lookup, clock: clk,
 	}, nil
 }
 
@@ -99,7 +101,7 @@ func (b *Banner) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
 	}
-	if id, err := collect.ResolveIdentity(ctx, b.address, nil); err != nil {
+	if id, err := collect.ResolveIdentity(ctx, b.address, b.lookup); err != nil {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
@@ -117,23 +119,29 @@ func (b *Banner) Collect(ctx context.Context) (collect.Result, error) {
 	return b.ok(), nil
 }
 
+func (b *Banner) label() string {
+	return collect.SampleTarget(b.identity, b.name)
+}
+
 func (b *Banner) ok() collect.Result {
 	now := b.clock.Now()
+	id := b.label()
 	return collect.Result{
 		Success: true,
-		Samples: []model.Sample{bannerSample(b.identity, now, 1)},
-		Blobs:   []model.Blob{bannerBlob(b.identity, now, model.CollectNote{})},
+		Samples: []model.Sample{bannerSample(id, now, 1)},
+		Blobs:   []model.Blob{bannerBlob(id, now, model.CollectNote{})},
 	}
 }
 
 func (b *Banner) fail(err error) collect.Result {
 	now := b.clock.Now()
 	reason := BannerReason(err)
+	id := b.label()
 	return collect.Result{
 		Success: false,
 		Problem: errors.New(reason),
-		Samples: []model.Sample{bannerSample(b.identity, now, 0)},
-		Blobs:   []model.Blob{bannerBlob(b.identity, now, model.CollectNote{Error: reason, Since: now})},
+		Samples: []model.Sample{bannerSample(id, now, 0)},
+		Blobs:   []model.Blob{bannerBlob(id, now, model.CollectNote{Error: reason, Since: now})},
 	}
 }
 

@@ -32,7 +32,7 @@ func (s *Server) metricSections(ctx context.Context, target string, start, end t
 	grouped := make(map[string][]metricRow)
 	for _, item := range series {
 		title, ok := metricFamily(item.Name)
-		if !ok || labelValue(item, model.LabelTarget) != target {
+		if !ok || labelValue(item, model.LabelTarget) == "" || labelValue(item, model.LabelTarget) != target {
 			continue
 		}
 		sample, ok, err := s.store.LatestSample(ctx, item, end)
@@ -135,6 +135,17 @@ func labelValue(series model.Series, name string) string {
 		}
 	}
 	return ""
+}
+
+// emptyTarget reports a leftover series written before resolve failures
+// carried a stable target label. Pages, graphs, and Prometheus skip it.
+func emptyTarget(series model.Series) bool {
+	for _, label := range series.Labels {
+		if label.Name == model.LabelTarget {
+			return label.Value == ""
+		}
+	}
+	return false
 }
 
 func metricLabel(series model.Series) string {

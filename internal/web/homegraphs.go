@@ -238,8 +238,16 @@ func (s *Server) homeSeriesView(cfg config.Config, item config.HomeSeries) serie
 	if ok {
 		display = homeTargetName(target)
 		key = s.pageKey(target.Address)
+		if key == "" {
+			key = s.lastResolved(target.Address)
+		}
 	}
 	check, checkNote := resolveHomeCheck(target, ok, item)
+	if key == "" && check != "" {
+		key = check
+	} else if key == "" && ok {
+		key = target.ScheduleName()
+	}
 	legend := display + " " + item.Metric
 	if item.Interface != "" {
 		legend = display + " " + homeIfaceDisplay(target, ok, item.Interface) + " " + item.Metric

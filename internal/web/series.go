@@ -34,6 +34,9 @@ func (s *Server) latestSample(ctx context.Context, target, series string, start,
 // latestCheckSample reads one DNS or HTTP series for a canonical IP and
 // check identity. Ping and host series stay on latestSample.
 func (s *Server) latestCheckSample(ctx context.Context, target, check, series string, start, end time.Time) (model.Sample, bool, error) {
+	if target == "" {
+		target = check
+	}
 	sample, ok, err := s.store.LatestSample(ctx, model.Series{
 		Name: series,
 		Labels: []model.Label{
@@ -93,6 +96,9 @@ func (s *Server) earliestSample(ctx context.Context, target, series string) (mod
 }
 
 func (s *Server) earliestCheckSample(ctx context.Context, target, check, series string) (model.Sample, bool, error) {
+	if target == "" {
+		target = check
+	}
 	return s.store.EarliestSample(ctx, model.Series{
 		Name: series,
 		Labels: []model.Label{

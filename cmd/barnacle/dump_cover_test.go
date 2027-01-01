@@ -305,3 +305,40 @@ func (s dumpFailStore) GetTargetMeta(ctx context.Context, ip string) (model.Targ
 	}
 	return s.Store.GetTargetMeta(ctx, ip)
 }
+
+func TestDumpSkipsEmptyTargetLabel(t *testing.T) {
+	if !dumpEmptyTarget(model.Series{Name: "dns_ok", Labels: []model.Label{{Name: model.LabelTarget, Value: ""}}}) {
+		t.Fatal("empty target kept")
+	}
+	if dumpEmptyTarget(model.Series{Name: "dns_ok", Labels: []model.Label{{Name: model.LabelTarget, Value: "lookup"}}}) {
+		t.Fatal("named target skipped")
+	}
+	if dumpEmptyTarget(model.Series{Name: "note"}) {
+		t.Fatal("series without a target label skipped")
+	}
+
+	store, err := mem.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	when := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	if err := store.AppendSamples(context.Background(), []model.Sample{
+		{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: ""}, {Name: model.LabelCheck, Value: "lookup"}}}, Time: when, Value: 0},
+		{Series: model.Series{Name: model.MetricDNSOK, Labels: []model.Label{{Name: model.LabelTarget, Value: "lookup"}, {Name: model.LabelCheck, Value: "lookup"}}}, Time: when, Value: 0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	var out bytes.Buffer
+	if err := writeDump(&out, store, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if strings.Contains(got, "target= ") || strings.Contains(got, "target=\n") || strings.Contains(got, "target= check=") {
+		t.Fatalf("empty target dumped\n%s", got)
+	}
+	if !strings.Contains(got, "sample series=dns_ok target=lookup check=lookup") {
+		t.Fatalf("named sample missing\n%s", got)
+	}
+}
