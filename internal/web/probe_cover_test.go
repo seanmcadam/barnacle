@@ -150,7 +150,7 @@ func TestProbePostAndApplyErrors(t *testing.T) {
 	})
 
 	t.Run("probe: apply rejects CSRF, bad JSON, a missing token, and a save error", func(t *testing.T) {
-		_, h, clk, path := probeCoverServer(t)
+		_, h, clk, _ := probeCoverServer(t)
 		token := csrfFromGET(t, h, "/probe")
 		probed := postFormCookie(t, h, "/probe", token, url.Values{"csrf": {token}, "host": {"192.0.2.10"}})
 		form := applyForm(string(readBody(t, probed)))
@@ -180,9 +180,7 @@ func TestProbePostAndApplyErrors(t *testing.T) {
 			t.Fatalf("expired %d %s", expired.StatusCode, readBody(t, expired))
 		}
 
-		srv2, h2, clk2, path2 := probeCoverServer(t)
-		_ = path
-		token = csrfFromGET(t, h2, "/probe")
+		srv2, h2, clk2, _ := probeCoverServer(t)
 		first := apiJSON(t, h2, "/api/probe", `{"host":"192.0.2.20"}`, "")
 		var probedJSON struct {
 			Host  string `json:"host"`
@@ -213,7 +211,6 @@ func TestProbePostAndApplyErrors(t *testing.T) {
 		if formFail.StatusCode != http.StatusBadRequest {
 			t.Fatalf("form apply save %d %s", formFail.StatusCode, readBody(t, formFail))
 		}
-		_ = path2
 	})
 
 	t.Run("probe: the 33rd held run drops the first token", func(t *testing.T) {
