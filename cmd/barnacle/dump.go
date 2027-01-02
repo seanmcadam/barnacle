@@ -298,13 +298,16 @@ func dumpDeviceLine(m config.Monitor, key string) string {
 
 // storeIdentity finds the canonical IP collectors stored for m when DNS
 // is unavailable. Device metadata is keyed by IP. Check series carry the
-// check name beside that IP.
+// check name beside that IP. A hostname that changed address leaves more
+// than one matching IP; the IP with the newest sample is the current key.
 func storeIdentity(ctx context.Context, store storage.Store, m config.Monitor) (string, error) {
 	series, err := store.ListSeries(ctx)
 	if err != nil {
 		return "", err
 	}
-	seen := make(map[string]struct{})
+	metaOK := make(map[string]bool)
+	var best string
+	var bestTime time.Time
 	for _, item := range series {
 		var ip, check string
 		for _, label := range item.Labels {
@@ -320,24 +323,40 @@ func storeIdentity(ctx context.Context, store storage.Store, m config.Monitor) (
 			continue
 		}
 		if m.Check != "" {
-			if check == m.Check {
-				return canon, nil
+			if check != m.Check {
+				continue
 			}
-			continue
+		} else {
+			ok, seen := metaOK[canon]
+			if !seen {
+				meta, found, err := store.GetTargetMeta(ctx, canon)
+				if err != nil {
+					return "", err
+				}
+				ok = found && meta.Name == m.Name
+				metaOK[canon] = ok
+			}
+			if !ok {
+				continue
+			}
 		}
-		if _, ok := seen[canon]; ok {
-			continue
-		}
-		seen[canon] = struct{}{}
-		meta, ok, err := store.GetTargetMeta(ctx, canon)
+		sample, found, err := store.LatestSample(ctx, item, time.Time{})
 		if err != nil {
 			return "", err
 		}
-		if ok && meta.Name == m.Name {
-			return canon, nil
+		if best == "" {
+			best = canon
+			if found {
+				bestTime = sample.Time
+			}
+			continue
+		}
+		if found && (bestTime.IsZero() || sample.Time.After(bestTime)) {
+			best = canon
+			bestTime = sample.Time
 		}
 	}
-	return "", nil
+	return best, nil
 }
 
 func dumpOutages(ctx context.Context, store storage.Store, m config.Monitor, key string) ([]model.Outage, error) {
