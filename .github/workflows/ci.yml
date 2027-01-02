@@ -115,6 +115,9 @@ jobs:
       - owner-approval
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
       - name: Require owner-approval reviewers
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,13 +128,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/environments/owner-approval")
           printf '%s\n' "$env_json"
-          printf '%s\n' "$env_json" | jq -e '
-            [.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | .reviewer.login]
-            | index("seanmcadam") != null
-          ' >/dev/null || {
-            echo "owner-approval environment does not require reviewer seanmcadam" >&2
-            exit 1
-          }
+          printf '%s\n' "$env_json" | scripts/approval-gate.sh reviewers
 
       - name: Require green checks
         env:
@@ -151,16 +148,7 @@ jobs:
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals")
             printf '%s\n' "$approvals"
-            printf '%s\n' "$approvals" | jq -e '
-              any(.[];
-                .state == "approved"
-                and .user.login == "seanmcadam"
-                and any(.environments[]?; .name == "owner-approval")
-              )
-            ' >/dev/null || {
-              echo "owner-approval has no approval from seanmcadam" >&2
-              exit 1
-            }
+            printf '%s\n' "$approvals" | scripts/approval-gate.sh approvals
           else
             case "${{ needs.owner-approval.result }}" in
               success|skipped) ;;
