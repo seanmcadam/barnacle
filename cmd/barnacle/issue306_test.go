@@ -90,17 +90,23 @@ func TestIssue306DumpFallbackCornerCases(t *testing.T) {
 
 	t.Run("a target that changed IP follows the newer samples", func(t *testing.T) {
 		store := issue306Store(t)
+		ctx := context.Background()
+		// Newer samples sit on the lexicographically later IP so this
+		// fails if dump still returns the first ListSeries match.
 		issue306Samples(t, store, []model.Sample{
-			issue306Ping("192.0.2.20", older, 0),
-			issue306Ping("192.0.2.10", newer, 0),
+			issue306Ping("192.0.2.10", older, 0),
+			issue306Ping("192.0.2.20", newer, 1),
 		})
-		issue306Meta(t, store, "192.0.2.20", "gateway")
 		issue306Meta(t, store, "192.0.2.10", "gateway")
+		issue306Meta(t, store, "192.0.2.20", "gateway")
+		if err := store.PutOutage(ctx, model.Outage{Target: "192.0.2.20", Start: newer}); err != nil {
+			t.Fatal(err)
+		}
 		got := issue306Dump(t, store, config.Target{Name: "gateway", Address: "gw.example"})
-		if !strings.Contains(got, "device target=192.0.2.10 state=up") {
+		if !strings.Contains(got, "device target=192.0.2.20 state=down") {
 			t.Fatalf("dump\n%s", got)
 		}
-		if strings.Contains(got, "device target=192.0.2.20 ") {
+		if strings.Contains(got, "device target=192.0.2.10 ") {
 			t.Fatalf("dump kept the previous IP:\n%s", got)
 		}
 	})
