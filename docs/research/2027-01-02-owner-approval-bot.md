@@ -49,3 +49,12 @@ After the request, `pending_deployments` still returned one pending deployment. 
 The GitHub App installation token used by this builder cannot approve the `owner-approval` deployment. The API rejected the review, and the job stayed pending.
 
 This run could not test a bot token that GitHub treats as `seanmcadam`. `prevent_self_review` is false, so a credential that can act as that user might still approve. That path remains untested.
+
+Later, the same run recorded an approval:
+
+- login: `seanmcadam`
+- state: `approved`
+- environment: `owner-approval`
+- comment: `Approved by Sean (PR #322: gremlins pin, new Actions)`
+
+That record shows the `seanmcadam` account can approve the gate. It does not show whether the approver was Sean or a bot using that account. The installation token tested above still received HTTP 403.

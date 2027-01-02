@@ -146,7 +146,7 @@ Flow:
 1. The `policy` job runs `scripts/policy`. Hard failures (pretty JSON, license, branch name, PR body, `needs-review`, research links, unloadable config, CLI golden mismatch) fail that job.
 2. If the policy job sees a new dependency or a CLI golden change versus the merge base, it sets output `needs_approval=true`.
 3. Job `owner-approval` runs only when `needs_approval=true`. It uses `environment: owner-approval`. GitHub holds the job until the required reviewer approves the deployment.
-4. Job `required` is the single required status check. It fails if `GET /repos/{owner}/{repo}/environments/owner-approval` has no `required_reviewers` entry with at least one reviewer. It passes only when `test`, `policy`, and, when needed, `owner-approval` succeed. When `needs_approval` is true, it also fails unless the workflow-run approvals API records `"state": "approved"`. A skipped `owner-approval` job is success when `needs_approval` is not true.
+4. Job `required` is the single required status check. It fails unless `GET /repos/{owner}/{repo}/environments/owner-approval` lists `seanmcadam` as a required reviewer. It passes only when `test`, `policy`, and, when needed, `owner-approval` succeed. When `needs_approval` is true, it also fails unless the workflow-run approvals API records an approval by `seanmcadam` for environment `owner-approval`. A skipped `owner-approval` job is success when `needs_approval` is not true.
 
 When nothing is detected, `owner-approval` is skipped and Sean is not asked.
 
