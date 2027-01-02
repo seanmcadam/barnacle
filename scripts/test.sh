@@ -520,7 +520,7 @@ parse_args() {
   expanded=
   for stage in $stages; do
     if [ "$stage" = all ]; then
-      expanded="${expanded} lint fmt vet unit docker integration"
+      expanded="${expanded} policy lint fmt vet unit docker integration"
     else
       expanded="${expanded} ${stage}"
     fi

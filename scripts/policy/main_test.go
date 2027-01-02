@@ -29,6 +29,9 @@ func TestPrettyJSON(t *testing.T) {
 	if err := prettyJSON([]byte("{\n\t\"a\": 1\n}\n")); err == nil {
 		t.Fatal("tab indent should fail")
 	}
+	if err := prettyJSON([]byte("{\n    \"a\": 1\n}\n")); err == nil {
+		t.Fatal("four-space indent should fail")
+	}
 }
 
 func TestBranch(t *testing.T) {
@@ -413,6 +416,20 @@ func TestDocsAndTag(t *testing.T) {
 	if err := checkDocs(dir, "link", base); err == nil {
 		t.Fatal("bad research name should fail")
 	}
+	if err := os.Remove(filepath.Join(dir, "docs/research/notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docs/research/2027-01-01-notes.md"), []byte("n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-m", "named research")
+	if err := checkDocs(dir, "no link", base); err == nil {
+		t.Fatal("unlinked research file should fail")
+	}
+	if err := checkDocs(dir, "see docs/research/2027-01-01-notes.md", base); err != nil {
+		t.Fatal(err)
+	}
 
 	git("tag", "-a", "v1.2.3", "-m", "rel")
 	if err := checkTag(dir, "v1.2.3"); err != nil {
@@ -424,6 +441,16 @@ func TestDocsAndTag(t *testing.T) {
 	}
 	if err := checkTag(dir, "1.2.3"); err == nil {
 		t.Fatal("unprefixed tag should fail")
+	}
+}
+
+func TestLicenseSPDX(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "missing.go"), []byte("package missing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkLicense(dir); err == nil {
+		t.Fatal("missing LICENSE should fail")
 	}
 }
 

@@ -133,6 +133,8 @@ These tracked files stay YAML:
 - `.github/workflows/ci.yml`
 - `.github/workflows/docker.yml`
 - `.github/workflows/nightly.yml`
+- `.github/workflows/tag.yml`
+- `.github/workflows/mutation.yml`
 - any new Compose or GitHub workflow file
 
 ## Approval unlock
@@ -220,7 +222,7 @@ Change `.github/workflows/ci.yml` `pull_request` triggers to include `opened`, `
 
 Add jobs `owner-approval` and `required` as described in [Approval unlock](#approval-unlock).
 
-Keep mutation testing in `.github/workflows/nightly.yml`, plus `workflow_dispatch`, plus the `mutation` label job.
+Keep mutation testing in `.github/workflows/mutation.yml`, on the nightly schedule, `workflow_dispatch`, and the `mutation` label.
 
 Keep the coverage gate as it is.
 

@@ -60,6 +60,9 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 			return 1
 		}
 	}
+	for _, line := range res.reports {
+		_, _ = fmt.Fprintf(stdout, "policy: %s\n", line)
+	}
 	if res.needsApproval {
 		_, _ = fmt.Fprintln(stdout, "policy: owner approval required")
 		for _, line := range res.approvalReasons {

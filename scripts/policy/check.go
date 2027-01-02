@@ -42,6 +42,8 @@ var (
 		".github/workflows/ci.yml",
 		".github/workflows/docker.yml",
 		".github/workflows/nightly.yml",
+		".github/workflows/tag.yml",
+		".github/workflows/mutation.yml",
 	}
 	configLoads = []string{
 		"deploy/examples/lan.json",
@@ -58,6 +60,7 @@ var (
 type result struct {
 	needsApproval   bool
 	approvalReasons []string
+	reports         []string
 }
 
 type eventFile struct {
@@ -103,6 +106,11 @@ func checkAll(root string, getenv func(string) string) (result, error) {
 			res.needsApproval = true
 			res.approvalReasons = reasons
 		}
+		reports, err := versionBumpReports(root, base)
+		if err != nil {
+			return res, err
+		}
+		res.reports = reports
 	}
 	if getenv("GITHUB_EVENT_NAME") == "pull_request" {
 		ev, err := readEvent(getenv("GITHUB_EVENT_PATH"))
@@ -122,7 +130,11 @@ func checkAll(root string, getenv func(string) string) (result, error) {
 }
 
 func checkPrettyJSON(root string) error {
-	for _, rel := range jsonFiles {
+	files, err := scopedJSON(root)
+	if err != nil {
+		return err
+	}
+	for _, rel := range files {
 		path := filepath.Join(root, rel)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -139,20 +151,15 @@ func prettyJSON(data []byte) error {
 	if len(data) == 0 || data[len(data)-1] != '\n' {
 		return fmt.Errorf("JSON must end with a newline")
 	}
+	if bytes.Contains(data, []byte("\t")) {
+		return fmt.Errorf("JSON must use spaces, not tabs")
+	}
 	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
-	// Pretty-print means two-space indent, no tabs, and a trailing newline.
-	if bytes.Contains(data, []byte("\t")) {
-		return fmt.Errorf("JSON must use spaces, not tabs")
-	}
-	if !bytes.Contains(data, []byte("\n  ")) && bytes.Contains(bytes.TrimSpace(data), []byte("{")) && len(bytes.TrimSpace(data)) > 2 {
-		// compact object on one line
-		if !bytes.Contains(data[:len(data)-1], []byte("\n")) {
-			return fmt.Errorf("JSON must be pretty-printed")
-		}
-	}
+	minIndent := 0
+	multiline := bytes.Contains(data[:len(data)-1], []byte("\n"))
 	for _, line := range bytes.Split(data[:len(data)-1], []byte("\n")) {
 		if len(line) == 0 {
 			continue
@@ -160,17 +167,77 @@ func prettyJSON(data []byte) error {
 		trim := bytes.TrimLeft(line, " ")
 		indent := len(line) - len(trim)
 		if indent%2 != 0 {
-			return fmt.Errorf("JSON indent must be a multiple of two spaces")
+			return fmt.Errorf("JSON indent must be two spaces")
 		}
+		if indent > 0 && (minIndent == 0 || indent < minIndent) {
+			minIndent = indent
+		}
+	}
+	if !multiline {
+		return fmt.Errorf("JSON must be pretty-printed")
+	}
+	if minIndent != 0 && minIndent != 2 {
+		return fmt.Errorf("JSON must be pretty-printed with two-space indent")
 	}
 	return nil
 }
 
+func scopedJSON(root string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	add := func(rel string) {
+		if seen[rel] {
+			return
+		}
+		seen[rel] = true
+		out = append(out, rel)
+	}
+	for _, rel := range jsonFiles {
+		add(rel)
+	}
+	for _, dir := range []string{"deploy", "integration", "scripts"} {
+		err := filepath.Walk(filepath.Join(root, dir), func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if info.IsDir() {
+				if info.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".json") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			add(filepath.ToSlash(rel))
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func checkYAML(root string) error {
-	for _, rel := range yamlFiles {
+	files, err := scopedYAML(root)
+	if err != nil {
+		return err
+	}
+	for _, rel := range files {
 		path := filepath.Join(root, rel)
 		data, err := os.ReadFile(path)
 		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
 			return fmt.Errorf("%s: %w", rel, err)
 		}
 		trim := bytes.TrimSpace(data)
@@ -184,6 +251,48 @@ func checkYAML(root string) error {
 		}
 	}
 	return nil
+}
+
+func scopedYAML(root string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	add := func(rel string) {
+		if seen[rel] {
+			return
+		}
+		seen[rel] = true
+		out = append(out, rel)
+	}
+	for _, rel := range yamlFiles {
+		add(rel)
+	}
+	for _, dir := range []string{".", "integration", ".github/workflows"} {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml") {
+				continue
+			}
+			if dir == "." && !strings.HasPrefix(name, "compose") {
+				continue
+			}
+			rel := name
+			if dir != "." {
+				rel = dir + "/" + name
+			}
+			add(rel)
+		}
+	}
+	return out, nil
 }
 
 func checkLicense(root string) error {
@@ -361,21 +470,19 @@ func approvalReasons(root, base string) ([]string, error) {
 	for _, item := range newJSONPins(baseTools, headTools) {
 		reasons = append(reasons, "new scripts/tools.json pin "+item)
 	}
-	for _, rel := range []string{".github/workflows/ci.yml", ".github/workflows/docker.yml", ".github/workflows/nightly.yml", ".github/workflows/tag.yml", ".github/workflows/mutation.yml"} {
-		head, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		baseFile, _ := gitShow(root, base, rel)
-		for _, item := range newMatches(usesRE, string(baseFile), string(head)) {
-			reasons = append(reasons, "new GitHub Action "+item)
-		}
-		for _, item := range newMatches(fromRE, string(baseFile), string(head)) {
-			reasons = append(reasons, "new base image "+item)
-		}
+	headUses, headImages, err := workflowRefs(root, "")
+	if err != nil {
+		return nil, err
+	}
+	baseUses, baseImages, err := workflowRefs(root, base)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range added(baseUses, headUses) {
+		reasons = append(reasons, "new GitHub Action "+item)
+	}
+	for _, item := range added(baseImages, headImages) {
+		reasons = append(reasons, "new base image "+item)
 	}
 	headDocker, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
 	if err != nil {
@@ -397,6 +504,97 @@ func approvalReasons(root, base string) ([]string, error) {
 		reasons = append(reasons, "CLI golden changed")
 	}
 	return reasons, nil
+}
+
+func workflowRefs(root, base string) (map[string]bool, map[string]bool, error) {
+	uses := map[string]bool{}
+	images := map[string]bool{}
+	var files []string
+	if base == "" {
+		listed, err := scopedYAML(root)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, rel := range listed {
+			if strings.HasPrefix(rel, ".github/workflows/") {
+				files = append(files, rel)
+			}
+		}
+	} else {
+		cmd := exec.Command("git", "ls-tree", "-r", "--name-only", base, ".github/workflows")
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, rel := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if rel != "" {
+				files = append(files, rel)
+			}
+		}
+	}
+	for _, rel := range files {
+		var data []byte
+		var err error
+		if base == "" {
+			data, err = os.ReadFile(filepath.Join(root, rel))
+		} else {
+			data, err = gitShow(root, base, rel)
+		}
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, nil, err
+		}
+		for item := range matchSet(usesRE, string(data)) {
+			uses[item] = true
+		}
+		for item := range matchSet(fromRE, string(data)) {
+			images[item] = true
+		}
+	}
+	return uses, images, nil
+}
+
+func versionBumpReports(root, base string) ([]string, error) {
+	headMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return nil, err
+	}
+	baseMod, err := gitShow(root, base, "go.mod")
+	if err != nil {
+		return nil, err
+	}
+	baseVer := parseGoModVersions(string(baseMod))
+	headVer := parseGoModVersions(string(headMod))
+	var reports []string
+	for mod, ver := range headVer {
+		old, ok := baseVer[mod]
+		if ok && old != ver {
+			reports = append(reports, "version bump "+mod+" "+old+" -> "+ver)
+		}
+	}
+	return reports, nil
+}
+
+func parseGoModVersions(text string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "//") || line == "require (" || line == ")" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[0] == "require" {
+			out[fields[1]] = fields[2]
+			continue
+		}
+		if len(fields) >= 2 && !strings.HasPrefix(fields[0], "module") && !strings.HasPrefix(fields[0], "go") && !strings.HasPrefix(fields[0], "replace") && !strings.HasPrefix(fields[0], "tool") && !strings.HasPrefix(fields[0], "exclude") && !strings.HasPrefix(fields[0], "retract") {
+			out[fields[0]] = fields[1]
+		}
+	}
+	return out
 }
 
 func gitShow(root, base, rel string) ([]byte, error) {
