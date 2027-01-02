@@ -35,6 +35,7 @@ usage() {
 Usage: scripts/test.sh [--arch amd64|arm64] [stage ...]
 
 Stages, in this order when more than one is named (default: all):
+  policy        scripts/policy working-rule checks
   lint          golangci-lint, version from scripts/tools.json, config .golangci.json
   fmt           gofmt -l
   vet           go vet ./...
@@ -184,6 +185,13 @@ docker_go() {
     --env GOTOOLCHAIN=local \
     --env CGO_ENABLED=1 \
     --env GOLANGCI_LINT_CACHE=/cache/golangci \
+    --env GITHUB_EVENT_NAME \
+    --env GITHUB_EVENT_PATH \
+    --env GITHUB_OUTPUT \
+    --env GITHUB_REF_TYPE \
+    --env GITHUB_REF_NAME \
+    --env GITHUB_ACTIONS \
+    --env POLICY_BASE \
     --env GIT_CONFIG_COUNT=1 \
     --env GIT_CONFIG_KEY_0=safe.directory \
     --env GIT_CONFIG_VALUE_0='*' \
@@ -247,6 +255,13 @@ EOF
       exit 1
       ;;
   esac
+}
+
+stage_policy() {
+  # The test job inherits pull_request event variables, but this stage does
+  # not mount the event file. PR body, label, and branch checks stay in the
+  # policy job. This stage checks the repository files.
+  docker_go env -u GITHUB_EVENT_NAME -u GITHUB_EVENT_PATH -u GITHUB_OUTPUT -u GITHUB_ACTIONS go run ./scripts/policy
 }
 
 stage_lint() {
@@ -480,7 +495,7 @@ parse_args() {
       --arch=*)
         arch=${1#--arch=}
         ;;
-      lint|fmt|vet|unit|docker|integration|dev|all)
+      policy|lint|fmt|vet|unit|docker|integration|dev|all)
         stages="${stages} $1"
         ;;
       *)
@@ -508,7 +523,7 @@ parse_args() {
   expanded=
   for stage in $stages; do
     if [ "$stage" = all ]; then
-      expanded="${expanded} lint fmt vet unit docker integration"
+      expanded="${expanded} policy lint fmt vet unit docker integration"
     else
       expanded="${expanded} ${stage}"
     fi

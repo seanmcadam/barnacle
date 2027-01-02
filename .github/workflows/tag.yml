@@ -1,0 +1,30 @@
+name: Tag
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: tag
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check annotated SemVer tag
+        run: |
+          set -eu
+          go_version=$(awk '/^go [0-9]/ { print $2; exit }' go.mod)
+          docker run --rm \
+            --volume "$PWD:/src" \
+            --workdir /src \
+            --env GOTOOLCHAIN=local \
+            "golang:${go_version}" \
+            go run ./scripts/policy tag "${GITHUB_REF_NAME}"

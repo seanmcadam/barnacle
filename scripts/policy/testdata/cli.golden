@@ -1,0 +1,25 @@
+barnacle: usage: barnacle [version|dump|check|capture]
+usage: barnacle check [--print] [path]
+barnacle capture profile|smart|syslog [flags]
+
+Write one redacted golden input. Hostnames, addresses, serials, MACs, and
+usernames are replaced. The command refuses to write when a secret-looking
+string remains. Run it from the repository root. Existing files are kept
+unless --force is set.
+
+  barnacle capture profile --address 127.0.0.1 --user USER --key FILE \
+    --profile linux --hostname "$(hostname)" --name workstation \
+    --source "Linux Mint workstation" --dir internal/parse/testdata
+  barnacle capture smart --address 127.0.0.1 --user USER --key FILE \
+    --profile linux --device /dev/sda --hostname "$(hostname)" \
+    --name workstation --source "Linux Mint workstation disk" \
+    --dir internal/parse/testdata
+  logger -n 127.0.0.1 -P 514 "barnacle-capture"
+  barnacle capture syslog --from http://127.0.0.1:8080 \
+    --hostname "$(hostname)" --name workstation \
+    --source "Linux Mint workstation, logger" --dir internal/parse/testdata
+
+--hostname and --username may be repeated. The SSH user is redacted too.
+Pass every single-label hostname that appears. Dotted names other than
+localhost and *.example are rewritten. --source is one public line
+(device and OS), not a hostname.

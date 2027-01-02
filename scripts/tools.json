@@ -1,3 +1,4 @@
 {
-  "golangciLint": "v2.16.0"
+  "golangciLint": "v2.16.0",
+  "gremlins": "v0.10.2"
 }
