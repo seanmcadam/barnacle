@@ -14,8 +14,10 @@ import (
 	"os"
 )
 
+var exit = os.Exit
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Getenv))
+	exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Getenv))
 }
 
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
