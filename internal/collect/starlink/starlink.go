@@ -45,6 +45,7 @@ type Options struct {
 	StatusInterval  time.Duration
 	HistoryInterval time.Duration
 	MapInterval     time.Duration
+	Lookup          collect.LookupIP
 	Clock           clock.Clock
 }
 
@@ -59,6 +60,7 @@ type Collector struct {
 	historyInterval time.Duration
 	mapInterval     time.Duration
 	clock           clock.Clock
+	lookup          collect.LookupIP
 
 	lastStatus  time.Time
 	lastHistory time.Time
@@ -131,7 +133,7 @@ func New(opt Options) (*Collector, error) {
 		name: opt.Name, identity: collect.LiteralIdentity(addr), address: addr, sourceIP: opt.SourceIP,
 		timeout: timeout, statusInterval: statusEvery,
 		historyInterval: historyEvery, mapInterval: mapEvery,
-		clock: clk, alerts: map[string]bool{},
+		clock: clk, lookup: opt.Lookup, alerts: map[string]bool{},
 	}, nil
 }
 
@@ -152,11 +154,11 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, err
 	}
-	if id, err := collect.ResolveIdentity(ctx, c.address, nil); err != nil {
+	if id, err := collect.ResolveIdentity(ctx, c.address, c.lookup); err != nil {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
-		return failResult(c.identity, c.clock.Now(), err), nil
+		return failResult(collect.SampleTarget(c.identity, c.name), c.clock.Now(), err), nil
 	} else {
 		c.identity = id
 	}

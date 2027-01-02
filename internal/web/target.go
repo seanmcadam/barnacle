@@ -235,7 +235,13 @@ func skipNote(gated, pingFailed bool) string {
 }
 
 func (s *Server) pageTargetKey(target config.Target) string {
-	return s.pageKey(target.Address)
+	if key := s.pageKey(target.Address); key != "" {
+		return key
+	}
+	// A cache miss or a failed refresh still has the last successful IP.
+	// Falling through to the check name would revive pre-resolution fails
+	// after the check had already recovered on the IP series.
+	return s.lastResolved(target.Address)
 }
 
 func (s *Server) targetGate(ctx context.Context, cfg config.Config, key string) (bool, time.Time, error) {
@@ -344,11 +350,14 @@ func (s *Server) capabilitySection(ctx context.Context, choice sectionChoice, ta
 
 func (s *Server) sectionRows(ctx context.Context, choice sectionChoice, key string, series []model.Series, start, end time.Time) ([]metricRow, error) {
 	if key == "" {
-		return nil, nil
+		if choice.Kind != sectionCheck || choice.CheckID == "" {
+			return nil, nil
+		}
+		key = choice.CheckID
 	}
 	var rows []metricRow
 	for _, item := range series {
-		if labelValue(item, model.LabelTarget) != key {
+		if labelValue(item, model.LabelTarget) == "" || labelValue(item, model.LabelTarget) != key {
 			continue
 		}
 		if choice.Kind == sectionCheck && labelValue(item, model.LabelCheck) != choice.CheckID {
@@ -373,6 +382,9 @@ func (s *Server) sectionRows(ctx context.Context, choice sectionChoice, key stri
 }
 
 func (s *Server) checkStateRow(ctx context.Context, choice sectionChoice, key string, now time.Time) (metricRow, error) {
+	if key == "" {
+		key = choice.CheckID
+	}
 	if key == "" {
 		return metricRow{}, nil
 	}

@@ -42,13 +42,20 @@ type resolvedAddr struct {
 // monitorKey is the store identity of one configured monitor.
 // The local host has no address and uses the loopback key. Every other
 // monitor uses the canonical IP of its address. A hostname is resolved
-// the same way the collectors resolve it.
+// the same way the collectors resolve it. Until that lookup succeeds the
+// configured name is the key, matching the collector sample fallback.
 func (s *Server) monitorKey(m config.Monitor) string {
 	if m.Kind == config.KindHost {
 		return collect.HostIdentity
 	}
 	key := s.targetKey(m.Address)
-	if m.Check != "" && key != "" {
+	if key == "" {
+		key = s.lastResolved(m.Address)
+	}
+	if key == "" {
+		return m.Name
+	}
+	if m.Check != "" {
 		return model.CheckTarget(key, m.Check)
 	}
 	return key

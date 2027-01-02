@@ -204,6 +204,60 @@ func TestBannerEdges(t *testing.T) {
 		if err != nil || res.Success || res.Problem == nil {
 			t.Fatalf("unresolved %v %+v", err, res)
 		}
+		if len(res.Samples) != 1 || len(res.Samples[0].Series.Labels) != 1 || res.Samples[0].Series.Labels[0].Value != "core1" {
+			t.Fatalf("unresolved labels %+v", res.Samples)
+		}
+		if len(res.Blobs) != 1 || res.Blobs[0].Target != "core1" {
+			t.Fatalf("unresolved blob %+v", res.Blobs)
+		}
+	})
+
+	t.Run("ssh banner: NXDOMAIN and timeout keep the target name label", func(t *testing.T) {
+		nx, err := ssh.NewBanner(ssh.BannerOptions{
+			Name: "core1", Address: "core1.example", Port: 22, Timeout: 200 * time.Millisecond,
+			Lookup: func(context.Context, string, string) ([]net.IP, error) {
+				return nil, &net.DNSError{Err: "no such host", Name: "core1.example", IsNotFound: true}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := nx.Collect(context.Background())
+		if err != nil || res.Success || len(res.Samples) != 1 || res.Samples[0].Series.Labels[0].Value != "core1" {
+			t.Fatalf("nxdomain %v %+v", err, res)
+		}
+		timed, err := ssh.NewBanner(ssh.BannerOptions{
+			Name: "core1", Address: "core1.example", Port: 22, Timeout: 200 * time.Millisecond,
+			Lookup: func(context.Context, string, string) ([]net.IP, error) {
+				return nil, context.DeadlineExceeded
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err = timed.Collect(context.Background())
+		if err != nil || res.Success || len(res.Samples) != 1 || res.Samples[0].Series.Labels[0].Value != "core1" {
+			t.Fatalf("timeout %v %+v", err, res)
+		}
+		v6, err := ssh.NewBanner(ssh.BannerOptions{
+			Name: "core1", Address: "core1.example", Port: 22, Timeout: 200 * time.Millisecond,
+			Lookup: func(context.Context, string, string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("2001:db8::17")}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err = v6.Collect(context.Background())
+		if err != nil || res.Success {
+			t.Fatalf("ipv6 collect %v %+v", err, res)
+		}
+		if v6.Identity() != "2001:db8::17" {
+			t.Fatalf("ipv6 identity %q", v6.Identity())
+		}
+		if len(res.Samples) != 1 || res.Samples[0].Series.Labels[0].Value != "2001:db8::17" {
+			t.Fatalf("ipv6 labels %+v", res.Samples)
+		}
 	})
 
 	t.Run("ssh banner: cancellation during the probe stores nothing", func(t *testing.T) {

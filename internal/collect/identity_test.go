@@ -48,6 +48,15 @@ func TestResolveIdentityPrefersIPv4(t *testing.T) {
 	}
 }
 
+func TestSampleTarget(t *testing.T) {
+	if got := SampleTarget("192.0.2.53", "wan"); got != "192.0.2.53" {
+		t.Fatalf("identity %q", got)
+	}
+	if got := SampleTarget("", "wan"); got != "wan" {
+		t.Fatalf("fallback %q", got)
+	}
+}
+
 func TestURLIdentity(t *testing.T) {
 	if got := URLIdentity("https://192.0.2.8:8443/status"); got != "192.0.2.8" {
 		t.Fatalf("got %q", got)

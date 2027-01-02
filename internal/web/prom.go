@@ -73,7 +73,7 @@ func (s *Server) promQueryRange(w http.ResponseWriter, r *http.Request) {
 	width, rollup := rollupWidth(start, end, step)
 	var result []any
 	for _, item := range series {
-		if !sel.matches(item) {
+		if emptyTarget(item) || !sel.matches(item) {
 			continue
 		}
 		var points []promPoint
@@ -149,7 +149,7 @@ func (s *Server) promQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	var result []any
 	for _, item := range series {
-		if !sel.matches(item) {
+		if emptyTarget(item) || !sel.matches(item) {
 			continue
 		}
 		samples, err := s.store.QuerySamples(r.Context(), item, at.Add(-s.instantQueryLookback()), at.Add(time.Second))
@@ -185,7 +185,7 @@ func (s *Server) promLabels(w http.ResponseWriter, r *http.Request) {
 	}
 	names := map[string]struct{}{}
 	for _, item := range series {
-		if !anyMatch(selectors, item) {
+		if emptyTarget(item) || !anyMatch(selectors, item) {
 			continue
 		}
 		names["__name__"] = struct{}{}
@@ -210,7 +210,7 @@ func (s *Server) promLabelValues(w http.ResponseWriter, r *http.Request) {
 	}
 	values := map[string]struct{}{}
 	for _, item := range series {
-		if !anyMatch(selectors, item) {
+		if emptyTarget(item) || !anyMatch(selectors, item) {
 			continue
 		}
 		if name == "__name__" {
@@ -239,7 +239,7 @@ func (s *Server) promSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	var result []any
 	for _, item := range series {
-		if !anyMatch(selectors, item) {
+		if emptyTarget(item) || !anyMatch(selectors, item) {
 			continue
 		}
 		result = append(result, metricLabels(item))

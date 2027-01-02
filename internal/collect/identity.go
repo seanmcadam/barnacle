@@ -78,6 +78,16 @@ func URLIdentity(raw string) string {
 	return u.Hostname()
 }
 
+// SampleTarget is the series target label. After a successful lookup it
+// is the canonical IP. Until then it is the configured name, matching
+// StoreKey's fallback, so a resolve failure does not write target="".
+func SampleTarget(identity, name string) string {
+	if identity != "" {
+		return identity
+	}
+	return name
+}
+
 // StoreKey is the outage and alert identity of c. An empty Identity
 // falls back to Name so a test collector can keep a non-IP key.
 // A DNS or HTTP collector may also implement StoreKey() so two checks

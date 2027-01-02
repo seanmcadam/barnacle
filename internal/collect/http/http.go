@@ -65,6 +65,7 @@ type Options struct {
 	SkipVerify      bool
 	Liveness        bool
 	Transport       http.RoundTripper
+	Lookup          collect.LookupIP
 	Clock           clock.Clock
 }
 
@@ -83,6 +84,7 @@ type Collector struct {
 	matchRe   *regexp.Regexp
 	live      bool
 	transport http.RoundTripper
+	lookup    collect.LookupIP
 	clock     clock.Clock
 }
 
@@ -159,6 +161,7 @@ func New(opt Options) (*Collector, error) {
 		matchRe:   re,
 		live:      opt.Liveness,
 		transport: transport,
+		lookup:    opt.Lookup,
 		clock:     clk,
 	}, nil
 }
@@ -188,7 +191,7 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		return collect.Result{}, err
 	}
 	now := c.clock.Now()
-	if id, err := collect.ResolveIdentity(ctx, collect.URLIdentity(c.url), nil); err != nil {
+	if id, err := collect.ResolveIdentity(ctx, collect.URLIdentity(c.url), c.lookup); err != nil {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
@@ -303,7 +306,7 @@ func (c *Collector) finish(now time.Time, snap spanTimes, status int, cert *x509
 }
 
 func (c *Collector) sample(name string, extra []model.Label, now time.Time, value float64) model.Sample {
-	labels := CheckLabels(c.identity, c.check)
+	labels := CheckLabels(collect.SampleTarget(c.identity, c.name), c.check)
 	labels = append(labels, extra...)
 	return model.Sample{Series: model.Series{Name: name, Labels: labels}, Time: now, Value: value}
 }

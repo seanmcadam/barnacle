@@ -196,7 +196,7 @@ func writeDump(w io.Writer, store storage.Store, cfg config.Config) error {
 		}
 	}
 	for i, item := range series {
-		if !found[i].ok {
+		if !found[i].ok || dumpEmptyTarget(item) {
 			continue
 		}
 		sample := found[i].sample
@@ -386,6 +386,15 @@ func dumpOutageTarget(target string) string {
 		return "target=" + device + " check=" + check
 	}
 	return "target=" + target
+}
+
+func dumpEmptyTarget(series model.Series) bool {
+	for _, label := range series.Labels {
+		if label.Name == model.LabelTarget {
+			return label.Value == ""
+		}
+	}
+	return false
 }
 
 func labelText(series model.Series) string {

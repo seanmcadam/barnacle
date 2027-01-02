@@ -77,6 +77,7 @@ type Options struct {
 	Timeout  time.Duration
 	Liveness bool
 	Resolver Resolver
+	Lookup   collect.LookupIP
 	Clock    clock.Clock
 }
 
@@ -92,6 +93,7 @@ type Collector struct {
 	timeout  time.Duration
 	live     bool
 	resolver Resolver
+	lookup   collect.LookupIP
 	clock    clock.Clock
 }
 
@@ -139,6 +141,7 @@ func New(opt Options) (*Collector, error) {
 		timeout:  opt.Timeout,
 		live:     opt.Liveness,
 		resolver: resolver,
+		lookup:   opt.Lookup,
 		clock:    clk,
 	}, nil
 }
@@ -168,7 +171,7 @@ func (c *Collector) Collect(ctx context.Context) (collect.Result, error) {
 		return collect.Result{}, err
 	}
 	now := c.clock.Now()
-	if id, err := collect.ResolveIdentity(ctx, c.server, nil); err != nil {
+	if id, err := collect.ResolveIdentity(ctx, c.server, c.lookup); err != nil {
 		if ctx.Err() != nil {
 			return collect.Result{}, ctx.Err()
 		}
@@ -224,7 +227,7 @@ func (c *Collector) sample(name string, now time.Time, value float64) model.Samp
 		Series: model.Series{
 			Name: name,
 			Labels: []model.Label{
-				{Name: model.LabelTarget, Value: c.identity},
+				{Name: model.LabelTarget, Value: collect.SampleTarget(c.identity, c.name)},
 				{Name: model.LabelCheck, Value: c.check},
 			},
 		},
