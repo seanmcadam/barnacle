@@ -1,0 +1,20 @@
+{
+  "id": 32909477295,
+  "node_id": "EN_kwDOWNlSqM8AAAAHqY7Frw",
+  "name": "owner-approval",
+  "url": "https://api.github.com/repos/seanmcadam/barnacle/environments/owner-approval",
+  "html_url": "https://github.com/seanmcadam/barnacle/deployments/activity_log?environments_filter=owner-approval",
+  "created_at": "2027-01-01T22:23:48Z",
+  "updated_at": "2027-01-01T22:23:48Z",
+  "can_admins_bypass": true,
+  "protection_rules": [
+    {
+      "id": 79116929,
+      "node_id": "GA_kwDOWNlSqM4EtzqB",
+      "type": "required_reviewers",
+      "prevent_self_review": false,
+      "reviewers": []
+    }
+  ],
+  "deployment_branch_policy": null
+}

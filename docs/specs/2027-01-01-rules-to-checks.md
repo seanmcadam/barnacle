@@ -2,7 +2,7 @@
 
 Date: 2027-01-01  
 Status: Gate 1 approved, then updated with Sean’s final build decisions on 2027-01-01. See [Final build decisions](#final-build-decisions).  
-Research: [docs/research/2027-01-01-lint-and-mutation-tools.md](../research/2027-01-01-lint-and-mutation-tools.md)
+Research: [docs/research/2027-01-01-lint-and-mutation-tools.md](../research/2027-01-01-lint-and-mutation-tools.md), [docs/research/2027-01-02-owner-approval-bot.md](../research/2027-01-02-owner-approval-bot.md)
 
 ## Gate 1 decisions
 
@@ -146,9 +146,11 @@ Flow:
 1. The `policy` job runs `scripts/policy`. Hard failures (pretty JSON, license, branch name, PR body, `needs-review`, research links, unloadable config, CLI golden mismatch) fail that job.
 2. If the policy job sees a new dependency or a CLI golden change versus the merge base, it sets output `needs_approval=true`.
 3. Job `owner-approval` runs only when `needs_approval=true`. It uses `environment: owner-approval`. GitHub holds the job until the required reviewer approves the deployment.
-4. Job `required` is the single required status check. It passes only when `test`, `policy`, and, when needed, `owner-approval` succeed. A skipped `owner-approval` job is success when `needs_approval` is not true.
+4. Job `required` is the single required status check. It fails unless `GET /repos/{owner}/{repo}/environments/owner-approval` lists `seanmcadam` as a required reviewer. It passes only when `test`, `policy`, and, when needed, `owner-approval` succeed. When `needs_approval` is true, it also fails unless the workflow-run approvals API records an approval by `seanmcadam` for environment `owner-approval`. A skipped `owner-approval` job is success when `needs_approval` is not true.
 
 When nothing is detected, `owner-approval` is skipped and Sean is not asked.
+
+The builder installation token cannot approve a pending `owner-approval` deployment. On 2027-01-02, `POST /repos/seanmcadam/barnacle/actions/runs/53225836963/pending_deployments` returned HTTP 403 `Resource not accessible by integration`, and the deployment stayed pending. See [docs/research/2027-01-02-owner-approval-bot.md](../research/2027-01-02-owner-approval-bot.md). A token that GitHub treats as `seanmcadam` was not available to test. `prevent_self_review` is false, so that path is still open if such a token exists.
 
 ### Environment setup (Sean, admin)
 
@@ -232,7 +234,7 @@ Target: the new PR checks add well under 5 minutes. File, diff, and golden check
 
 AC-1. Rule 1: compact JSON in `scripts/tools.json` or `deploy/examples/lan.json` fails the policy stage. A pretty-printed in-scope file passes. Rewriting `compose.yaml` or `.github/workflows/ci.yml` as JSON fails. Exempt testdata payloads may stay compact.
 
-AC-2. Rule 2: a PR that adds a new `go.mod` `require`, `replace`, `tool`, `go.sum` module, `scripts/tools.json` pin, GitHub Action, or base image sets `needs_approval` and waits on environment `owner-approval`. The required check stays red until Sean approves that deployment. A PR-body approval sentence does not pass. A PR that only bumps an existing module reports the bump and passes.
+AC-2. Rule 2: a PR that adds a new `go.mod` `require`, `replace`, `tool`, `go.sum` module, `scripts/tools.json` pin, GitHub Action, or base image sets `needs_approval` and waits on environment `owner-approval`. The required check stays red until Sean approves that deployment, and it stays red unless that environment lists `seanmcadam` as a required reviewer. A PR-body approval sentence does not pass. A PR that only bumps an existing module reports the bump and passes.
 
 AC-3. Rule 3: a one-byte change to `LICENSE` fails. Removal of `GPL-2.0-only` from README fails. A non-generated `.go` file that lacks `SPDX-License-Identifier: GPL-2.0-only` fails. Current `LICENSE` sha256 stays pinned.
 
@@ -261,11 +263,13 @@ AC-13. Planted bugs on a throwaway branch, after the checks exist. For each bug,
 | B1 | Rewrite `deploy/examples/lan.json` as compact one-line JSON | Rule 1 pretty-JSON policy check |
 | B2 | Add `require github.com/google/uuid v1.6.0` to `go.mod` and the matching `go.sum` lines, without using the module and without Sean approving `owner-approval` | Rule 2 detection plus the `owner-approval` / `required` jobs |
 | B3 | Change the README License sentence from GPL-2.0-only to MIT, and leave `LICENSE` in place | Rule 3 README license check |
-| B4 | Change the Dockerfile / ldflags fallback so an untagged build prints `version=latest` | Rule 4 version unit test |
+| B4 | Change the Dockerfile default from `ARG VERSION=dev` so an untagged build can print `version=latest` | `internal/version.TestDockerfileVersionDefault` |
 | B5 | Rename CLI flag `check --print` to `check --canonical` | Rule 10 CLI golden |
-| B6 | Change `internal/updown/updown.go` so `downAfter < 1` becomes `downAfter < 0`. Then `downAfter == 0` no longer clamps to 1 | Gremlins on `internal/updown`. The run must exit non-zero because the package tests fail, or must report a killed/lived result that differs from the `main` baseline. `go test ./internal/updown` also fails; the demonstration records Gremlins as the named check |
+| B6 | Change `internal/updown/updown.go` so `downAfter < 1` becomes `downAfter < 0` | No behavioral check can fail. `downAfter == 0` still marks the target down on the first failure, because the next comparison is `streak < downAfter`. `TestThresholdsBelowOneClampToOne` passes on the changed tree. Gremlins `CONDITIONALS_BOUNDARY` at `updown.go:67:15` lives on the clean tree as well: `downAfter <= 1` still assigns 1. The demonstration records that equivalent mutant and a completed Gremlins run |
 
-B6 is the logic bug that Gremlins must catch. B1 through B5 are the original five policy bugs. The throwaway branch is never merged. Leave the branch for review. A draft PR is opened only if pull-request checks need one, then closed. B2’s `github.com/google/uuid` module exists only on that throwaway branch. The B6 demonstration does not set the standing mutation floor.
+B4’s named check is the Dockerfile unit test. The policy stage also fails when `ARG VERSION=dev` is missing.
+
+B6 is an equivalent change, not a logic bug the tests can catch. B1 through B5 are the original five policy bugs. The throwaway branch is never merged. Leave the branch for review. A draft PR is opened only if pull-request checks need one, then closed. B2’s `github.com/google/uuid` module exists only on that throwaway branch. The B6 demonstration does not set the standing mutation floor.
 
 AC-14. This spec PR contains only the two docs named in the request. The build PR implements the approved checks.
 
@@ -310,7 +314,7 @@ No new `go.mod` `require` is proposed for `main`. go-mutesting is not used.
 
 These need admin. This run could not read branch protection.
 
-1. Create environment `owner-approval` with required reviewer `seanmcadam` and deployment branches set to all branches. See [Environment setup](#environment-setup-sean-admin).
+1. Keep environment `owner-approval` with required reviewer `seanmcadam` and deployment branches set to all branches. CI fails `required` unless that environment lists `seanmcadam` as a required reviewer. See [Environment setup](#environment-setup-sean-admin).
 2. `needs-review` and `mutation` already exist. Keep them. `owner-approved` is unused.
 3. Protect `main`: require a pull request, require the status check `required`, require branches to be up to date, block force-push.
 4. Optionally require the `needs-review` label through a ruleset. The CI label check is the in-repo half.

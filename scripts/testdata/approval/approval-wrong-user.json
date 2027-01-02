@@ -1,0 +1,39 @@
+[
+  {
+    "user": {
+      "login": "someone-else",
+      "id": 6477659,
+      "node_id": "MDQ6VXNlcjY0Nzc2NTk=",
+      "avatar_url": "https://avatars.githubusercontent.com/u/6477659?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/seanmcadam",
+      "html_url": "https://github.com/seanmcadam",
+      "followers_url": "https://api.github.com/users/seanmcadam/followers",
+      "following_url": "https://api.github.com/users/seanmcadam/following{/other_user}",
+      "gists_url": "https://api.github.com/users/seanmcadam/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/seanmcadam/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/seanmcadam/subscriptions",
+      "organizations_url": "https://api.github.com/users/seanmcadam/orgs",
+      "repos_url": "https://api.github.com/users/seanmcadam/repos",
+      "events_url": "https://api.github.com/users/seanmcadam/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/seanmcadam/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "state": "approved",
+    "comment": "Approved by Sean (PR #322: gremlins pin, new Actions)",
+    "environments": [
+      {
+        "id": 32909477295,
+        "node_id": "EN_kwDOWNlSqM8AAAAHqY7Frw",
+        "name": "owner-approval",
+        "url": "https://api.github.com/repos/seanmcadam/barnacle/environments/owner-approval",
+        "html_url": "https://github.com/seanmcadam/barnacle/deployments/activity_log?environments_filter=owner-approval",
+        "created_at": "2027-01-01T22:23:48Z",
+        "updated_at": "2027-01-01T22:23:48Z",
+        "can_admins_bypass": true
+      }
+    ]
+  }
+]
