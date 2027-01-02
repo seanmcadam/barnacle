@@ -261,7 +261,7 @@ stage_policy() {
   # The test job inherits pull_request event variables, but this stage does
   # not mount the event file. PR body, label, and branch checks stay in the
   # policy job. This stage checks the repository files.
-  docker_go env -u GITHUB_EVENT_NAME -u GITHUB_EVENT_PATH go run ./scripts/policy
+  docker_go env -u GITHUB_EVENT_NAME -u GITHUB_EVENT_PATH -u GITHUB_OUTPUT -u GITHUB_ACTIONS go run ./scripts/policy
 }
 
 stage_lint() {
