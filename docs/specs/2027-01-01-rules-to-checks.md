@@ -234,7 +234,7 @@ Target: the new PR checks add well under 5 minutes. File, diff, and golden check
 
 AC-1. Rule 1: compact JSON in `scripts/tools.json` or `deploy/examples/lan.json` fails the policy stage. A pretty-printed in-scope file passes. Rewriting `compose.yaml` or `.github/workflows/ci.yml` as JSON fails. Exempt testdata payloads may stay compact.
 
-AC-2. Rule 2: a PR that adds a new `go.mod` `require`, `replace`, `tool`, `go.sum` module, `scripts/tools.json` pin, GitHub Action, or base image sets `needs_approval` and waits on environment `owner-approval`. The required check stays red until Sean approves that deployment, and it stays red if that environment has no required reviewers. A PR-body approval sentence does not pass. A PR that only bumps an existing module reports the bump and passes.
+AC-2. Rule 2: a PR that adds a new `go.mod` `require`, `replace`, `tool`, `go.sum` module, `scripts/tools.json` pin, GitHub Action, or base image sets `needs_approval` and waits on environment `owner-approval`. The required check stays red until Sean approves that deployment, and it stays red unless that environment lists `seanmcadam` as a required reviewer. A PR-body approval sentence does not pass. A PR that only bumps an existing module reports the bump and passes.
 
 AC-3. Rule 3: a one-byte change to `LICENSE` fails. Removal of `GPL-2.0-only` from README fails. A non-generated `.go` file that lacks `SPDX-License-Identifier: GPL-2.0-only` fails. Current `LICENSE` sha256 stays pinned.
 
@@ -314,7 +314,7 @@ No new `go.mod` `require` is proposed for `main`. go-mutesting is not used.
 
 These need admin. This run could not read branch protection.
 
-1. Keep environment `owner-approval` with required reviewer `seanmcadam` and deployment branches set to all branches. CI fails `required` if that environment has no required reviewers. See [Environment setup](#environment-setup-sean-admin).
+1. Keep environment `owner-approval` with required reviewer `seanmcadam` and deployment branches set to all branches. CI fails `required` unless that environment lists `seanmcadam` as a required reviewer. See [Environment setup](#environment-setup-sean-admin).
 2. `needs-review` and `mutation` already exist. Keep them. `owner-approved` is unused.
 3. Protect `main`: require a pull request, require the status check `required`, require branches to be up to date, block force-push.
 4. Optionally require the `needs-review` label through a ruleset. The CI label check is the in-repo half.
