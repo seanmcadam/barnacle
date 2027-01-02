@@ -115,6 +115,24 @@ jobs:
       - owner-approval
     runs-on: ubuntu-24.04
     steps:
+      - name: Require owner-approval reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          env_json=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/environments/owner-approval")
+          printf '%s\n' "$env_json"
+          printf '%s\n' "$env_json" | jq -e '
+            [.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?]
+            | length > 0
+          ' >/dev/null || {
+            echo "owner-approval environment has no required reviewers" >&2
+            exit 1
+          }
+
       - name: Require green checks
         env:
           GH_TOKEN: ${{ github.token }}
