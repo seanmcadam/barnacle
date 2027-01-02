@@ -88,7 +88,7 @@ func stepUp(state State, success bool, now time.Time, downAfter int, target stri
 		return Result{State: state}
 	}
 	state.Streak++
-	if state.Streak < downAfter {
+	if state.Streak <= downAfter {
 		return Result{State: state}
 	}
 	state.Status = StatusDown
