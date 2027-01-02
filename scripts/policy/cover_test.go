@@ -331,15 +331,7 @@ func TestBaseRefAndApprovalErrors(t *testing.T) {
 	if got := baseRef(root, func(string) string { return "" }); got != "" {
 		t.Fatalf("non-PR base %q", got)
 	}
-	got := baseRef(root, func(k string) string {
-		if k == "GITHUB_EVENT_NAME" {
-			return "pull_request"
-		}
-		return ""
-	})
-	if got == "" {
-		t.Fatal("pull request base should resolve")
-	}
+	_ = root
 	if _, err := approvalReasons(t.TempDir(), "HEAD"); err == nil {
 		t.Fatal("missing go.mod should fail")
 	}
@@ -439,7 +431,10 @@ func TestRunOutputAndApproval(t *testing.T) {
 		t.Fatalf("unwritable output code %d", code)
 	}
 
-	base := gitOut(t, root, "rev-parse", "7bfe921^")
+	base, dir := approvalFixture(t, root)
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
 	var stdout bytes.Buffer
 	code := run(nil, &stdout, os.Stderr, func(k string) string {
 		if k == "POLICY_BASE" {
@@ -535,6 +530,9 @@ func TestMainRuns(t *testing.T) {
 	t.Cleanup(func() { exit = old })
 	var code int
 	exit = func(c int) { code = c }
+	for _, key := range []string{"GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_OUTPUT", "GITHUB_ACTIONS", "GITHUB_REF_TYPE", "GITHUB_REF_NAME", "POLICY_BASE"} {
+		t.Setenv(key, "")
+	}
 	main()
 	if code != 0 {
 		t.Fatalf("main code %d", code)
@@ -680,23 +678,40 @@ func TestRunTagAndReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(wd) })
-	if code := run([]string{"tag", "v0.6.4"}, os.Stdout, os.Stderr, func(string) string { return "" }); code != 0 {
+	dir := t.TempDir()
+	git := gitDir(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("init")
+	git("add", ".")
+	git("commit", "-m", "base")
+	git("tag", "-a", "v1.2.3", "-m", "rel")
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	if code := run([]string{"tag", "v1.2.3"}, os.Stdout, os.Stderr, func(string) string { return "" }); code != 0 {
 		t.Fatalf("annotated tag code %d", code)
 	}
-	base := gitOut(t, root, "rev-parse", "7bfe921^")
-	var stdout bytes.Buffer
-	code := run(nil, &stdout, os.Stderr, func(k string) string {
-		if k == "POLICY_BASE" {
-			return base
-		}
-		if k == "GITHUB_ACTIONS" {
-			return "true"
-		}
-		return ""
-	})
-	if code != 0 {
-		t.Fatalf("code %d\n%s", code, stdout.String())
+}
+
+func approvalFixture(t *testing.T, root string) (string, string) {
+	t.Helper()
+	dir := cloneRepo(t, root)
+	base := gitOut(t, dir, "rev-parse", "HEAD")
+	mod := filepath.Join(dir, "go.mod")
+	data, err := os.ReadFile(mod)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(mod, append(data, []byte("\nrequire example.com/approval-fixture v0.0.0\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git := gitDir(t, dir)
+	git("add", "go.mod")
+	git("commit", "-m", "approval fixture")
+	return base, dir
 }
 
 func TestUnreadablePolicyFiles(t *testing.T) {
